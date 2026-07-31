@@ -79,5 +79,6 @@ public:
     std::vector<std::string> m_gdts;
     std::vector<ZoneDefinitionAsset> m_assets;
     std::vector<ZoneDefinitionScriptStringsAsset> m_script_strings_assets;
+    std::vector<std::string> m_script_strings;
     std::vector<ZoneDefinitionObjContainer> m_obj_containers;
 };

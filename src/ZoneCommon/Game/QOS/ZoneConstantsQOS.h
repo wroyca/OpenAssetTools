@@ -17,6 +17,7 @@ namespace QOS
         static constexpr size_t AUTHED_CHUNK_SIZE = 0x20000;
 
         static constexpr unsigned OFFSET_BLOCK_BIT_COUNT = 3u;
+        static constexpr unsigned OFFSET_BIT_COUNT = 32u - OFFSET_BLOCK_BIT_COUNT;
         static constexpr block_t INSERT_BLOCK = XFILE_BLOCK_VIRTUAL;
     };
 } // namespace QOS

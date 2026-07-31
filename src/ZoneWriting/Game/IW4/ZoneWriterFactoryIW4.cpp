@@ -1,10 +1,14 @@
 #include "ZoneWriterFactoryIW4.h"
 
+#ifdef ARCH_x64
 #include "ContentWriterIW4.h"
+#endif
+#include "OutputProcessorAuthedBlocksIW4.h"
 #include "Game/IW4/GameIW4.h"
 #include "Game/IW4/IW4.h"
 #include "Game/IW4/ZoneConstantsIW4.h"
 #include "Utils/ClassUtils.h"
+#include "Utils/Logging/Log.h"
 #include "Writing/Processor/OutputProcessorDeflate.h"
 #include "Writing/Steps/StepAddOutputProcessor.h"
 #include "Writing/Steps/StepWriteTimestamp.h"
@@ -15,7 +19,9 @@
 #include "Writing/Steps/StepWriteZoneHeader.h"
 #include "Writing/Steps/StepWriteZoneSizes.h"
 
+#include <cstdint>
 #include <cstring>
+#include <vector>
 
 using namespace IW4;
 
@@ -37,58 +43,100 @@ namespace
 #undef XBLOCK_DEF
     }
 
-    ZoneHeader CreateHeaderForParams(const bool isSecure, const bool isOfficial)
+    uint32_t ExternalSize(const Zone& zone)
+    {
+        uint32_t size = 0u;
+        for (const auto* assetInfo : zone.m_pools)
+        {
+            if (assetInfo->m_type != ASSET_TYPE_IMAGE || assetInfo->IsReference())
+                continue;
+
+            const auto* image = static_cast<const GfxImage*>(assetInfo->m_ptr);
+            const auto* loadDef = image->texture.loadDef;
+            if (loadDef && loadDef->resourceSize == 0 && image->category != IMG_CATEGORY_WATER)
+                size += static_cast<uint32_t>(image->cardMemory.platform[0]);
+        }
+
+        return size;
+    }
+
+    ZoneHeader CreateHeader(const bool isSigned)
     {
         ZoneHeader header{};
         header.m_version = ZoneConstants::ZONE_VERSION_PC;
 
-        if (isSecure)
-        {
-            if (isOfficial)
-                memcpy(header.m_magic, ZoneConstants::MAGIC_SIGNED_INFINITY_WARD, sizeof(ZoneHeader::m_magic));
-            else
-                memcpy(header.m_magic, ZoneConstants::MAGIC_SIGNED_OAT, sizeof(ZoneHeader::m_magic));
-        }
-        else
-        {
-            memcpy(header.m_magic, ZoneConstants::MAGIC_UNSIGNED, sizeof(ZoneHeader::m_magic));
-        }
+        memcpy(header.m_magic, isSigned ? ZoneConstants::MAGIC_SIGNED_INFINITY_WARD : ZoneConstants::MAGIC_UNSIGNED, sizeof(ZoneHeader::m_magic));
 
         return header;
     }
-}; // namespace
 
-std::unique_ptr<ZoneWriter> ZoneWriterFactory::CreateWriter(const Zone& zone) const
+    class StepWriteBytes final : public IWritingStep
+    {
+    public:
+        explicit StepWriteBytes(std::vector<std::uint8_t> bytes)
+            : m_bytes(std::move(bytes))
+        {
+        }
+
+        void PerformStep(ZoneWriter* zoneWriter, IWritingStream* stream) override
+        {
+            stream->Write(m_bytes.data(), m_bytes.size());
+        }
+
+    private:
+        std::vector<std::uint8_t> m_bytes;
+    };
+} // namespace
+
+namespace IW4
 {
-    auto writer = std::make_unique<ZoneWriter>();
+#ifndef ARCH_x64
+    std::unique_ptr<ZoneWriter> ZoneWriterFactory::CreateWriter([[maybe_unused]] const Zone& zone) const
+    {
+        con::error("Writing IW4 zones needs a 64 bit build: its pointers are 8 bytes wide.");
+        return nullptr;
+    }
+#else
+    std::unique_ptr<ZoneWriter> ZoneWriterFactory::CreateWriter(const Zone& zone) const
+    {
+        auto writer = std::make_unique<ZoneWriter>();
 
-    // TODO Support signed fastfiles
-    bool isSecure = false;
+        SetupBlocks(*writer);
 
-    SetupBlocks(*writer);
+        auto contentInMemory = std::make_unique<StepWriteZoneContentToMemory>(std::make_unique<ContentWriter>(zone),
+                                                                              zone,
+                                                                              ZoneConstants::POINTER_BIT_COUNT,
+                                                                              ZoneConstants::OFFSET_BLOCK_BIT_COUNT,
+                                                                              ZoneConstants::OFFSET_BIT_COUNT,
+                                                                              ZoneConstants::INSERT_BLOCK);
+        auto* contentInMemoryPtr = contentInMemory.get();
+        writer->AddWritingStep(std::move(contentInMemory));
 
-    auto contentInMemory = std::make_unique<StepWriteZoneContentToMemory>(
-        std::make_unique<ContentWriter>(zone), zone, 32u, ZoneConstants::OFFSET_BLOCK_BIT_COUNT, ZoneConstants::INSERT_BLOCK);
-    auto* contentInMemoryPtr = contentInMemory.get();
-    writer->AddWritingStep(std::move(contentInMemory));
+        const auto isSigned = !zone.m_signature.empty();
+        writer->AddWritingStep(std::make_unique<StepWriteZoneHeader>(CreateHeader(isSigned)));
 
-    // Write zone header
-    writer->AddWritingStep(std::make_unique<StepWriteZoneHeader>(CreateHeaderForParams(isSecure, false)));
+        writer->AddWritingStep(std::make_unique<StepWriteBytes>(std::vector<std::uint8_t>{1u}));
+        if (zone.m_timestamp.size() == 8u)
+            writer->AddWritingStep(std::make_unique<StepWriteBytes>(zone.m_timestamp));
+        else
+            writer->AddWritingStep(std::make_unique<StepWriteTimestamp>());
 
-    // Write dummy byte that the game ignores as well. No clue what it means.
-    writer->AddWritingStep(std::make_unique<StepWriteZero>(1));
+        if (isSigned)
+            writer->AddWritingStep(std::make_unique<StepAddOutputProcessor>(std::make_unique<OutputProcessorAuthedBlocks>(zone.m_name, zone.m_signature)));
 
-    // Write timestamp
-    writer->AddWritingStep(std::make_unique<StepWriteTimestamp>());
+        writer->AddWritingStep(
+            std::make_unique<StepAddOutputProcessor>(std::make_unique<OutputProcessorDeflate>(OutputProcessorDeflate::DEFAULT_BUFFER_SIZE, 9)));
 
-    writer->AddWritingStep(std::make_unique<StepAddOutputProcessor>(std::make_unique<OutputProcessorDeflate>()));
+        writer->AddWritingStep(std::make_unique<StepWriteZoneSizes>(contentInMemoryPtr,
+                                                                    [&zone]
+                                                                    {
+                                                                        return ExternalSize(zone);
+                                                                    }));
+        writer->AddWritingStep(std::make_unique<StepWriteXBlockSizes>(zone));
 
-    // Start of the XFile struct
-    writer->AddWritingStep(std::make_unique<StepWriteZoneSizes>(contentInMemoryPtr));
-    writer->AddWritingStep(std::make_unique<StepWriteXBlockSizes>(zone));
+        writer->AddWritingStep(std::make_unique<StepWriteZoneContentToFile>(contentInMemoryPtr));
 
-    // Start of the zone content
-    writer->AddWritingStep(std::make_unique<StepWriteZoneContentToFile>(contentInMemoryPtr));
-
-    return std::move(writer);
-}
+        return writer;
+    }
+#endif
+} // namespace IW4

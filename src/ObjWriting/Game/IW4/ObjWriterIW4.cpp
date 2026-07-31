@@ -1,21 +1,29 @@
 #include "ObjWriterIW4.h"
 
+#include "Game/IW4/FX/EfxDumperIW4.h"
+#include "Game/IW4/FX/ImpactFxJsonDumperIW4.h"
 #include "Game/IW4/Font/FontDumperIW4.h"
 #include "Game/IW4/Image/ImageDumperIW4.h"
 #include "Game/IW4/Maps/MapEntsDumperIW4.h"
 #include "Game/IW4/Material/MaterialJsonDumperIW4.h"
+#include "Game/IW4/Sound/SndAliasListCsvDumperIW4.h"
 #include "Game/IW4/Techset/PixelShaderDumperIW4.h"
 #include "Game/IW4/Techset/TechsetDumperIW4.h"
+#include "Game/IW4/Techset/VertexDeclJsonDumperIW4.h"
 #include "Game/IW4/Techset/VertexShaderDumperIW4.h"
 #include "Game/IW4/Tracer/TracerDumperIW4.h"
 #include "Game/IW4/Vehicle/VehicleDumperIW4.h"
+#include "Game/IW4/World/ClipMapJsonDumperIW4.h"
+#include "Game/IW4/World/ComWorldJsonDumperIW4.h"
+#include "Game/IW4/World/FxWorldJsonDumperIW4.h"
+#include "Game/IW4/World/GameWorldJsonDumperIW4.h"
+#include "Game/IW4/World/GfxWorldJsonDumperIW4.h"
 #include "Game/IW4/XAnim/XAnimDumperIW4.h"
 #include "Game/IW4/XModel/XModelDumperIW4.h"
 #include "Leaderboard/LeaderboardJsonDumperIW4.h"
 #include "LightDef/LightDefDumperIW4.h"
 #include "Localize/LocalizeDumperIW4.h"
 #include "Maps/AddonMapEntsDumperIW4.h"
-#include "Material/MaterialDecompilingDumperIW4.h"
 #include "Menu/MenuDumperIW4.h"
 #include "Menu/MenuListDumperIW4.h"
 #include "PhysCollmap/PhysCollmapDumperIW4.h"
@@ -29,45 +37,37 @@
 
 using namespace IW4;
 
-void ObjWriter::RegisterAssetDumpers(AssetDumpingContext& context)
+void ObjWriter::RegisterAssetDumpers([[maybe_unused]] AssetDumpingContext& context)
 {
     RegisterAssetDumper(std::make_unique<phys_preset::InfoStringDumperIW4>());
+    RegisterAssetDumper(std::make_unique<fx::EfxDumperIW4>());
+    RegisterAssetDumper(std::make_unique<fx::ImpactFxJsonDumperIW4>());
+    RegisterAssetDumper(std::make_unique<techset::VertexDeclJsonDumperIW4>());
+    RegisterAssetDumper(std::make_unique<world::ComWorldJsonDumperIW4>());
+    RegisterAssetDumper(std::make_unique<world::FxWorldJsonDumperIW4>());
+    RegisterAssetDumper(std::make_unique<world::GameWorldSpJsonDumperIW4>());
+    RegisterAssetDumper(std::make_unique<world::GameWorldMpJsonDumperIW4>());
+    RegisterAssetDumper(std::make_unique<world::ClipMapSpJsonDumperIW4>());
+    RegisterAssetDumper(std::make_unique<world::ClipMapMpJsonDumperIW4>());
+    RegisterAssetDumper(std::make_unique<world::GfxWorldJsonDumperIW4>());
     RegisterAssetDumper(std::make_unique<phys_collmap::DumperIW4>());
     RegisterAssetDumper(std::make_unique<xanim::DumperIW4>());
     RegisterAssetDumper(std::make_unique<xmodel::DumperIW4>());
     RegisterAssetDumper(std::make_unique<material::JsonDumperIW4>());
-#ifdef EXPERIMENTAL_MATERIAL_COMPILATION
-    RegisterAssetDumper(std::make_unique<material::DecompilingGdtDumperIW4>());
-#endif
     RegisterAssetDumper(std::make_unique<techset::PixelShaderDumperIW4>());
     RegisterAssetDumper(std::make_unique<techset::VertexShaderDumperIW4>());
-    RegisterAssetDumper(std::make_unique<techset::DumperIW4>(
-#ifdef TECHSET_DEBUG
-        true
-#else
-        false
-#endif
-        ));
+    RegisterAssetDumper(std::make_unique<techset::DumperIW4>(false));
     RegisterAssetDumper(std::make_unique<image::DumperIW4>());
-    // REGISTER_DUMPER(AssetDumpersnd_alias_list_t)
+    RegisterAssetDumper(std::make_unique<sound::CsvDumperIW4>());
     RegisterAssetDumper(std::make_unique<sound_curve::DumperIW4>());
     RegisterAssetDumper(std::make_unique<sound::LoadedSoundDumperIW4>());
-    // REGISTER_DUMPER(AssetDumperClipMap)
-    // REGISTER_DUMPER(AssetDumperComWorld)
-    // REGISTER_DUMPER(AssetDumperGameWorldSp)
-    // REGISTER_DUMPER(AssetDumperGameWorldMp)
     RegisterAssetDumper(std::make_unique<map_ents::DumperIW4>());
-    // REGISTER_DUMPER(AssetDumperFxWorld)
-    // REGISTER_DUMPER(AssetDumperGfxWorld)
     RegisterAssetDumper(std::make_unique<light_def::DumperIW4>());
     RegisterAssetDumper(std::make_unique<font::JsonDumperIW4>());
     RegisterAssetDumper(std::make_unique<menu::MenuListDumperIW4>());
     RegisterAssetDumper(std::make_unique<menu::MenuDumperIW4>());
     RegisterAssetDumper(std::make_unique<localize::DumperIW4>());
     RegisterAssetDumper(std::make_unique<weapon::DumperIW4>());
-    // REGISTER_DUMPER(AssetDumperSndDriverGlobals)
-    // REGISTER_DUMPER(AssetDumperFxEffectDef)
-    // REGISTER_DUMPER(AssetDumperFxImpactTable)
     RegisterAssetDumper(std::make_unique<raw_file::DumperIW4>());
     RegisterAssetDumper(std::make_unique<string_table::DumperIW4>());
     RegisterAssetDumper(std::make_unique<leaderboard::JsonDumperIW4>());

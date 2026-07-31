@@ -75,6 +75,13 @@ public:
 
     XAssetInfoGeneric* LoadDependencyGeneric(asset_type_t assetType, const std::string& assetName, bool required = true);
 
+    template<AssetDefinition Asset_t> XAssetInfo<typename Asset_t::Type>* LoadReferenceDependency(const std::string& assetName)
+    {
+        return static_cast<XAssetInfo<typename Asset_t::Type>*>(LoadReferenceDependencyGeneric(Asset_t::EnumEntry, assetName));
+    }
+
+    XAssetInfoGeneric* LoadReferenceDependencyGeneric(asset_type_t assetType, const std::string& assetName);
+
     template<SubAssetDefinition SubAsset_t> XAssetInfo<typename SubAsset_t::Type>* LoadSubAsset(const std::string& assetName)
     {
         return static_cast<XAssetInfo<typename SubAsset_t::Type>*>(LoadSubAssetGeneric(SubAsset_t::EnumEntry, assetName));

@@ -4,6 +4,7 @@
 #include "Zone/Zone.h"
 
 #include <cstdint>
+#include <optional>
 #include <regex>
 #include <string>
 #include <unordered_map>
@@ -57,6 +58,8 @@ public:
 
     bool m_skip_obj;
     bool m_use_gdt;
+
+    std::optional<std::string> m_stream_trace_file;
 
     UnlinkerArgs();
     bool ParseArgs(int argc, const char** argv, bool& shouldContinue);

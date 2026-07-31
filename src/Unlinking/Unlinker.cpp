@@ -12,6 +12,7 @@
 #include "Zone/AssetList/AssetListOutputStream.h"
 #include "Zone/Definition/ZoneDefWriter.h"
 #include "Zone/LoadedZoneInformation.h"
+#include "Zone/Stream/ZoneStreamTrace.h"
 #include "ZoneLoading.h"
 
 #include <filesystem>
@@ -99,6 +100,27 @@ namespace
 
         bool Start() override
         {
+            std::unique_ptr<zone_trace::ISink> streamTrace;
+            if (m_args.m_stream_trace_file)
+            {
+                streamTrace = zone_trace::CreateFileSink(*m_args.m_stream_trace_file);
+                if (!streamTrace)
+                {
+                    con::error("Could not open stream trace file \"{}\".", *m_args.m_stream_trace_file);
+                    return false;
+                }
+
+                zone_trace::SetSink(streamTrace.get());
+            }
+
+            struct TraceSinkScope
+            {
+                ~TraceSinkScope()
+                {
+                    zone_trace::SetSink(nullptr);
+                }
+            } clearTraceOnExit;
+
             SharedSearchPaths paths;
             for (const auto& userPath : m_args.m_user_search_paths)
                 paths.RefSearchPath(userPath);

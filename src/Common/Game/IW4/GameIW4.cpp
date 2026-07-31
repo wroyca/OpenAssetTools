@@ -44,7 +44,7 @@ namespace IW4
 
     const std::string& Game::GetFullName() const
     {
-        static std::string fullName = "Call Of Duty: Modern Warfare 2";
+        static std::string fullName = "Call Of Duty: Modern Warfare 2 (Retail Microsoft x64)";
         return fullName;
     }
 

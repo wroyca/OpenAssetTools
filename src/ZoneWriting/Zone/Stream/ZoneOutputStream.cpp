@@ -41,11 +41,16 @@ namespace
     class InMemoryZoneOutputStream final : public ZoneOutputStream
     {
     public:
-        InMemoryZoneOutputStream(
-            const unsigned pointerBitCount, const unsigned blockBitCount, std::vector<XBlock*>& blocks, const block_t insertBlock, InMemoryZoneData& zoneData)
+        InMemoryZoneOutputStream(const unsigned pointerBitCount,
+                                 const unsigned blockBitCount,
+                                 const unsigned offsetBitCount,
+                                 std::vector<XBlock*>& blocks,
+                                 const block_t insertBlock,
+                                 InMemoryZoneData& zoneData)
             : m_zone_data(zoneData),
               m_blocks(blocks),
               m_block_bit_count(blockBitCount),
+              m_offset_bit_count(offsetBitCount),
               m_pointer_byte_count(pointerBitCount / 8u),
 
               // -1
@@ -55,6 +60,7 @@ namespace
               m_zone_ptr_insert((std::numeric_limits<std::uintptr_t>::max() >> ((sizeof(std::uintptr_t) * 8u) - pointerBitCount)) - 1u)
         {
             assert(pointerBitCount % 8u == 0u);
+            assert(offsetBitCount + blockBitCount <= pointerBitCount);
             assert(insertBlock < static_cast<block_t>(blocks.size()));
 
             m_insert_block = blocks[insertBlock];
@@ -249,9 +255,10 @@ namespace
                 return true;
             }
 
-            for (const auto& entry : foundEntriesForType->second)
+            const auto* containingEntry = FindContainingEntry(type, foundEntriesForType->second, ptr);
+            if (containingEntry)
             {
-                if (ptr >= entry.m_start_ptr && ptr < entry.m_end_ptr)
+                const auto& entry = *containingEntry;
                 {
                     assert((reinterpret_cast<uintptr_t>(ptr) - reinterpret_cast<uintptr_t>(entry.m_start_ptr)) % entrySize == 0);
 
@@ -271,8 +278,11 @@ namespace
 
             for (const auto& entry : foundEntriesForType->second)
             {
+                if (ptr != entry.m_end_ptr)
+                    continue;
+
                 const auto pastEndArray = m_past_end_arrays.find(entry.m_start_ptr);
-                if (ptr == entry.m_end_ptr && pastEndArray != m_past_end_arrays.end())
+                if (pastEndArray != m_past_end_arrays.end())
                 {
                     const auto entryCount = (reinterpret_cast<uintptr_t>(ptr) - reinterpret_cast<uintptr_t>(entry.m_start_ptr)) / entry.m_entry_size;
                     auto finalZonePointer = entry.m_start_zone_ptr + entryCount * entry.m_block_size;
@@ -303,17 +313,55 @@ namespace
                 zoneOffset = *pointerLocation;
             else
                 zoneOffset = InsertPointer();
-            const auto foundEntriesForType = m_reusable_entries.find(type);
-            if (foundEntriesForType == m_reusable_entries.end())
+            auto& entries = m_reusable_entries[type];
+            entries.emplace_back(ptr, size, count, blockSize, zoneOffset);
+            IndexEntry(type, entries.back(), entries.size() - 1u);
+        }
+
+        void IndexEntry(const std::type_index type, const ReusableEntry& entry, const size_t entryIndex)
+        {
+            auto& index = m_reusable_index[type];
+            if (index.m_overlapping)
+                return;
+
+            const auto next = index.m_by_start.lower_bound(entry.m_start_ptr);
+            const auto& entries = m_reusable_entries[type];
+            if (next != index.m_by_start.end() && (next->first == entry.m_start_ptr || next->first < entry.m_end_ptr))
             {
-                std::vector<ReusableEntry> entries;
-                entries.emplace_back(ptr, size, count, blockSize, zoneOffset);
-                m_reusable_entries.emplace(std::make_pair(type, std::move(entries)));
+                index.m_overlapping = true;
+                return;
             }
-            else
+
+            if (next != index.m_by_start.begin() && entries[std::prev(next)->second].m_end_ptr > entry.m_start_ptr)
             {
-                foundEntriesForType->second.emplace_back(ptr, size, count, blockSize, zoneOffset);
+                index.m_overlapping = true;
+                return;
             }
+
+            index.m_by_start.emplace_hint(next, entry.m_start_ptr, entryIndex);
+        }
+
+        [[nodiscard]] const ReusableEntry* FindContainingEntry(const std::type_index type, const std::vector<ReusableEntry>& entries, const void* ptr) const
+        {
+            const auto foundIndex = m_reusable_index.find(type);
+            if (foundIndex == m_reusable_index.end() || foundIndex->second.m_overlapping)
+            {
+                for (const auto& entry : entries)
+                {
+                    if (ptr >= entry.m_start_ptr && ptr < entry.m_end_ptr)
+                        return &entry;
+                }
+
+                return nullptr;
+            }
+
+            const auto& byStart = foundIndex->second.m_by_start;
+            auto next = byStart.upper_bound(ptr);
+            if (next == byStart.begin())
+                return nullptr;
+
+            const auto& entry = entries[std::prev(next)->second];
+            return ptr < entry.m_end_ptr ? &entry : nullptr;
         }
 
         void ShareStringsByValue() override
@@ -376,8 +424,8 @@ namespace
             assert(m_block_stack.top()->m_type == XBlockType::BLOCK_TYPE_NORMAL);
 
             uintptr_t ptr = 0;
-            ptr |= static_cast<uintptr_t>(m_block_stack.top()->m_index) << (m_pointer_byte_count * 8 - m_block_bit_count);
-            ptr |= m_block_stack.top()->m_buffer_size & (UINTPTR_MAX >> (m_block_bit_count + (sizeof(uintptr_t) - m_pointer_byte_count) * 8));
+            ptr |= static_cast<uintptr_t>(m_block_stack.top()->m_index) << m_offset_bit_count;
+            ptr |= m_block_stack.top()->m_buffer_size & (UINTPTR_MAX >> (sizeof(uintptr_t) * 8u - m_offset_bit_count));
             ptr++;
 
             return ptr;
@@ -417,8 +465,8 @@ namespace
                 return std::nullopt;
 
             uintptr_t ptr = 0;
-            ptr |= static_cast<uintptr_t>(written.m_block->m_index) << (m_pointer_byte_count * 8 - m_block_bit_count);
-            ptr |= (written.m_block_offset + (address - start)) & (UINTPTR_MAX >> (m_block_bit_count + (sizeof(uintptr_t) - m_pointer_byte_count) * 8));
+            ptr |= static_cast<uintptr_t>(written.m_block->m_index) << m_offset_bit_count;
+            ptr |= (written.m_block_offset + (address - start)) & (UINTPTR_MAX >> (sizeof(uintptr_t) * 8u - m_offset_bit_count));
             ptr++;
 
             return ptr;
@@ -444,6 +492,7 @@ namespace
         std::stack<size_t> m_temp_sizes;
 
         unsigned m_block_bit_count;
+        unsigned m_offset_bit_count;
         unsigned m_pointer_byte_count;
         XBlock* m_insert_block;
 
@@ -464,6 +513,14 @@ namespace
         void* m_pending_pointer_location = nullptr;
 
         std::unordered_map<std::type_index, std::vector<ReusableEntry>> m_reusable_entries;
+
+        struct ReusableIndex
+        {
+            std::map<const void*, size_t> m_by_start;
+            bool m_overlapping = false;
+        };
+
+        std::unordered_map<std::type_index, ReusableIndex> m_reusable_index;
         std::unordered_map<const void*, const void*> m_past_end_arrays;
     };
 } // namespace
@@ -493,10 +550,10 @@ void* ZoneOutputOffset::Offset() const
     return m_offset;
 }
 
-std::unique_ptr<ZoneOutputStream>
-    ZoneOutputStream::Create(unsigned pointerBitCount, unsigned blockBitCount, std::vector<XBlock*>& blocks, block_t insertBlock, InMemoryZoneData& zoneData)
+std::unique_ptr<ZoneOutputStream> ZoneOutputStream::Create(
+    unsigned pointerBitCount, unsigned blockBitCount, unsigned offsetBitCount, std::vector<XBlock*>& blocks, block_t insertBlock, InMemoryZoneData& zoneData)
 {
-    return std::make_unique<InMemoryZoneOutputStream>(pointerBitCount, blockBitCount, blocks, insertBlock, zoneData);
+    return std::make_unique<InMemoryZoneOutputStream>(pointerBitCount, blockBitCount, offsetBitCount, blocks, insertBlock, zoneData);
 }
 
 ZoneStreamFillWriteAccessor::ZoneStreamFillWriteAccessor(void* blockBuffer, const size_t bufferSize)

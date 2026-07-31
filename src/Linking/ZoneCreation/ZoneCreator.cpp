@@ -8,13 +8,34 @@
 
 #include <algorithm>
 #include <cassert>
+#include <cstdint>
+#include <string>
 #include <string_view>
+#include <vector>
 
 namespace
 {
+    std::vector<std::uint8_t> HexProperty(const ZoneDefinitionProperties& properties, const std::string& key)
+    {
+        std::vector<std::uint8_t> bytes;
+        const auto property = properties.m_properties.find(key);
+        if (property == properties.m_properties.end())
+            return bytes;
+
+        const auto& value = property->second;
+        for (auto i = 0uz; i + 1uz < value.size(); i += 2uz)
+            bytes.emplace_back(static_cast<std::uint8_t>(std::stoul(value.substr(i, 2uz), nullptr, 16)));
+
+        return bytes;
+    }
+
     std::unique_ptr<Zone> CreateZone(const ZoneCreationContext& context, const GameId gameId)
     {
-        return std::make_unique<Zone>(context.m_definition->m_name, 0, gameId, GamePlatform::PC);
+        auto zone = std::make_unique<Zone>(context.m_definition->m_name, 0, gameId, GamePlatform::PC);
+        zone->m_timestamp = HexProperty(context.m_definition->m_properties, "timestamp");
+        zone->m_signature = HexProperty(context.m_definition->m_properties, "signature");
+
+        return zone;
     }
 
     std::vector<Gdt*> CreateGdtList(const ZoneCreationContext& context)
@@ -76,6 +97,9 @@ namespace zone_creator
         objCompiler->ConfigureCreatorCollection(
             creatorCollection, *zone, zoneDefinitionContext, *context.m_asset_search_path, lookup, creationContext, outDir, cacheDir);
         objLoader->ConfigureCreatorCollection(creatorCollection, *zone, *context.m_asset_search_path, lookup);
+
+        for (const auto& scriptString : context.m_definition->m_script_strings)
+            zone->m_script_strings.AddOrGetScriptString(scriptString);
 
         auto scriptStringsAsset = context.m_definition->m_script_strings_assets.begin();
         const auto scriptStringsAssetEnd = context.m_definition->m_script_strings_assets.end();

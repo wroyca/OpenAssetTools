@@ -1,5 +1,8 @@
 #include "ObjLoaderIW4.h"
 
+#include "Utils/Logging/Log.h"
+
+#ifdef ARCH_x64
 #include "Asset/GlobalAssetPoolsLoader.h"
 #include "Game/IW4/AssetMarkerIW4.h"
 #include "Game/IW4/Font/FontLoaderIW4.h"
@@ -32,13 +35,17 @@
 #include "Weapon/RawLoaderWeaponIW4.h"
 
 #include <memory>
+#endif // ARCH_x64
 
 using namespace IW4;
 
-void ObjLoader::LoadReferencedContainersForZone(ISearchPath& searchPath, Zone& zone) const {}
+void ObjLoader::LoadReferencedContainersForZone([[maybe_unused]] ISearchPath& searchPath, [[maybe_unused]] Zone& zone) const
+{
+}
 
-void ObjLoader::UnloadContainersOfZone(Zone& zone) const {}
+void ObjLoader::UnloadContainersOfZone([[maybe_unused]] Zone& zone) const {}
 
+#ifdef ARCH_x64
 namespace
 {
     void ConfigureDefaultCreators(AssetCreatorCollection& collection, Zone& zone)
@@ -84,12 +91,45 @@ namespace
         collection.AddDefaultAssetCreator(std::make_unique<DefaultAssetCreator<AssetAddonMapEnts>>(memory));
     }
 
+    void ConfigureLoaders(AssetCreatorCollection& collection, Zone& zone, ISearchPath& searchPath, IGdtQueryable& gdt)
+    {
+        auto& memory = zone.Memory();
+
+        collection.AddAssetCreator(phys_preset::CreateRawLoaderIW4(memory, searchPath, zone));
+        collection.AddAssetCreator(phys_preset::CreateGdtLoaderIW4(memory, gdt, zone));
+        collection.AddAssetCreator(xanim::CreateLoaderIW4(memory, searchPath, zone));
+        collection.AddAssetCreator(xmodel::CreateLoaderIW4(memory, searchPath, zone));
+        collection.AddAssetCreator(techset::CreateVertexShaderLoaderIW4(memory, searchPath));
+        collection.AddAssetCreator(techset::CreatePixelShaderLoaderIW4(memory, searchPath));
+        collection.AddAssetCreator(image::CreateLoaderEmbeddedIW4(memory, searchPath));
+        collection.AddAssetCreator(image::CreateLoaderExternalIW4(memory, searchPath));
+        collection.AddAssetCreator(font::CreateLoaderIW4(memory, searchPath));
+        collection.AddAssetCreator(tracer::CreateRawLoaderIW4(memory, searchPath, zone));
+        collection.AddAssetCreator(tracer::CreateGdtLoaderIW4(memory, gdt, zone));
+        collection.AddAssetCreator(vehicle::CreateRawLoaderIW4(memory, searchPath, zone));
+        collection.AddAssetCreator(vehicle::CreateGdtLoaderIW4(memory, gdt, zone));
+
+        collection.AddAssetCreator(material::CreateLoaderIW4(memory, searchPath));
+        collection.AddAssetCreator(sound_curve::CreateLoaderIW4(memory, searchPath));
+        collection.AddAssetCreator(light_def::CreateLoaderIW4(memory, searchPath));
+        collection.AddAssetCreator(menu::CreateMenuListLoaderIW4(memory, searchPath));
+        collection.AddAssetCreator(localize::CreateLoaderIW4(memory, searchPath, zone));
+        collection.AddAssetCreator(weapon::CreateRawLoaderIW4(memory, searchPath, zone));
+        collection.AddAssetCreator(weapon::CreateGdtLoaderIW4(memory, searchPath, gdt, zone));
+        collection.AddAssetCreator(raw_file::CreateLoaderIW4(memory, searchPath));
+        collection.AddAssetCreator(string_table::CreateLoaderIW4(memory, searchPath));
+        collection.AddAssetCreator(leaderboard::CreateLoaderIW4(memory, searchPath));
+        collection.AddAssetCreator(structured_data_def::CreateLoaderIW4(memory, searchPath));
+
+        collection.AddSubAssetCreator(weapon::CreateAccuracyGraphLoaderIW4(memory, searchPath));
+    }
+
     void ConfigureGlobalAssetPoolsLoaders(AssetCreatorCollection& collection, Zone& zone)
     {
         collection.AddAssetCreator(std::make_unique<GlobalAssetPoolsLoader<AssetPhysPreset>>(zone));
         collection.AddAssetCreator(std::make_unique<GlobalAssetPoolsLoader<AssetPhysCollMap>>(zone));
         collection.AddAssetCreator(std::make_unique<GlobalAssetPoolsLoader<AssetXAnim>>(zone));
-        // collection.AddAssetCreator(std::make_unique<GlobalAssetPoolsLoader<AssetXModelSurfs>>(zone));
+        // AssetXModelSurfs has no AssetMarkerWrapper, so it cannot be pooled globally: reached through XModel, never named on its own.
         collection.AddAssetCreator(std::make_unique<GlobalAssetPoolsLoader<AssetXModel>>(zone));
         collection.AddAssetCreator(std::make_unique<GlobalAssetPoolsLoader<AssetMaterial>>(zone));
         collection.AddAssetCreator(std::make_unique<GlobalAssetPoolsLoader<AssetPixelShader>>(zone));
@@ -100,7 +140,7 @@ namespace
         collection.AddAssetCreator(std::make_unique<GlobalAssetPoolsLoader<AssetSound>>(zone));
         collection.AddAssetCreator(std::make_unique<GlobalAssetPoolsLoader<AssetSoundCurve>>(zone));
         collection.AddAssetCreator(std::make_unique<GlobalAssetPoolsLoader<AssetLoadedSound>>(zone));
-        // collection.AddAssetCreator(std::make_unique<GlobalAssetPoolsLoader<AssetClipMapSp>>(zone));
+        // AssetClipMapSp has no AssetMarkerWrapper, so it cannot be pooled globally: the SP clipmap has no marker (only the MP one does).
         collection.AddAssetCreator(std::make_unique<GlobalAssetPoolsLoader<AssetClipMapMp>>(zone));
         collection.AddAssetCreator(std::make_unique<GlobalAssetPoolsLoader<AssetComWorld>>(zone));
         collection.AddAssetCreator(std::make_unique<GlobalAssetPoolsLoader<AssetGameWorldSp>>(zone));
@@ -124,58 +164,26 @@ namespace
         collection.AddAssetCreator(std::make_unique<GlobalAssetPoolsLoader<AssetVehicle>>(zone));
         collection.AddAssetCreator(std::make_unique<GlobalAssetPoolsLoader<AssetAddonMapEnts>>(zone));
     }
-
-    void ConfigureLoaders(AssetCreatorCollection& collection, Zone& zone, ISearchPath& searchPath, IGdtQueryable& gdt)
-    {
-        auto& memory = zone.Memory();
-
-        collection.AddAssetCreator(phys_preset::CreateRawLoaderIW4(memory, searchPath, zone));
-        collection.AddAssetCreator(phys_preset::CreateGdtLoaderIW4(memory, gdt, zone));
-        // collection.AddAssetCreator(std::make_unique<AssetLoaderPhysCollMap>(memory));
-        collection.AddAssetCreator(xanim::CreateLoaderIW4(memory, searchPath, zone));
-        collection.AddAssetCreator(xmodel::CreateLoaderIW4(memory, searchPath, zone));
-        collection.AddAssetCreator(material::CreateLoaderIW4(memory, searchPath));
-        collection.AddAssetCreator(techset::CreateVertexShaderLoaderIW4(memory, searchPath));
-        collection.AddAssetCreator(techset::CreatePixelShaderLoaderIW4(memory, searchPath));
-        // collection.AddAssetCreator(std::make_unique<AssetLoaderTechset>(memory));
-        collection.AddAssetCreator(image::CreateLoaderEmbeddedIW4(memory, searchPath));
-        collection.AddAssetCreator(image::CreateLoaderExternalIW4(memory, searchPath));
-        // collection.AddAssetCreator(std::make_unique<AssetLoaderSound>(memory));
-        collection.AddAssetCreator(sound_curve::CreateLoaderIW4(memory, searchPath));
-        // collection.AddAssetCreator(std::make_unique<AssetLoaderLoadedSound>(memory));
-        // collection.AddAssetCreator(std::make_unique<AssetLoaderClipMap>(memory));
-        // collection.AddAssetCreator(std::make_unique<AssetLoaderComWorld>(memory));
-        // collection.AddAssetCreator(std::make_unique<AssetLoaderGameWorldSp>(memory));
-        // collection.AddAssetCreator(std::make_unique<AssetLoaderGameWorldMp>(memory));
-        // collection.AddAssetCreator(std::make_unique<AssetLoaderMapEnts>(memory));
-        // collection.AddAssetCreator(std::make_unique<AssetLoaderFxWorld>(memory));
-        // collection.AddAssetCreator(std::make_unique<AssetLoaderGfxWorld>(memory));
-        collection.AddAssetCreator(light_def::CreateLoaderIW4(memory, searchPath));
-        collection.AddAssetCreator(font::CreateLoaderIW4(memory, searchPath));
-        collection.AddAssetCreator(menu::CreateMenuListLoaderIW4(memory, searchPath));
-        // collection.AddAssetCreator(std::make_unique<AssetLoaderMenu>(memory));
-        collection.AddAssetCreator(localize::CreateLoaderIW4(memory, searchPath, zone));
-        collection.AddAssetCreator(weapon::CreateRawLoaderIW4(memory, searchPath, zone));
-        collection.AddAssetCreator(weapon::CreateGdtLoaderIW4(memory, searchPath, gdt, zone));
-        // collection.AddAssetCreator(std::make_unique<AssetLoaderFx>(memory));
-        // collection.AddAssetCreator(std::make_unique<AssetLoaderImpactFx>(memory));
-        collection.AddAssetCreator(raw_file::CreateLoaderIW4(memory, searchPath));
-        collection.AddAssetCreator(string_table::CreateLoaderIW4(memory, searchPath));
-        collection.AddAssetCreator(leaderboard::CreateLoaderIW4(memory, searchPath));
-        collection.AddAssetCreator(structured_data_def::CreateLoaderIW4(memory, searchPath));
-        collection.AddAssetCreator(tracer::CreateRawLoaderIW4(memory, searchPath, zone));
-        collection.AddAssetCreator(tracer::CreateGdtLoaderIW4(memory, gdt, zone));
-        collection.AddAssetCreator(vehicle::CreateRawLoaderIW4(memory, searchPath, zone));
-        collection.AddAssetCreator(vehicle::CreateGdtLoaderIW4(memory, gdt, zone));
-        // collection.AddAssetCreator(std::make_unique<AssetLoaderAddonMapEnts>(memory));
-
-        collection.AddSubAssetCreator(weapon::CreateAccuracyGraphLoaderIW4(memory, searchPath));
-    }
 } // namespace
 
-void ObjLoader::ConfigureCreatorCollection(AssetCreatorCollection& collection, Zone& zone, ISearchPath& searchPath, IGdtQueryable& gdt) const
+namespace IW4
 {
-    ConfigureDefaultCreators(collection, zone);
-    ConfigureLoaders(collection, zone, searchPath, gdt);
-    ConfigureGlobalAssetPoolsLoaders(collection, zone);
-}
+    void ObjLoader::ConfigureCreatorCollection(AssetCreatorCollection& collection, Zone& zone, ISearchPath& searchPath, IGdtQueryable& gdt) const
+    {
+        ConfigureDefaultCreators(collection, zone);
+        ConfigureLoaders(collection, zone, searchPath, gdt);
+        ConfigureGlobalAssetPoolsLoaders(collection, zone);
+    }
+} // namespace IW4
+#else
+namespace IW4
+{
+    void ObjLoader::ConfigureCreatorCollection([[maybe_unused]] AssetCreatorCollection& collection,
+                                               [[maybe_unused]] Zone& zone,
+                                               [[maybe_unused]] ISearchPath& searchPath,
+                                               [[maybe_unused]] IGdtQueryable& gdt) const
+    {
+        con::error("Loading IW4 assets from source needs a 64 bit build: its pointers are 8 bytes wide.");
+    }
+} // namespace IW4
+#endif // ARCH_x64

@@ -33,6 +33,9 @@ public:
     [[nodiscard]] virtual WordSize GetWordSize() const = 0;
     virtual void SetWordSize(WordSize wordSize) = 0;
 
+    [[nodiscard]] virtual WordSize GetAllocAlignmentWordSize() const = 0;
+    virtual void SetAllocAlignmentWordSize(WordSize wordSize) = 0;
+
     [[nodiscard]] virtual const std::vector<EnumDefinition*>& GetAllEnums() const = 0;
     [[nodiscard]] virtual const std::vector<StructDefinition*>& GetAllStructs() const = 0;
     [[nodiscard]] virtual const std::vector<UnionDefinition*>& GetAllUnions() const = 0;

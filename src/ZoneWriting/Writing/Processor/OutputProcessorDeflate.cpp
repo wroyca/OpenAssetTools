@@ -91,6 +91,8 @@ public:
             m_stream.next_out = m_buffer.get();
             m_stream.avail_out = static_cast<unsigned>(m_buffer_size);
         }
+
+        m_base->m_base_stream->Flush();
     }
 
     [[nodiscard]] int64_t Pos() const

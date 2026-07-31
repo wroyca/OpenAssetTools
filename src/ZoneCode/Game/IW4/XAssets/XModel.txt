@@ -54,8 +54,8 @@ reorder:
 // XSurfaceVertexInfo
 use XSurfaceVertexInfo;
 set reusable vertsBlend;
-set count vertsBlend vertCount[0] 
-						+ 3 * vertCount[1] 
+set count vertsBlend vertCount[0]
+						+ 3 * vertCount[1]
 						+ 5 * vertCount[2]
 						+ 7 * vertCount[3];
 

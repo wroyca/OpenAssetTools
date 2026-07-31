@@ -104,10 +104,10 @@ namespace IW4
         void* data;
     };
 
-    typedef tdef_align32(16) char raw_byte16;
-    typedef tdef_align32(16) float raw_float16;
+    typedef tdef_align64(16) char raw_byte16;
+    typedef tdef_align64(16) float raw_float16;
     typedef unsigned int raw_uint;
-    typedef tdef_align32(128) unsigned int raw_uint128;
+    typedef tdef_align64(128) unsigned int raw_uint128;
     typedef unsigned char cbrushedge_t;
     typedef unsigned short r_index_t;
 
@@ -279,7 +279,7 @@ namespace IW4
     };
 
     typedef unsigned char ByteVec[3];
-    typedef tdef_align32(4) unsigned short UShortVec[3];
+    typedef tdef_align64(4) unsigned short UShortVec[3];
 
     union XAnimDynamicFrames
     {
@@ -293,7 +293,11 @@ namespace IW4
         uint16_t _2[1];
     };
 
-    struct type_align32(4) XAnimPartTransFrames
+    // IW4 x86 forces this struct to 4-byte alignment. Under the
+    // Microsoft x64 ABI the embedded XAnimDynamicFrames union holds
+    // pointers, so the natural alignment is 8 and the forced value
+    // cannot be carried over.
+    struct XAnimPartTransFrames
     {
         vec3_t mins;
         vec3_t size;
@@ -325,7 +329,9 @@ namespace IW4
         int16_t value[2];
     };
 
-    struct type_align32(4) XAnimDeltaPartQuatDataFrames2
+    // Same as XAnimPartTransFrames: the XQuat2* member makes this
+    // 8-aligned on x64, so the x86 forced 4-byte alignment is dropped.
+    struct XAnimDeltaPartQuatDataFrames2
     {
         XQuat2* frames;
         XAnimDynamicIndicesQuat2 indices;
@@ -513,7 +519,7 @@ namespace IW4
         uint16_t i[3];
     };
 
-    typedef tdef_align32(16) XSurfaceTri XSurfaceTri16;
+    typedef tdef_align64(16) XSurfaceTri XSurfaceTri16;
 
     struct XSurface
     {
@@ -633,10 +639,65 @@ namespace IW4
         float imag;
     };
 
+    // The other structure that genuinely differs from IW4 x86, so again the evidence is written out.
+    // The x86 model is:
+    //
+    //     struct water_t {
+    //         WaterWritable writable;   // { float floatTime; }
+    //         complex_s* H0;            // { float real; float imag; }, so 8 bytes per element
+    //         float* wTerm;
+    //         int M, N;
+    //         float Lx, Lz, gravity, windvel, winddir[2], amplitude, codeConstant[4];
+    //         GfxImage* image;
+    //     };
+    //
+    // Compiled for x64 that is 88 bytes with H0 at +8, wTerm at +16, M at +24 and image at +80.
+    // Load_water_t at 0x140123EA0 disagrees on every one of those:
+    //
+    //     140123ea0  sub     rsp, 28h
+    //     140123ea4  mov     rdx, cs:qword_140DFEB28
+    //     140123eab  mov     r8d, 60h                 ; (1) body is 0x60 = 96 bytes, not 88
+    //     140123eb1  call    Load_Stream
+    //     140123eb6  mov     rax, cs:qword_140DFEB28
+    //     140123ebd  cmp     qword ptr [rax+8], 0     ; first array
+    //     140123ec2  jz      short loc_140123F05
+    //     140123ec4  mov     ecx, 3
+    //     140123ec9  call    DB_AllocStreamPos        ; align 4
+    //     140123ece  mov     rdx, rax
+    //     140123ed1  mov     cl, 1
+    //     140123ed3  mov     rax, cs:qword_140DFEB28
+    //     140123eda  mov     [rax+8], rdx
+    //     140123ede  mov     rax, cs:qword_140DFEB28
+    //     140123ee5  mov     cs:qword_140DFD688, rdx
+    //     140123eec  mov     r8d, [rax+24h]           ; (2) N at +36
+    //     140123ef0  imul    r8d, [rax+20h]           ;     times M at +32
+    //     140123ef5  shl     r8d, 2                   ;     times 4: M * N floats
+    //     140123ef9  call    Load_Stream
+    //     ...      the identical sequence repeats for [rax+10h] and [rax+18h]  ; (3) THREE arrays
+    //     140123f95  add     rax, 58h                 ; (4) image at +88
+    //     140123f9b  mov     cs:qword_140DFE930, rax
+    //     140123fa6  jmp     Load_GfxImagePtr
+    //
+    //  (1) the body is 96 bytes.
+    //  (2) the counts come from +32 and +36, so M and N are there, not at +24 and +28.
+    //  (3) there are three array pointers, at +8, +16 and +24. +24 receives an allocated pointer,
+    //      so it cannot be `int M` as the x86 layout would have it.
+    //  (4) the image is at +88.
+    //
+    // Which of the three arrays is which follows from arithmetic rather than from the loader. All
+    // three are read as `M * N * 4`, so none of them can be x86's H0: that is an interleaved
+    // complex_s array and would be `M * N * 8`. But two of them together are exactly `M * N * 8`.
+    // So this build stores H0's real and imaginary parts as two planar float arrays instead of one
+    // interleaved array, and the third array is wTerm, which matches x86 in both size and relative
+    // position. Total stream consumed is `M * N * 12` either way.
+    //
+    // Which planar half is the real part is not established, so those two stay numbered.
+    //
     struct water_t
     {
         WaterWritable writable;
-        complex_s* H0;
+        float* H0Part0;
+        float* H0Part1;
         float* wTerm;
         int M;
         int N;
@@ -972,7 +1033,7 @@ namespace IW4
         unsigned int toolFlags;
     };
 
-    struct gcc_align32(8) GfxDrawSurfFields
+    struct gcc_align64(8) GfxDrawSurfFields
     {
         uint64_t objectId : 16;
         uint64_t reflectionProbeIndex : 8;
@@ -989,8 +1050,8 @@ namespace IW4
 
     union GfxDrawSurf
     {
-        gcc_align32(8) GfxDrawSurfFields fields;
-        gcc_align32(8) uint64_t packed;
+        gcc_align64(8) GfxDrawSurfFields fields;
+        gcc_align64(8) uint64_t packed;
     };
 
     // The sort key is translated to a numeric value inside the material templates
@@ -1122,7 +1183,7 @@ namespace IW4
         GfxStateBits* stateBitsTable;
     };
 
-    struct type_align32(4) GfxImageLoadDef
+    struct type_align64(4) GfxImageLoadDef
     {
         char levelCount;
         char pad[3];
@@ -1270,32 +1331,10 @@ namespace IW4
         unsigned char dest;
     };
 
-    enum MaterialVertexDeclType
-    {
-        VERTDECL_GENERIC = 0x0,
-        VERTDECL_PACKED = 0x1,
-        VERTDECL_WORLD = 0x2,
-        VERTDECL_WORLD_T1N0 = 0x3,
-        VERTDECL_WORLD_T1N1 = 0x4,
-        VERTDECL_WORLD_T2N0 = 0x5,
-        VERTDECL_WORLD_T2N1 = 0x6,
-        VERTDECL_WORLD_T2N2 = 0x7,
-        VERTDECL_WORLD_T3N0 = 0x8,
-        VERTDECL_WORLD_T3N1 = 0x9,
-        VERTDECL_WORLD_T3N2 = 0xA,
-        VERTDECL_WORLD_T4N0 = 0xB,
-        VERTDECL_WORLD_T4N1 = 0xC,
-        VERTDECL_WORLD_T4N2 = 0xD,
-        VERTDECL_POS_TEX = 0xE,
-        VERTDECL_STATICMODELCACHE = 0xF,
-
-        VERTDECL_COUNT
-    };
-
     struct MaterialVertexStreamRouting
     {
         MaterialStreamRouting data[13];
-        void /*IDirect3DVertexDeclaration9*/* decl[VERTDECL_COUNT];
+        void /*IDirect3DVertexDeclaration9*/* decl[16];
     };
 
     struct MaterialVertexDeclaration
@@ -1733,7 +1772,7 @@ namespace IW4
         bool hasBeenUploaded;
         unsigned char unused[1];
         MaterialTechniqueSet* remappedTechniqueSet;
-        MaterialTechnique* techniques[TECHNIQUE_COUNT];
+        MaterialTechnique* techniques[48];
     };
 
     union RawFileBuffer
@@ -1764,17 +1803,27 @@ namespace IW4
         StringTableCell* values;
     };
 
+    // Only one offset in here is verified: the sound data byte count sits at +24. Load_MssSound at
+    // 0x1401206C0 uses [rax+18h] as the Load_Stream size, and sub_1402C71F0 uses the same field as
+    // both its allocation size and its memcpy length. The IW4 x86 order, re-aligned for 8 byte
+    // pointers, would put data_len at 16 and `bits` at 24, so the retail x64 order is genuinely
+    // different rather than merely repadded.
+    //
+    // Moving initial_ptr up to +16 is the smallest arrangement that puts data_len at +24 and still
+    // totals the 48 bytes the structure must occupy, but the positions of every field other than
+    // data_len remain unverified. See Q-006 in docs/IW4-research.md. They do not affect zone
+    // traversal, which only needs data_len, but they do affect any dumper that writes audio.
     struct AILSOUNDINFO
     {
         int format;
         const void* data_ptr;
+        const void* initial_ptr;
         unsigned int data_len;
         unsigned int rate;
         int bits;
         int channels;
         unsigned int samples;
         unsigned int block_size;
-        const void* initial_ptr;
     };
 
     struct MssSound
@@ -1817,24 +1866,107 @@ namespace IW4
         SoundFileRef u;
     };
 
-    struct MSSSpeakerLevels
+    // This structure differs from IW4 x86. The x86 model is:
+    //
+    //     struct MSSSpeakerLevels { int speaker; int numLevels; float levels[2]; };
+    //
+    // which is also 16 bytes, so the size alone proves nothing. What settles it is the loader,
+    // Load_MSSChannelMap at 0x14011C2D0, which walks a 32 byte element as two 16 byte entries:
+    //
+    //     14011c320  mov     r8d, 10h                 ; 16 byte entry
+    //     14011c326  mov     cs:qword_140DFE458, rbx
+    //     14011c32d  mov     rdx, rbx
+    //     14011c330  xor     ecx, ecx
+    //     14011c332  call    Load_Stream
+    //     14011c337  mov     rax, cs:qword_140DFE458
+    //     14011c33e  cmp     qword ptr [rax+8], 0     ; (1) +8 is tested as a QWORD
+    //     14011c343  jz      short loc_14011C37A
+    //     14011c345  mov     ecx, 3
+    //     14011c34a  call    DB_AllocStreamPos        ; align 4
+    //     14011c34f  mov     rdx, rax
+    //     14011c352  mov     cl, 1
+    //     14011c354  mov     rax, cs:qword_140DFE458
+    //     14011c35b  mov     [rax+8], rdx             ; (2) +8 RECEIVES the allocated pointer
+    //     14011c35f  mov     rax, cs:qword_140DFE458
+    //     14011c366  mov     cs:qword_140DFD688, rdx
+    //     14011c36d  movzx   r8d, byte ptr [rax]      ; (3) count is a BYTE load at +0
+    //     14011c371  shl     r8d, 3                   ;     times 8
+    //     14011c375  call    Load_Stream              ;     read count * 8 bytes
+    //     14011c37a  add     rbx, 10h                 ; next entry, stride 16
+    //     14011c37e  sub     rdi, 1
+    //     14011c382  jnz     short loc_14011C320      ; exactly two entries
+    //
+    // Three separate facts fall out of that, and each one on its own rules out the x86 layout:
+    //
+    //  (1)+(2) +8 holds a pointer. The loader tests it as a qword and then writes an allocation
+    //          result into it. It cannot be `float levels[2]`, which would be overwritten.
+    //  (3)     the count is a byte at +0, not an int at +4. A compiler does not narrow an int32
+    //          load to `movzx ...byte` when the value feeds a size computation, because that would
+    //          be wrong for counts above 255. The byte load means the field is byte sized.
+    //
+    // So the levels are behind a pointer here and inline in x86, and the count moved to +0.
+    //
+    // What the seven bytes after the count are is genuinely unknown. Observing them zero does not
+    // settle it: an `int speaker` of 2 followed by an `int numLevels` of 0 also reads as a count
+    // byte followed by seven zeroes. They are zero in all 20 entries present in retail mp_rust,
+    // which is every entry in that zone, alongside a set level pointer and a count drawn from
+    // {2, 4, 6, 12}. Those four values are what a 2x2 grid of source channels against output
+    // speakers produces for mono and stereo sources feeding stereo and 5.1 outputs: 1x2, 1x6, 2x2
+    // and 2x6, which is at least consistent with the count being a level count.
+    //
+    // Note that Load_SpeakerMap and Load_MSSChannelMap have no callers outside the loader chain,
+    // so nothing ever reads these fields back. The reference implementation reached the same shape
+    // independently and also left them unnamed.
+    //
+    // The level entries themselves did decode, from the data rather
+    // than the code. Dumping them out of retail mp_rust gives, for a
+    // count of 4:
+    //
+    //     00 00 00 00 | 00 00 80 3f      (0, 0) = 1.0
+    //     01 00 00 00 | 00 00 00 00      (1, 0) = 0.0
+    //     00 01 00 00 | 00 00 00 00      (0, 1) = 0.0
+    //     01 01 00 00 | 00 00 80 3f      (1, 1) = 1.0
+    //
+    // which is an identity stereo mix matrix. The count of 6 is one
+    // source channel against speakers 0 to 5 at 0.5, 0.5, 0, 0, 0, 0,
+    // and the count of 12 is two source channels against those same six
+    // speakers. So an entry is a source channel index, a speaker index,
+    // two unused bytes and a float gain, and levelCount is the number
+    // of such triples. vec2_t is used only because the element is 8
+    // bytes.
+    struct MSSSpeakerLevel
     {
-        int speaker;
-        int numLevels;
-        float levels[2];
+        unsigned char channel;
+        unsigned char speaker;
+        unsigned char unused[2];
+        float gain;
     };
 
+    struct MSSSpeakerLevels
+    {
+        unsigned char levelCount;
+        unsigned char unknown_1[7];
+        MSSSpeakerLevel* levels;
+    };
+
+    // 32 bytes, walked by Load_MSSChannelMap as exactly two MSSSpeakerLevels entries. The index is
+    // the speaker configuration: 0 is two speakers, 1 is six.
     struct MSSChannelMap
     {
-        int speakerCount;
-        MSSSpeakerLevels speakers[6];
+        MSSSpeakerLevels speakers[2];
     };
 
     struct SpeakerMap
     {
         bool isDefault;
         const char* name;
-        MSSChannelMap channelMaps[2][2];
+        // Load_SpeakerMap at 0x14011C200 reads an 80 byte body and takes the name pointer at +8. It
+        // also reads 64 bytes at +16 which it walks as two MSSChannelMap elements of 32 bytes each.
+        // The IW4 model nests an MSSChannelMap holding six speakers here, which would make the body
+        // 416 bytes and over-read every alias by 336.
+        //
+        // The index is the source channel count minus one: 0 is mono, 1 is stereo.
+        MSSChannelMap channelMaps[2];
     };
 
     struct snd_alias_t
@@ -2473,23 +2605,22 @@ namespace IW4
 
     enum FxElemType
     {
-        FX_ELEM_TYPE_SPRITE_BILLBOARD,
-        FX_ELEM_TYPE_SPRITE_ORIENTED,
-        FX_ELEM_TYPE_TAIL,
-        FX_ELEM_TYPE_TRAIL,
-        FX_ELEM_TYPE_CLOUD,
-        FX_ELEM_TYPE_SPARK_CLOUD,
-        FX_ELEM_TYPE_SPARK_FOUNTAIN,
-        FX_ELEM_TYPE_MODEL,
-        FX_ELEM_TYPE_OMNI_LIGHT,
-        FX_ELEM_TYPE_SPOT_LIGHT,
-        FX_ELEM_TYPE_SOUND,
-        FX_ELEM_TYPE_DECAL,
-        FX_ELEM_TYPE_RUNNER,
-
-        FX_ELEM_TYPE_COUNT,
-        FX_ELEM_TYPE_LAST_SPRITE = FX_ELEM_TYPE_TRAIL,
-        FX_ELEM_TYPE_LAST_DRAWN = FX_ELEM_TYPE_SPOT_LIGHT,
+        FX_ELEM_TYPE_SPRITE_BILLBOARD = 0x0,
+        FX_ELEM_TYPE_SPRITE_ORIENTED = 0x1,
+        FX_ELEM_TYPE_TAIL = 0x2,
+        FX_ELEM_TYPE_TRAIL = 0x3,
+        FX_ELEM_TYPE_CLOUD = 0x4,
+        FX_ELEM_TYPE_SPARK_CLOUD = 0x5,
+        FX_ELEM_TYPE_SPARK_FOUNTAIN = 0x6,
+        FX_ELEM_TYPE_MODEL = 0x7,
+        FX_ELEM_TYPE_OMNI_LIGHT = 0x8,
+        FX_ELEM_TYPE_SPOT_LIGHT = 0x9,
+        FX_ELEM_TYPE_SOUND = 0xA,
+        FX_ELEM_TYPE_DECAL = 0xB,
+        FX_ELEM_TYPE_RUNNER = 0xC,
+        FX_ELEM_TYPE_COUNT = 0xD,
+        FX_ELEM_TYPE_LAST_SPRITE = 0x3,
+        FX_ELEM_TYPE_LAST_DRAWN = 0x9,
     };
 
     struct FxIntRange
@@ -2724,20 +2855,10 @@ namespace IW4
         Glyph* glyphs;
     };
 
-    enum FxFleshType
-    {
-        FX_FLESHTYPE_BODY_NONFATAL = 0x0,
-        FX_FLESHTYPE_BODY_FATAL = 0x1,
-        FX_FLESHTYPE_HEAD_NONFATAL = 0x2,
-        FX_FLESHTYPE_HEAD_FATAL = 0x3,
-
-        FX_FLESHTYPE_COUNT,
-    };
-
     struct FxImpactEntry
     {
         FxEffectDef* nonflesh[31];
-        FxEffectDef* flesh[FX_FLESHTYPE_COUNT];
+        FxEffectDef* flesh[4];
     };
 
     struct FxImpactTable
@@ -3080,23 +3201,6 @@ namespace IW4
         float origin[3];
     };
 
-    enum DynEntityDrawType
-    {
-        DYNENT_DRAW_MODEL = 0x0,
-        DYNENT_DRAW_BRUSH = 0x1,
-
-        DYNENT_DRAW_COUNT,
-    };
-
-    enum DynEntityCollType
-    {
-        DYNENT_COLL_CLIENT_FIRST = 0x0,
-        DYNENT_COLL_CLIENT_MODEL = 0x0,
-        DYNENT_COLL_CLIENT_BRUSH = 0x1,
-
-        DYNENT_COLL_COUNT,
-    };
-
     enum DynEntityType
     {
         DYNENT_TYPE_INVALID = 0x0,
@@ -3131,6 +3235,17 @@ namespace IW4
         uint16_t flags;
         uint16_t lightingHandle;
         int health;
+
+        // Retail allocates 16 bytes per entry, not the 12 the fields above account for. In
+        // Load_clipMap_t at 0x1401217D0 both dynEntClientList arrays are sized with "shl r8d, 4"
+        // against dynEntCount, where the pose list beside them uses "shl 5" for 32 and the coll list
+        // "lea r8d, [r8+r8*4]; shl r8d, 2" for 20. Both of which match, but only this one is short.
+        //
+        // I'm not sure what the 4 bytes hold, but the array is in the runtime
+        // block, which is memset rather than read, so nothing in the fastfile describes it and no
+        // loader touches it, so only the size has any effect, hence a trailing run rather than an
+        // invented field somewhere in the middle.
+        char unknown_12[4];
     };
 
     struct DynEntityColl
@@ -3141,8 +3256,8 @@ namespace IW4
         float linkMaxs[2];
     };
 
-    typedef tdef_align32(128) cbrush_t cbrush_array_t;
-    typedef tdef_align32(128) Bounds BoundsArray;
+    typedef tdef_align64(128) cbrush_t cbrush_array_t;
+    typedef tdef_align64(128) Bounds BoundsArray;
 
     struct clipMap_t
     {
@@ -3188,13 +3303,17 @@ namespace IW4
         MapEnts* mapEnts;
         uint16_t smodelNodeCount;
         SModelAabbNode* smodelNodes;
-        uint16_t dynEntCount[DYNENT_COLL_COUNT];
-        DynEntityDef* dynEntDefList[DYNENT_DRAW_COUNT];
-        DynEntityPose* dynEntPoseList[DYNENT_DRAW_COUNT];
-        DynEntityClient* dynEntClientList[DYNENT_DRAW_COUNT];
-        DynEntityColl* dynEntCollList[DYNENT_COLL_COUNT];
+        uint16_t dynEntCount[2];
+        DynEntityDef* dynEntDefList[2];
+        DynEntityPose* dynEntPoseList[2];
+        DynEntityClient* dynEntClientList[2];
+        DynEntityColl* dynEntCollList[2];
         unsigned int checksum;
-        char padding[48];
+        // Trailing runtime state the loader never reads. Sized so the struct reaches the 512 bytes
+        // that Load_clipMap_t reads at 0x1401217D0, and that DB_GetXAssetTypeSize reports for types
+        // 14 and 15. The x86 model uses 48 here and very field before this point keeps the same
+        // offsets, so the tail is the only difference.
+        char padding[108];
     };
 
     struct ComPrimaryLight
@@ -3514,6 +3633,13 @@ namespace IW4
         int physJointId;
         float vel[3];
         float avel[3];
+
+        // Retail allocates 48 bytes per entry, not the 36 the fields
+        // above account for: sub_140116C60 sizes the array as "48 *
+        // pieceLimit". The inherited IW4 struct is 12 bytes short. Like
+        // above it's not clear what those 12 bytes hold, and nothing in
+        // the fastfile describes it and no loader touches it.
+        char unknown_36[12];
     };
 
     struct FxGlassVertex
@@ -3762,7 +3888,7 @@ namespace IW4
         Bounds bounds;
     };
 
-    struct type_align32(4) GfxBrushModel
+    struct type_align64(4) GfxBrushModel
     {
         GfxBrushModelWritable writable;
         Bounds bounds;
@@ -3948,10 +4074,10 @@ namespace IW4
 
     struct GfxWorldDpvsDynamic
     {
-        unsigned int dynEntClientWordCount[DYNENT_DRAW_COUNT];
-        unsigned int dynEntClientCount[DYNENT_DRAW_COUNT];
-        raw_uint* dynEntCellBits[DYNENT_DRAW_COUNT];
-        raw_byte16* dynEntVisData[DYNENT_DRAW_COUNT][3];
+        unsigned int dynEntClientWordCount[2];
+        unsigned int dynEntClientCount[2];
+        raw_uint* dynEntCellBits[2];
+        raw_byte16* dynEntVisData[2][3];
     };
 
     struct GfxHeroOnlyLight
@@ -3967,8 +4093,8 @@ namespace IW4
         int exponent;
     };
 
-    typedef tdef_align32(128) GfxCellTree GfxCellTree128;
-    typedef tdef_align32(4) GfxSceneDynModel GfxSceneDynModel4;
+    typedef tdef_align64(128) GfxCellTree GfxCellTree128;
+    typedef tdef_align64(4) GfxSceneDynModel GfxSceneDynModel4;
 
     struct GfxWorld
     {
@@ -4005,7 +4131,7 @@ namespace IW4
         GfxSceneDynModel4* sceneDynModel;
         GfxSceneDynBrush* sceneDynBrush;
         raw_uint* primaryLightEntityShadowVis;
-        raw_uint* primaryLightDynEntShadowVis[DYNENT_DRAW_COUNT];
+        raw_uint* primaryLightDynEntShadowVis[2];
         char* nonSunPrimaryLightForModelDynEnt;
         GfxShadowGeometry* shadowGeom;
         GfxLightRegion* lightRegion;
@@ -4316,28 +4442,6 @@ namespace IW4
     {
         snd_alias_list_name* name;
         snd_alias_list_t* sound;
-    };
-
-    enum weaponAltModel_t
-    {
-        WEAP_ALT_MODEL0 = 0x0,
-        WEAP_ALT_MODEL1 = 0x1,
-        WEAP_ALT_MODEL2 = 0x2,
-        WEAP_ALT_MODEL3 = 0x3,
-        WEAP_ALT_MODEL4 = 0x4,
-        WEAP_ALT_MODEL5 = 0x5,
-        WEAP_ALT_MODEL6 = 0x6,
-        WEAP_ALT_MODEL7 = 0x7,
-        WEAP_ALT_MODEL8 = 0x8,
-        WEAP_ALT_MODEL9 = 0x9,
-        WEAP_ALT_MODEL10 = 0xA,
-        WEAP_ALT_MODEL11 = 0xB,
-        WEAP_ALT_MODEL12 = 0xC,
-        WEAP_ALT_MODEL13 = 0xD,
-        WEAP_ALT_MODEL14 = 0xE,
-        WEAP_ALT_MODEL15 = 0xF,
-
-        NUM_WEAP_ALTMODELS,
     };
 
     struct WeaponDef
@@ -4806,18 +4910,18 @@ namespace IW4
         WeaponCompleteDef weapCompleteDef;
         WeaponDef weapDef;
         uint16_t hideTags[32];
-        const char* szXAnims[NUM_WEAP_ANIMS];
-        XModel* gunXModel[NUM_WEAP_ALTMODELS];
-        const char* szXAnimsRightHanded[NUM_WEAP_ANIMS];
-        const char* szXAnimsLeftHanded[NUM_WEAP_ANIMS];
+        const char* szXAnims[37];
+        XModel* gunXModel[16];
+        const char* szXAnimsRightHanded[37];
+        const char* szXAnimsLeftHanded[37];
         uint16_t notetrackSoundMapKeys[16];
         uint16_t notetrackSoundMapValues[16];
         uint16_t notetrackRumbleMapKeys[16];
         uint16_t notetrackRumbleMapValues[16];
-        XModel* worldModel[NUM_WEAP_ALTMODELS];
-        float parallelBounce[SURF_TYPE_NUM];
-        float perpendicularBounce[SURF_TYPE_NUM];
-        float locationDamageMultipliers[HITLOC_COUNT];
+        XModel* worldModel[16];
+        float parallelBounce[31];
+        float perpendicularBounce[31];
+        float locationDamageMultipliers[20];
     };
 
     enum VehicleAxleType
@@ -4989,7 +5093,7 @@ namespace IW4
         SndAliasCustom speedSnd;
         float speedSndBlendSpeed;
         const char* surfaceSndPrefix;
-        SndAliasCustom surfaceSnds[SURF_TYPE_NUM];
+        SndAliasCustom surfaceSnds[31];
         float surfaceSndBlendSpeed;
         float slideVolume;
         float slideBlendSpeed;

@@ -54,7 +54,7 @@ ZoneDefinitionParserValue ZoneDefinitionLexer::GetNextToken()
         switch (c)
         {
         case '\"':
-            return ZoneDefinitionParserValue::String(GetPreviousCharacterPos(), new std::string(ReadString()));
+            return ZoneDefinitionParserValue::String(GetPreviousCharacterPos(), new std::string(ReadStringWithEscapeSequences()));
 
         case '>':
         case '<':

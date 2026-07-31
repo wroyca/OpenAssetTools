@@ -15,7 +15,6 @@
 #include <type_traits>
 #include <vector>
 
-// #define DEBUG_OFFSETS 1
 
 class ZoneStreamFillReadAccessor
 {
@@ -236,12 +235,11 @@ public:
         return static_cast<T*>(ConvertOffsetToAliasLookup(static_cast<const void*>(offset)));
     }
 
-#ifdef DEBUG_OFFSETS
-    virtual void DebugOffsets(size_t assetIndex) const = 0;
-#endif
+    virtual bool ReportBlockUsage() const = 0;
 
     static std::unique_ptr<ZoneInputStream> Create(unsigned pointerBitCount,
                                                    unsigned blockBitCount,
+                                                   unsigned offsetBitCount,
                                                    std::vector<XBlock*>& blocks,
                                                    block_t insertBlock,
                                                    ILoadingStream& stream,

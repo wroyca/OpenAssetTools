@@ -48,6 +48,8 @@
 
 #include <cassert>
 #include <iomanip>
+#include <map>
+#include <tuple>
 #include <nlohmann/json.hpp>
 
 using namespace nlohmann;
@@ -57,11 +59,22 @@ using namespace GAME;
 
 namespace
 {
+#if defined(FEATURE_IW4)
+    class MaterialTableOwnerZoneState final : public IZoneAssetDumperState
+    {
+    public:
+        std::map<std::tuple<const void*, const void*, const void*>, std::string> m_owners;
+    };
+#endif
+
     class JsonDumperImpl
     {
     public:
         JsonDumperImpl(AssetDumpingContext& context, std::ostream& stream)
             : m_stream(stream),
+#if defined(FEATURE_IW4)
+              m_table_owners(*context.GetZoneAssetDumperState<MaterialTableOwnerZoneState>()),
+#endif
               m_material_constants(*context.GetZoneAssetDumperState<MaterialConstantZoneState>())
         {
         }
@@ -70,6 +83,16 @@ namespace
         {
             JsonMaterial jsonMaterial;
             CreateJsonMaterial(jsonMaterial, material);
+#if defined(FEATURE_IW4)
+            if (material.textureTable || material.constantTable || material.stateBitsTable)
+            {
+                const auto [owner, inserted] = m_table_owners.m_owners.emplace(
+                    std::make_tuple(static_cast<const void*>(material.textureTable), static_cast<const void*>(material.constantTable), static_cast<const void*>(material.stateBitsTable)),
+                    material.info.name);
+                if (!inserted)
+                    jsonMaterial.shareTablesWith = owner->second;
+            }
+#endif
             json jRoot = jsonMaterial;
 
             jRoot["$schema"] = "http://openassettools.dev/schema/material.v1.json";
@@ -128,11 +151,25 @@ namespace
             jWater.codeConstant[2] = water.codeConstant[2];
             jWater.codeConstant[3] = water.codeConstant[3];
 
+#ifdef FEATURE_IW4
+            if (water.H0Part0)
+            {
+                const auto count = water.M * water.N;
+                jWater.h0 = base64::EncodeBase64(water.H0Part0, sizeof(float) * count);
+            }
+
+            if (water.H0Part1)
+            {
+                const auto count = water.M * water.N;
+                jWater.h0Part1 = base64::EncodeBase64(water.H0Part1, sizeof(float) * count);
+            }
+#else
             if (water.H0)
             {
                 const auto count = water.M * water.N;
                 jWater.h0 = base64::EncodeBase64(water.H0, sizeof(complex_s) * count);
             }
+#endif
 
             if (water.wTerm)
             {
@@ -182,6 +219,10 @@ namespace
             {
                 if (textureDef.u.image && textureDef.u.image->name)
                     jTextureDef.image = AssetName(textureDef.u.image->name);
+#if defined(FEATURE_IW4)
+                if (const auto* image = textureDef.u.image; image && image->name && image->name[0] != ',' && image->semantic != textureDef.semantic)
+                    jTextureDef.imageSemantic = static_cast<TextureSemantic>(image->semantic);
+#endif
             }
 #else
             if (textureDef.image && textureDef.image->name)
@@ -295,7 +336,7 @@ namespace
 
             jStateBitsTableEntry.polygonOffset = static_cast<GfxPolygonOffset_e>(structured.polygonOffset);
 
-#if defined(FEATURE_IW3)
+#if defined(FEATURE_IW3) || defined(FEATURE_IW4)
             const auto frontSet = structured.stencilFrontEnabled || structured.stencilFrontPass || structured.stencilFrontFail
                                   || structured.stencilFrontZFail || structured.stencilFrontFunc;
             const auto backSet = structured.stencilBackEnabled || structured.stencilBackPass || structured.stencilBackFail
@@ -310,7 +351,7 @@ namespace
                 JsonStencil jStencilFront;
                 CreateJsonStencil(
                     jStencilFront, structured.stencilFrontPass, structured.stencilFrontFail, structured.stencilFrontZFail, structured.stencilFrontFunc);
-#if defined(FEATURE_IW3)
+#if defined(FEATURE_IW3) || defined(FEATURE_IW4)
                 if (!structured.stencilFrontEnabled)
                     jStencilFront.enabled = false;
 #endif
@@ -322,7 +363,7 @@ namespace
                 JsonStencil jStencilBack;
                 CreateJsonStencil(
                     jStencilBack, structured.stencilBackPass, structured.stencilBackFail, structured.stencilBackZFail, structured.stencilBackFunc);
-#if defined(FEATURE_IW3)
+#if defined(FEATURE_IW3) || defined(FEATURE_IW4)
                 if (!structured.stencilBackEnabled)
                     jStencilBack.enabled = false;
 #endif
@@ -394,6 +435,9 @@ namespace
         }
 
         std::ostream& m_stream;
+#if defined(FEATURE_IW4)
+        MaterialTableOwnerZoneState& m_table_owners;
+#endif
         const MaterialConstantZoneState& m_material_constants;
     };
 } // namespace

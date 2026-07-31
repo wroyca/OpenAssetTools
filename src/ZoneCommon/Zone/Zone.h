@@ -7,6 +7,7 @@
 #include "ZoneMemory.h"
 #include "ZoneScriptStrings.h"
 
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <vector>
@@ -38,6 +39,9 @@ public:
     ZoneAssetPools m_pools;
 
     std::vector<XAssetInfoGeneric*> m_asset_list;
+
+    std::vector<std::uint8_t> m_timestamp;
+    std::vector<std::uint8_t> m_signature;
 
 private:
     std::unique_ptr<ZoneMemory> m_memory;

@@ -200,7 +200,7 @@ namespace
         return nullptr;
     }
 
-    std::optional<IwiLoaderResult> LoadIwi8(std::istream& stream)
+    std::optional<IwiLoaderResult> LoadIwi8(std::istream& stream, const IwiVersion version)
     {
         iwi8::IwiHeader header{};
 
@@ -258,8 +258,11 @@ namespace
                 const auto sizeOfMipLevel = texture->GetSizeOfMipLevel(currentMipLevel) * texture->GetFaceCount();
                 currentFileSize += sizeOfMipLevel;
 
-                if (currentMipLevel < static_cast<int>(std::extent_v<decltype(iwi8::IwiHeader::fileSizeForPicmip)>)
-                    && currentFileSize != header.fileSizeForPicmip[currentMipLevel])
+                const auto entryIsMeaningful =
+                    currentMipLevel < static_cast<int>(std::extent_v<decltype(iwi8::IwiHeader::fileSizeForPicmip)>)
+                    && (version == IwiVersion::IWI_8 || currentMipLevel == 0);
+
+                if (entryIsMeaningful && currentFileSize != header.fileSizeForPicmip[currentMipLevel])
                 {
                     con::error("Iwi has invalid file size for picmip {}", currentMipLevel);
                     return std::nullopt;
@@ -284,7 +287,7 @@ namespace
         };
 
         return IwiLoaderResult{
-            .m_version = IwiVersion::IWI_8,
+            .m_version = version,
             .m_meta = meta,
             .m_texture = std::move(texture),
         };
@@ -565,7 +568,10 @@ namespace image
             return LoadIwi6(stream);
 
         case 8:
-            return LoadIwi8(stream);
+            return LoadIwi8(stream, IwiVersion::IWI_8);
+
+        case 9:
+            return LoadIwi8(stream, IwiVersion::IWI_9);
 
         case 13:
             return LoadIwi13(stream);

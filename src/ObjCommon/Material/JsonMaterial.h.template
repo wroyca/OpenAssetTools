@@ -69,7 +69,7 @@ namespace GAME
         GfxStencilOp fail;
         GfxStencilOp zfail;
         GfxStencilFunc func;
-#if defined(FEATURE_IW3)
+#if defined(FEATURE_IW3) || defined(FEATURE_IW4)
         std::optional<bool> enabled;
 #endif
     };
@@ -80,7 +80,7 @@ namespace GAME
         fail,
         zfail,
         func
-#if defined(FEATURE_IW3)
+#if defined(FEATURE_IW3) || defined(FEATURE_IW4)
         ,
         enabled
 #endif
@@ -307,6 +307,9 @@ namespace GAME
         int m;
         int n;
         std::string h0;
+#ifdef FEATURE_IW4
+        std::string h0Part1;
+#endif
         std::string wTerm;
         float lx;
         float lz;
@@ -323,6 +326,9 @@ namespace GAME
         m,
         n,
         h0,
+#ifdef FEATURE_IW4
+        h0Part1,
+#endif
         wTerm,
         lx,
         lz,
@@ -393,6 +399,9 @@ namespace GAME
 #endif
         JsonSamplerState samplerState;
         std::string image;
+#if defined(FEATURE_IW4)
+        std::optional<TextureSemantic> imageSemantic;
+#endif
 #ifdef HAS_WATER
         std::optional<JsonWater> water;
 #endif
@@ -417,6 +426,9 @@ namespace GAME
 #endif
         out["samplerState"] = in.samplerState;
         out["image"] = in.image;
+#if defined(FEATURE_IW4)
+        optional_to_json(out, "imageSemantic", in.imageSemantic);
+#endif
 #ifdef HAS_WATER
         optional_to_json(out, "water", in.water);
 #endif
@@ -434,6 +446,9 @@ namespace GAME
 #endif
         in.at("samplerState").get_to(out.samplerState);
         in.at("image").get_to(out.image);
+#if defined(FEATURE_IW4)
+        optional_from_json(in, "imageSemantic", out.imageSemantic);
+#endif
 #ifdef HAS_WATER
         optional_from_json(in, "water", out.water);
 #endif
@@ -565,6 +580,9 @@ namespace GAME
 #if defined(FEATURE_IW3)
         std::optional<JsonDrawSurf> drawSurf;
 #endif
+#if defined(FEATURE_IW4)
+        std::optional<std::string> shareTablesWith;
+#endif
     };
 
     NLOHMANN_DEFINE_TYPE_EXTENSION(
@@ -589,6 +607,9 @@ namespace GAME
         constants,
 #if defined(FEATURE_IW3)
         drawSurf,
+#endif
+#if defined(FEATURE_IW4)
+        shareTablesWith,
 #endif
         stateBits
     );

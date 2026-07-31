@@ -217,7 +217,10 @@ namespace
         std::unique_ptr<menu::ParsingResult>
             ParseMenuFile(std::istream& stream, const std::string& menuFileName, const menu::MenuAssetZoneState& zoneState) const
         {
-            menu::MenuFileReader reader(stream, menuFileName, menu::FeatureLevel::IW4, m_search_path);
+            menu::MenuFileReader reader(stream,
+                                        menuFileName,
+                                        menu::FeatureLevel::IW4 /* IW4 shares IW4's menu feature set; the enum is about the format, not the build */,
+                                        m_search_path);
 
             reader.IncludeZoneState(zoneState);
             reader.SetPermissiveMode(ObjLoading::Configuration.MenuPermissiveParsing);

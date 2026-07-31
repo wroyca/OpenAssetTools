@@ -1,0 +1,20 @@
+#options GAME (IW4)
+
+#filename "Game/" + GAME + "/World/FxWorldJsonDumper" + GAME + ".h"
+
+#set GAME_HEADER "\"Game/" + GAME + "/" + GAME + ".h\""
+#set CLASS_NAME "FxWorldJsonDumper" + GAME
+
+#pragma once
+
+#include "Dumping/AbstractAssetDumper.h"
+#include GAME_HEADER
+
+namespace world
+{
+    class CLASS_NAME final : public AbstractAssetDumper<GAME::AssetFxWorld>
+    {
+    protected:
+        void DumpAsset(AssetDumpingContext& context, const XAssetInfo<GAME::AssetFxWorld::Type>& asset) override;
+    };
+} // namespace world

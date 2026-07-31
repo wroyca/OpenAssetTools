@@ -1,6 +1,6 @@
-// Game: Modern Warfare 2 (IW4)
 game IW4;
-wordsize 32;
+wordsize 64;
+allocalignwordsize 32;
 
 // Game Assets
 asset PhysPreset AssetPhysPreset;
@@ -84,4 +84,3 @@ block normal  XFILE_BLOCK_INDEX;
 #include "XAssets/TracerDef.txt"
 #include "XAssets/VehicleDef.txt"
 #include "XAssets/AddonMapEnts.txt"
-

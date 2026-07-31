@@ -1,12 +1,17 @@
+#ifdef ARCH_x64
+
 #include "ContentLoaderIW4.h"
 
 #include "Game/IW4/AssetLoaderIW4.h"
 #include "Game/IW4/IW4.h"
 #include "Loading/Exception/UnsupportedAssetTypeException.h"
+#include "Zone/Stream/ZoneStreamTrace.h"
 
 #include <cassert>
 
 using namespace IW4;
+
+static_assert(sizeof(void*) == 8u, "IW4 zones can only be loaded by a 64 bit build");
 
 ContentLoader::ContentLoader(Zone& zone, ZoneInputStream& stream)
     : ContentLoaderBase(zone, stream),
@@ -24,11 +29,7 @@ void ContentLoader::LoadScriptStringList(const bool atStreamStart)
     {
         assert(GetZonePointerType(varScriptStringList->strings) == ZonePointerType::FOLLOWING);
 
-#ifdef ARCH_x86
         varScriptStringList->strings = m_stream.Alloc<const char*>(4);
-#else
-        varScriptStringList->strings = m_stream.AllocOutOfBlock<const char*>(4, varScriptStringList->count);
-#endif
         varXString = varScriptStringList->strings;
         LoadXStringArray(true, varScriptStringList->count);
 
@@ -45,17 +46,22 @@ void ContentLoader::LoadXAsset(const bool atStreamStart) const
     case type_index:                                                                                                                                           \
     {                                                                                                                                                          \
         Loader_##typeName loader(m_zone, m_stream);                                                                                                            \
-        loader.Load(&varXAsset->header.headerEntry);                                                                                                           \
+        if (auto* assetInfo = loader.Load(&varXAsset->header.headerEntry))                                                                                     \
+            m_zone.m_asset_list.emplace_back(assetInfo);                                                                                                       \
         break;                                                                                                                                                 \
     }
-#define SKIP_ASSET(type_index, typeName, headerEntry)                                                                                                          \
-    case type_index:                                                                                                                                           \
-        break;
 
     assert(varXAsset != nullptr);
 
     if (atStreamStart)
         m_stream.Load<XAsset>(varXAsset);
+
+    zone_trace::Record(zone_trace::op::ASSET,
+                       -1,
+                       0u,
+                       0u,
+                       static_cast<std::uint64_t>(varXAsset->type),
+                       IGame::GetGameById(GameId::IW4)->GetAssetTypeName(varXAsset->type).value_or("?"));
 
     switch (varXAsset->type)
     {
@@ -86,7 +92,14 @@ void ContentLoader::LoadXAsset(const bool atStreamStart) const
         LOAD_ASSET(ASSET_TYPE_MENU, menuDef_t, menu)
         LOAD_ASSET(ASSET_TYPE_LOCALIZE_ENTRY, LocalizeEntry, localize)
         LOAD_ASSET(ASSET_TYPE_WEAPON, WeaponCompleteDef, weapon)
-        SKIP_ASSET(ASSET_TYPE_SNDDRIVER_GLOBALS, SndDriverGlobals, sndDriverGlobals)
+    case ASSET_TYPE_SNDDRIVER_GLOBALS:
+    {
+        auto* globals = m_zone.Memory().Alloc<SndDriverGlobals>();
+        globals->name = m_zone.Memory().Dup("singleton");
+        varXAsset->header.sndDriverGlobals = globals;
+        m_zone.m_asset_list.emplace_back(m_zone.m_pools.AddAsset(ASSET_TYPE_SNDDRIVER_GLOBALS, globals->name, globals, {}, {}, {}));
+        break;
+    }
         LOAD_ASSET(ASSET_TYPE_FX, FxEffectDef, fx)
         LOAD_ASSET(ASSET_TYPE_IMPACT_FX, FxImpactTable, impactFx)
         LOAD_ASSET(ASSET_TYPE_RAWFILE, RawFile, rawfile)
@@ -111,29 +124,12 @@ void ContentLoader::LoadXAssetArray(const bool atStreamStart, const size_t count
     assert(varXAsset != nullptr);
 
     if (atStreamStart)
-    {
-#ifdef ARCH_x86
         m_stream.Load<XAsset>(varXAsset, count);
-#else
-        const auto fill = m_stream.LoadWithFill(8u * count);
-
-        for (size_t index = 0; index < count; index++)
-        {
-            fill.Fill(varXAsset[index].type, 8u * index);
-            fill.FillPtr(varXAsset[index].header.data, 8u * index + 4u);
-            m_stream.AddPointerLookup(&varXAsset[index].header.data, fill.BlockBuffer(8u * index + 4u));
-        }
-#endif
-    }
 
     for (size_t index = 0; index < count; index++)
     {
         LoadXAsset(false);
         varXAsset++;
-
-#ifdef DEBUG_OFFSETS
-        m_stream.DebugOffsets(index);
-#endif
     }
 }
 
@@ -142,17 +138,7 @@ void ContentLoader::Load()
     XAssetList assetList{};
     varXAssetList = &assetList;
 
-#ifdef ARCH_x86
     m_stream.LoadDataRaw(&assetList, sizeof(assetList));
-#else
-    const auto fillAccessor = m_stream.LoadWithFill(16u);
-    varScriptStringList = &varXAssetList->stringList;
-    fillAccessor.Fill(varScriptStringList->count, 0u);
-    fillAccessor.FillPtr(varScriptStringList->strings, 4u);
-
-    fillAccessor.Fill(varXAssetList->assetCount, 8u);
-    fillAccessor.FillPtr(varXAssetList->assets, 12u);
-#endif
 
     m_stream.PushBlock(XFILE_BLOCK_VIRTUAL);
 
@@ -163,14 +149,12 @@ void ContentLoader::Load()
     {
         assert(GetZonePointerType(assetList.assets) == ZonePointerType::FOLLOWING);
 
-#ifdef ARCH_x86
         assetList.assets = m_stream.Alloc<XAsset>(4);
-#else
-        assetList.assets = m_stream.AllocOutOfBlock<XAsset>(4, assetList.assetCount);
-#endif
         varXAsset = assetList.assets;
         LoadXAssetArray(true, assetList.assetCount);
     }
 
     m_stream.PopBlock();
 }
+
+#endif

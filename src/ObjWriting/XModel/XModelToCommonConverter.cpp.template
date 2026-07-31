@@ -413,7 +413,7 @@ namespace
                 vertex.coordinates[1] = v.xyz.y;
                 vertex.coordinates[2] = v.xyz.z;
                 Common::Vec3UnpackUnitVec(v.normal, vertex.normal);
-#ifdef FEATURE_IW3
+#if defined(FEATURE_IW3) || defined(FEATURE_IW4)
                 float tangent[3];
                 Common::Vec3UnpackUnitVec(v.tangent, tangent);
                 out.m_tangents.push_back({tangent[0], tangent[1], tangent[2], v.binormalSign});
@@ -671,7 +671,7 @@ namespace xmodel
             AddXModelBones(result, assetInfo.m_zone->m_script_strings, model);
             AddXModelVertexBoneWeights(result, model, lod);
 
-#if defined(FEATURE_IW3)
+#if defined(FEATURE_IW3) || defined(FEATURE_IW4)
             result.m_exact_bone_locals = true;
 #endif
         }

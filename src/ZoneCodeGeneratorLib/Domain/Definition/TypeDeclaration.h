@@ -16,6 +16,7 @@ public:
 
     [[nodiscard]] unsigned GetSize() const;
     [[nodiscard]] unsigned GetAlignment() const;
+    [[nodiscard]] unsigned GetAllocAlignment() const;
     [[nodiscard]] bool GetForceAlignment() const;
 
     std::vector<std::unique_ptr<DeclarationModifier>> m_declaration_modifiers;
@@ -29,4 +30,5 @@ public:
     unsigned m_flags;
     unsigned m_size;
     unsigned m_alignment;
+    unsigned m_alloc_alignment;
 };

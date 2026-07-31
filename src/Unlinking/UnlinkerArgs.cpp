@@ -93,6 +93,14 @@ const CommandLineOption* const OPTION_MODEL_FORMAT =
     .WithParameter("modelFormatValue")
     .Build();
 
+const CommandLineOption* const OPTION_TRACE_STREAM =
+    CommandLineOption::Builder::Create()
+    .WithLongName("trace-stream")
+    .WithDescription("Writes a machine readable record of every zone stream operation to the specified file. "
+                     "Two runs of the same zone produce identical traces, so diffing them locates the first divergent read.")
+    .WithParameter("traceFile")
+    .Build();
+
 const CommandLineOption* const OPTION_SKIP_OBJ =
     CommandLineOption::Builder::Create()
     .WithLongName("skip-obj")
@@ -141,6 +149,7 @@ const CommandLineOption* const COMMAND_LINE_OPTIONS[]{
     OPTION_SEARCH_PATH,
     OPTION_IMAGE_FORMAT,
     OPTION_MODEL_FORMAT,
+    OPTION_TRACE_STREAM,
     OPTION_SKIP_OBJ,
     OPTION_GDT,
     OPTION_EXCLUDE_ASSETS,
@@ -356,6 +365,9 @@ bool UnlinkerArgs::ParseArgs(const int argc, const char** argv, bool& shouldCont
             return false;
         }
     }
+
+    if (m_argument_parser.IsOptionSpecified(OPTION_TRACE_STREAM))
+        m_stream_trace_file = m_argument_parser.GetValueForOption(OPTION_TRACE_STREAM);
 
     // --skip-obj
     m_skip_obj = m_argument_parser.IsOptionSpecified(OPTION_SKIP_OBJ);
