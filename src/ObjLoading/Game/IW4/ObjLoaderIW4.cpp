@@ -26,6 +26,7 @@
 #include "Material/LoaderMaterialIW4.h"
 #include "Menu/LoaderMenuListIW4.h"
 #include "ObjLoading.h"
+#include "PhysCollmap/LoaderPhysCollmapIW4.h"
 #include "PhysPreset/GdtLoaderPhysPresetIW4.h"
 #include "PhysPreset/RawLoaderPhysPresetIW4.h"
 #include "RawFile/LoaderRawFileIW4.h"
@@ -102,6 +103,7 @@ namespace
     {
         auto& memory = zone.Memory();
 
+        collection.AddAssetCreator(phys_collmap::CreateLoaderIW4(memory, searchPath));
         collection.AddAssetCreator(phys_preset::CreateRawLoaderIW4(memory, searchPath, zone));
         collection.AddAssetCreator(phys_preset::CreateGdtLoaderIW4(memory, gdt, zone));
         collection.AddAssetCreator(xanim::CreateLoaderIW4(memory, searchPath, zone));

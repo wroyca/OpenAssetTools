@@ -28,6 +28,7 @@
 #include "Menu/MenuDumperIW4.h"
 #include "Menu/MenuListDumperIW4.h"
 #include "PhysCollmap/PhysCollmapDumperIW4.h"
+#include "PhysCollmap/PhysCollmapJsonDumperIW4.h"
 #include "PhysPreset/PhysPresetInfoStringDumperIW4.h"
 #include "RawFile/RawFileDumperIW4.h"
 #include "Sound/LoadedSoundDumperIW4.h"
@@ -52,6 +53,7 @@ void ObjWriter::RegisterAssetDumpers([[maybe_unused]] AssetDumpingContext& conte
     RegisterAssetDumper(std::make_unique<world::ClipMapMpJsonDumperIW4>());
     RegisterAssetDumper(std::make_unique<world::GfxWorldJsonDumperIW4>());
     RegisterAssetDumper(std::make_unique<phys_collmap::DumperIW4>());
+    RegisterAssetDumper(std::make_unique<phys_collmap::JsonDumperIW4>());
     RegisterAssetDumper(std::make_unique<xanim::DumperIW4>());
     RegisterAssetDumper(std::make_unique<xmodel::DumperIW4>());
     RegisterAssetDumper(std::make_unique<material::JsonDumperIW4>());
