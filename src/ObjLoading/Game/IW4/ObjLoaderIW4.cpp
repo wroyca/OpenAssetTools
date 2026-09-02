@@ -4,6 +4,7 @@
 
 #ifdef ARCH_x64
 #include "Asset/GlobalAssetPoolsLoader.h"
+#include "FX/LoaderEfxIW4.h"
 #include "Game/IW4/AssetMarkerIW4.h"
 #include "Game/IW4/Font/FontLoaderIW4.h"
 #include "Game/IW4/GameIW4.h"
@@ -47,9 +48,7 @@
 
 using namespace IW4;
 
-void ObjLoader::LoadReferencedContainersForZone([[maybe_unused]] ISearchPath& searchPath, [[maybe_unused]] Zone& zone) const
-{
-}
+void ObjLoader::LoadReferencedContainersForZone([[maybe_unused]] ISearchPath& searchPath, [[maybe_unused]] Zone& zone) const {}
 
 void ObjLoader::UnloadContainersOfZone([[maybe_unused]] Zone& zone) const {}
 
@@ -121,6 +120,7 @@ namespace
         collection.AddAssetCreator(material::CreateLoaderIW4(memory, searchPath));
         collection.AddAssetCreator(sound_curve::CreateLoaderIW4(memory, searchPath));
         collection.AddAssetCreator(sound::CreateLoadedSoundLoaderIW4(memory, searchPath));
+        collection.AddAssetCreator(fx::CreateEfxLoaderIW4(memory, searchPath));
         collection.AddAssetCreator(map_ents::CreateLoaderIW4(memory, searchPath));
         collection.AddAssetCreator(addon_map_ents::CreateLoaderIW4(memory, searchPath));
         collection.AddAssetCreator(light_def::CreateLoaderIW4(memory, searchPath));
