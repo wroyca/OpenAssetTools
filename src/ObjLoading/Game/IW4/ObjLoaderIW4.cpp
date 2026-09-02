@@ -35,6 +35,7 @@
 #include "StructuredDataDef/LoaderStructuredDataDefIW4.h"
 #include "Weapon/GdtLoaderWeaponIW4.h"
 #include "Weapon/RawLoaderWeaponIW4.h"
+#include "World/LoaderClipMapIW4.h"
 #include "World/LoaderComWorldIW4.h"
 #include "World/LoaderFxWorldIW4.h"
 #include "World/LoaderGameWorldIW4.h"
@@ -128,6 +129,8 @@ namespace
         collection.AddAssetCreator(string_table::CreateLoaderIW4(memory, searchPath));
         collection.AddAssetCreator(leaderboard::CreateLoaderIW4(memory, searchPath));
         collection.AddAssetCreator(structured_data_def::CreateLoaderIW4(memory, searchPath));
+        collection.AddAssetCreator(world::CreateClipMapSpLoaderIW4(memory, searchPath));
+        collection.AddAssetCreator(world::CreateClipMapMpLoaderIW4(memory, searchPath));
         collection.AddAssetCreator(world::CreateComWorldLoaderIW4(memory, searchPath));
         collection.AddAssetCreator(world::CreateFxWorldLoaderIW4(memory, searchPath));
         collection.AddAssetCreator(world::CreateGameWorldSpLoaderIW4(memory, searchPath, zone));

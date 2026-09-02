@@ -7,13 +7,10 @@
 #set MP_CLASS_NAME "ClipMapMpJsonDumper" + GAME
 #set GAME_LOWER_NAME "\"iw4\""
 
-// This file was templated.
-// See ClipMapJsonDumper.cpp.template.
-// Do not modify, changes will be lost.
-
 #include WRITER_HEADER
 
 #include "Dumping/AssetDumpingContext.h"
+#include "World/WorldCommon.h"
 #include "World/WorldJsonCommon.h"
 
 #include <cstdint>
@@ -153,17 +150,15 @@ namespace
                                                static_cast<size_t>(clipMap.partitionCount),
                                                [&clipMap](const CollisionPartition& partition)
                                                {
-                                                   json jPartition{
+                                                   const auto firstBorder = IndexInto(partition.borders, clipMap.borders);
+
+                                                   return json{
                                                        {"triCount", static_cast<int>(partition.triCount)},
                                                        {"borderCount", static_cast<int>(partition.borderCount)},
                                                        {"firstVertSegment", static_cast<int>(partition.firstVertSegment)},
                                                        {"firstTri", partition.firstTri},
+                                                       {"firstBorder", partition.borders && firstBorder <= clipMap.borderCount ? firstBorder : -1},
                                                    };
-
-                                                   if (partition.borderCount > 0)
-                                                       jPartition["firstBorder"] = IndexInto(partition.borders, clipMap.borders);
-
-                                                   return jPartition;
                                                });
 
             jRoot["aabbTrees"] = world::Array(clipMap.aabbTrees,
@@ -368,7 +363,7 @@ namespace world
 {
     void SP_CLASS_NAME::DumpAsset(AssetDumpingContext& context, const XAssetInfo<AssetClipMapSp::Type>& asset)
     {
-        const auto assetFile = context.OpenAssetFile(std::format("clipmap_sp/{}.json", asset.m_name));
+        const auto assetFile = context.OpenAssetFile(GetClipMapSpJsonFileName(asset.m_name));
         if (!assetFile)
             return;
 
@@ -377,7 +372,7 @@ namespace world
 
     void MP_CLASS_NAME::DumpAsset(AssetDumpingContext& context, const XAssetInfo<AssetClipMapMp::Type>& asset)
     {
-        const auto assetFile = context.OpenAssetFile(std::format("clipmap_mp/{}.json", asset.m_name));
+        const auto assetFile = context.OpenAssetFile(GetClipMapMpJsonFileName(asset.m_name));
         if (!assetFile)
             return;
 
