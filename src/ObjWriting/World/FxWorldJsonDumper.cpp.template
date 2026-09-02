@@ -6,13 +6,10 @@
 #set CLASS_NAME "FxWorldJsonDumper" + GAME
 #set GAME_LOWER_NAME "\"iw4\""
 
-// This file was templated.
-// See FxWorldJsonDumper.cpp.template.
-// Do not modify, changes will be lost.
-
 #include WRITER_HEADER
 
 #include "Dumping/AssetDumpingContext.h"
+#include "World/WorldCommon.h"
 #include "World/WorldJsonCommon.h"
 
 #include <iomanip>
@@ -127,7 +124,7 @@ namespace world
 {
     void CLASS_NAME::DumpAsset(AssetDumpingContext& context, const XAssetInfo<AssetFxWorld::Type>& asset)
     {
-        const auto assetFile = context.OpenAssetFile(std::format("fxworld/{}.json", asset.m_name));
+        const auto assetFile = context.OpenAssetFile(GetFxWorldJsonFileName(asset.m_name));
         if (!assetFile)
             return;
 
