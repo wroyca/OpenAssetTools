@@ -2,11 +2,17 @@
 
 #include "ContentWriterIW4.h"
 
+#include "Game/IW4/AssetMarkerIW4.h"
 #include "Game/IW4/AssetWriterIW4.h"
 #include "Writing/WritingException.h"
 
 #include <cassert>
+#include <cstdint>
+#include <cstring>
 #include <format>
+#include <optional>
+#include <unordered_set>
+#include <vector>
 
 using namespace IW4;
 
@@ -20,16 +26,143 @@ ContentWriter::ContentWriter(const Zone& zone)
 {
 }
 
+namespace
+{
+    class ReachedAssetCollector final : public AssetVisitor
+    {
+    public:
+        explicit ReachedAssetCollector(const Zone& zone)
+            : m_zone(zone)
+        {
+        }
+
+        std::optional<XAssetInfoGeneric*> Visit_Dependency(const asset_type_t assetType, const char* assetName) override
+        {
+            if (const auto* assetInfo = m_zone.m_pools.GetAsset(assetType, assetName))
+                m_reached.emplace(assetInfo);
+            else if (assetName && assetName[0] != ',')
+            {
+                if (const auto* referenceInfo = m_zone.m_pools.GetAsset(assetType, std::format(",{}", assetName)))
+                    m_reached.emplace(referenceInfo);
+            }
+
+            return std::nullopt;
+        }
+
+        const Zone& m_zone;
+        std::unordered_set<const XAssetInfoGeneric*> m_reached;
+    };
+
+    void MarkAsset(AssetVisitor& visitor, const XAssetInfoGeneric& assetInfo)
+    {
+#define MARK_ASSET(assetType)                                                                                                                                  \
+    case assetType::EnumEntry:                                                                                                                                 \
+    {                                                                                                                                                          \
+        AssetMarker<assetType> marker(visitor);                                                                                                                \
+        marker.Mark(static_cast<assetType::Type*>(assetInfo.m_ptr));                                                                                           \
+        break;                                                                                                                                                 \
+    }
+
+        if (assetInfo.IsReference())
+            return;
+
+        switch (assetInfo.m_type)
+        {
+            MARK_ASSET(AssetPhysPreset)
+            MARK_ASSET(AssetPhysCollMap)
+            MARK_ASSET(AssetXAnim)
+            MARK_ASSET(AssetXModel)
+            MARK_ASSET(AssetMaterial)
+            MARK_ASSET(AssetPixelShader)
+            MARK_ASSET(AssetVertexShader)
+            MARK_ASSET(AssetVertexDecl)
+            MARK_ASSET(AssetTechniqueSet)
+            MARK_ASSET(AssetImage)
+            MARK_ASSET(AssetSound)
+            MARK_ASSET(AssetSoundCurve)
+            MARK_ASSET(AssetLoadedSound)
+            MARK_ASSET(AssetClipMapMp)
+
+        case AssetClipMapSp::EnumEntry:
+        {
+            AssetMarker<AssetClipMapMp> marker(visitor);
+            marker.Mark(static_cast<AssetClipMapMp::Type*>(assetInfo.m_ptr));
+            break;
+        }
+
+            MARK_ASSET(AssetComWorld)
+            MARK_ASSET(AssetGameWorldSp)
+            MARK_ASSET(AssetGameWorldMp)
+            MARK_ASSET(AssetMapEnts)
+            MARK_ASSET(AssetFxWorld)
+            MARK_ASSET(AssetGfxWorld)
+            MARK_ASSET(AssetLightDef)
+            MARK_ASSET(AssetFont)
+            MARK_ASSET(AssetMenuList)
+            MARK_ASSET(AssetMenu)
+            MARK_ASSET(AssetLocalize)
+            MARK_ASSET(AssetWeapon)
+            MARK_ASSET(AssetFx)
+            MARK_ASSET(AssetImpactFx)
+            MARK_ASSET(AssetRawFile)
+            MARK_ASSET(AssetStringTable)
+            MARK_ASSET(AssetLeaderboard)
+            MARK_ASSET(AssetStructuredDataDef)
+            MARK_ASSET(AssetTracer)
+            MARK_ASSET(AssetVehicle)
+            MARK_ASSET(AssetAddonMapEnts)
+
+        default:
+            break;
+        }
+
+#undef MARK_ASSET
+    }
+} // namespace
+
+std::vector<const XAssetInfoGeneric*> ContentWriter::GetListedAssets() const
+{
+    std::vector<const XAssetInfoGeneric*> assets;
+    if (m_zone.m_asset_list.empty())
+    {
+        for (const auto* assetInfo : m_zone.m_pools)
+        {
+            if (assetInfo->m_type != ASSET_TYPE_XMODEL_SURFS)
+                assets.emplace_back(assetInfo);
+        }
+
+        return assets;
+    }
+
+    assets.assign(m_zone.m_asset_list.begin(), m_zone.m_asset_list.end());
+
+    ReachedAssetCollector collector(m_zone);
+    for (auto* assetInfo : m_zone.m_pools)
+        MarkAsset(collector, *assetInfo);
+
+    auto& reached = collector.m_reached;
+    reached.insert(assets.begin(), assets.end());
+
+    for (const auto* assetInfo : m_zone.m_pools)
+    {
+        if (assetInfo->m_type != ASSET_TYPE_XMODEL_SURFS && !reached.contains(assetInfo)
+            && !reached.contains(m_zone.m_pools.GetAsset(assetInfo->m_type, assetInfo->m_name)))
+            assets.emplace_back(assetInfo);
+    }
+
+    return assets;
+}
+
 void ContentWriter::CreateXAssetList(XAssetList& xAssetList, MemoryManager& memory) const
 {
-    if (!m_zone.m_script_strings.Empty())
+    if (const auto count = m_zone.m_script_strings.WrittenCount(); count > 0)
     {
-        assert(m_zone.m_script_strings.Count() <= SCR_STRING_MAX + 1);
-        xAssetList.stringList.count = static_cast<int>(m_zone.m_script_strings.Count());
-        xAssetList.stringList.strings = memory.Alloc<const char*>(m_zone.m_script_strings.Count());
+        assert(count <= SCR_STRING_MAX + 1);
+        xAssetList.stringList.count = static_cast<int>(count);
+        xAssetList.stringList.strings = memory.Alloc<const char*>(count);
 
-        for (auto i = 0u; i < m_zone.m_script_strings.Count(); i++)
-            xAssetList.stringList.strings[i] = m_zone.m_script_strings.CValue(i);
+        for (auto i = 0u; i < count; i++)
+            xAssetList.stringList.strings[i] = m_zone.m_script_strings.WrittenCValue(i);
     }
     else
     {
@@ -37,19 +170,23 @@ void ContentWriter::CreateXAssetList(XAssetList& xAssetList, MemoryManager& memo
         xAssetList.stringList.strings = nullptr;
     }
 
-    const auto assetCount = m_zone.m_pools.GetTotalAssetCount();
-    if (assetCount > 0)
+    const auto assets = GetListedAssets();
+    if (!assets.empty())
     {
-        xAssetList.assetCount = static_cast<int>(assetCount);
-        xAssetList.assets = memory.Alloc<XAsset>(assetCount);
+        xAssetList.assetCount = static_cast<int>(assets.size());
+        xAssetList.assets = memory.Alloc<XAsset>(assets.size());
 
-        const auto end = m_zone.m_pools.end();
+        auto gameWorldSp = m_zone.m_pools.PoolAssets<AssetGameWorldSp>();
+        const auto singlePlayer = gameWorldSp.begin() != gameWorldSp.end();
+
         auto index = 0u;
-        for (auto i = m_zone.m_pools.begin(); i != end; ++i)
+        for (const auto* assetInfo : assets)
         {
             auto& asset = xAssetList.assets[index++];
-            asset.type = static_cast<XAssetType>((*i)->m_type);
-            asset.header.data = (*i)->m_ptr;
+            asset.type = static_cast<XAssetType>(assetInfo->m_type);
+            if (asset.type == ASSET_TYPE_CLIPMAP_MP && singlePlayer)
+                asset.type = ASSET_TYPE_CLIPMAP_SP;
+            asset.header.data = assetInfo->m_ptr;
         }
     }
     else
@@ -85,9 +222,6 @@ void ContentWriter::WriteXAsset(const bool atStreamStart)
         writer.Write(varXAsset->header.headerEntry, varXAssetWritten.AtOffset(8));                                                                             \
         break;                                                                                                                                                 \
     }
-#define SKIP_ASSET(type_index, typeName, headerEntry)                                                                                                          \
-    case type_index:                                                                                                                                           \
-        break;
 
     assert(varXAsset != nullptr);
 
@@ -123,7 +257,12 @@ void ContentWriter::WriteXAsset(const bool atStreamStart)
         WRITE_ASSET(ASSET_TYPE_MENU, menuDef_t, menu)
         WRITE_ASSET(ASSET_TYPE_LOCALIZE_ENTRY, LocalizeEntry, localize)
         WRITE_ASSET(ASSET_TYPE_WEAPON, WeaponCompleteDef, weapon)
-        SKIP_ASSET(ASSET_TYPE_SNDDRIVER_GLOBALS, SndDriverGlobals, sndDriverGlobals)
+    case ASSET_TYPE_SNDDRIVER_GLOBALS:
+    {
+        constexpr uint64_t LINKER_SOUND_DRIVER_GLOBALS = 0x7FF66F1A3110u;
+        std::memcpy(varXAssetWritten.AtOffset(8).Offset(), &LINKER_SOUND_DRIVER_GLOBALS, sizeof(LINKER_SOUND_DRIVER_GLOBALS));
+        break;
+    }
         WRITE_ASSET(ASSET_TYPE_FX, FxEffectDef, fx)
         WRITE_ASSET(ASSET_TYPE_IMPACT_FX, FxImpactTable, impactFx)
         WRITE_ASSET(ASSET_TYPE_RAWFILE, RawFile, rawfile)
@@ -141,7 +280,6 @@ void ContentWriter::WriteXAsset(const bool atStreamStart)
     }
 
 #undef WRITE_ASSET
-#undef SKIP_ASSET
 }
 
 void ContentWriter::WriteXAssetArray(const bool atStreamStart, const size_t count)
@@ -176,7 +314,8 @@ void ContentWriter::WriteContent(ZoneOutputStream& stream)
     static_assert(offsetof(XAssetList, stringList) == 0u);
     static_assert(offsetof(XAssetList, assetCount) == 16u);
     static_assert(offsetof(XAssetList, assets) == 24u);
-    varXAssetListWritten = m_stream->WriteDataRaw(&assetList, sizeof(assetList));
+    m_stream->PushBlock(XFILE_BLOCK_TEMP);
+    varXAssetListWritten = m_stream->WriteDataInBlock(&assetList, sizeof(assetList));
 
     m_stream->PushBlock(XFILE_BLOCK_VIRTUAL);
 
@@ -184,9 +323,23 @@ void ContentWriter::WriteContent(ZoneOutputStream& stream)
     varScriptStringListWritten = varXAssetListWritten.AtOffset(0);
     WriteScriptStringList(false);
 
+    m_stream->ShareStringsByValue();
+
+    const auto allowPointersPastEnd = [this](const clipMap_t& clipMap)
+    {
+        if (clipMap.borders)
+            m_stream->AllowPointerPastEnd(clipMap.borders);
+        if (clipMap.brushEdges)
+            m_stream->AllowPointerPastEnd(clipMap.brushEdges, clipMap.numNodes > 0u ? static_cast<const void*>(clipMap.nodes) : nullptr);
+    };
+
+    for (const auto* clipMap : m_zone.m_pools.PoolAssets<AssetClipMapMp>())
+        allowPointersPastEnd(*clipMap->Asset());
+    for (const auto* clipMap : m_zone.m_pools.PoolAssets<AssetClipMapSp>())
+        allowPointersPastEnd(*clipMap->Asset());
+
     if (varXAssetList->assets != nullptr)
     {
-        // Aligned to 4 rather than to the structure's own alignment, matching DB_AllocStreamPos(3).
         m_stream->Align(4);
         varXAsset = varXAssetList->assets;
         WriteXAssetArray(true, varXAssetList->assetCount);
@@ -195,6 +348,7 @@ void ContentWriter::WriteContent(ZoneOutputStream& stream)
     }
 
     m_stream->PopBlock();
+    m_stream->PopBlock();
 }
 
-#endif // ARCH_x64
+#endif
