@@ -35,6 +35,7 @@
 #include "Weapon/RawLoaderWeaponIW4.h"
 #include "World/LoaderComWorldIW4.h"
 #include "World/LoaderFxWorldIW4.h"
+#include "World/LoaderGameWorldIW4.h"
 
 #include <memory>
 #endif // ARCH_x64
@@ -124,6 +125,8 @@ namespace
         collection.AddAssetCreator(structured_data_def::CreateLoaderIW4(memory, searchPath));
         collection.AddAssetCreator(world::CreateComWorldLoaderIW4(memory, searchPath));
         collection.AddAssetCreator(world::CreateFxWorldLoaderIW4(memory, searchPath));
+        collection.AddAssetCreator(world::CreateGameWorldSpLoaderIW4(memory, searchPath, zone));
+        collection.AddAssetCreator(world::CreateGameWorldMpLoaderIW4(memory, searchPath));
 
         collection.AddSubAssetCreator(weapon::CreateAccuracyGraphLoaderIW4(memory, searchPath));
     }

@@ -7,13 +7,10 @@
 #set MP_CLASS_NAME "GameWorldMpJsonDumper" + GAME
 #set GAME_LOWER_NAME "\"iw4\""
 
-// This file was templated.
-// See GameWorldJsonDumper.cpp.template.
-// Do not modify, changes will be lost.
-
 #include WRITER_HEADER
 
 #include "Dumping/AssetDumpingContext.h"
+#include "World/WorldCommon.h"
 #include "World/WorldJsonCommon.h"
 #include "Zone/Zone.h"
 
@@ -89,9 +86,12 @@ namespace
         }
 
     private:
-        [[nodiscard]] const std::string& ScriptStr(const ScriptString value) const
+        [[nodiscard]] json ScriptStr(const ScriptString value) const
         {
             assert(value < m_zone.m_script_strings.Count());
+            if (value == 0)
+                return nullptr;
+
             return m_zone.m_script_strings[value];
         }
 
@@ -114,15 +114,15 @@ namespace
 
             jPath["nodeTree"] = world::Array(path.nodeTree,
                                              static_cast<size_t>(path.nodeTreeCount),
-                                             [this](const pathnode_tree_t& tree)
+                                             [this, &path](const pathnode_tree_t& tree)
                                              {
-                                                 return CreateNodeTree(tree);
+                                                 return CreateNodeTree(tree, path);
                                              });
 
             return jPath;
         }
 
-        [[nodiscard]] json CreateNodeTree(const pathnode_tree_t& tree) const
+        [[nodiscard]] json CreateNodeTree(const pathnode_tree_t& tree, const PathData& path) const
         {
             json jTree{
                 {"axis", tree.axis},
@@ -133,7 +133,14 @@ namespace
             {
                 auto jChildren = json::array();
                 for (const auto* child : tree.u.child)
-                    jChildren.emplace_back(child ? CreateNodeTree(*child) : json(nullptr));
+                {
+                    if (!child)
+                        jChildren.emplace_back(nullptr);
+                    else if (path.nodeTree && child >= path.nodeTree && child < path.nodeTree + path.nodeTreeCount)
+                        jChildren.emplace_back(child - path.nodeTree);
+                    else
+                        jChildren.emplace_back(CreateNodeTree(*child, path));
+                }
                 jTree["children"] = std::move(jChildren);
             }
             else
@@ -269,7 +276,7 @@ namespace world
 {
     void SP_CLASS_NAME::DumpAsset(AssetDumpingContext& context, const XAssetInfo<AssetGameWorldSp::Type>& asset)
     {
-        const auto assetFile = context.OpenAssetFile(std::format("gameworld_sp/{}.json", asset.m_name));
+        const auto assetFile = context.OpenAssetFile(GetGameWorldSpJsonFileName(asset.m_name));
         if (!assetFile)
             return;
 
@@ -278,7 +285,7 @@ namespace world
 
     void MP_CLASS_NAME::DumpAsset(AssetDumpingContext& context, const XAssetInfo<AssetGameWorldMp::Type>& asset)
     {
-        const auto assetFile = context.OpenAssetFile(std::format("gameworld_mp/{}.json", asset.m_name));
+        const auto assetFile = context.OpenAssetFile(GetGameWorldMpJsonFileName(asset.m_name));
         if (!assetFile)
             return;
 
