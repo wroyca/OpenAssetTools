@@ -6,13 +6,10 @@
 #set CLASS_NAME "GfxWorldJsonDumper" + GAME
 #set GAME_LOWER_NAME "\"iw4\""
 
-// This file was templated.
-// See GfxWorldJsonDumper.cpp.template.
-// Do not modify, changes will be lost.
-
 #include WRITER_HEADER
 
 #include "Dumping/AssetDumpingContext.h"
+#include "World/WorldCommon.h"
 #include "World/WorldJsonCommon.h"
 
 #include <iomanip>
@@ -179,6 +176,8 @@ namespace
 
         [[nodiscard]] static json CreateCells(const GfxWorld& gfxWorld)
         {
+            std::vector<std::pair<const StaticModelIndex*, unsigned>> indexOwners;
+
             const auto cellCount = static_cast<size_t>(gfxWorld.dpvsPlanes.cellCount);
 
             auto jCells = json::array();
@@ -200,7 +199,10 @@ namespace
                 {
                     jCell["aabbTree"] = world::Array(gfxWorld.aabbTrees[i].aabbTree,
                                                      static_cast<size_t>(gfxWorld.aabbTreeCounts[i]),
-                                                     CreateAabbTree);
+                                                     [&indexOwners](const GfxAabbTree& tree)
+                                                     {
+                                                         return CreateAabbTree(tree, indexOwners);
+                                                     });
                 }
 
                 jCells.emplace_back(std::move(jCell));
@@ -225,8 +227,31 @@ namespace
             };
         }
 
-        [[nodiscard]] static json CreateAabbTree(const GfxAabbTree& tree)
+        [[nodiscard]] static json CreateAabbTree(const GfxAabbTree& tree, std::vector<std::pair<const StaticModelIndex*, unsigned>>& indexOwners)
         {
+            for (auto ownerIndex = 0uz; tree.smodelIndexes && ownerIndex < indexOwners.size(); ownerIndex++)
+            {
+                const auto& [ownerIndexes, ownerCount] = indexOwners[ownerIndex];
+                if (tree.smodelIndexes < ownerIndexes || tree.smodelIndexes + tree.smodelIndexCount > ownerIndexes + ownerCount)
+                    continue;
+
+                return json{
+                    {"bounds",                Bounds(tree.bounds)                  },
+                    {"childCount",            tree.childCount                      },
+                    {"surfaceCount",          tree.surfaceCount                    },
+                    {"startSurfIndex",        tree.startSurfIndex                  },
+                    {"surfaceCountNoDecal",   tree.surfaceCountNoDecal             },
+                    {"startSurfIndexNoDecal", tree.startSurfIndexNoDecal           },
+                    {"childrenOffset",        tree.childrenOffset                  },
+                    {"smodelIndexOwner",      ownerIndex                           },
+                    {"smodelIndexOffset",     tree.smodelIndexes - ownerIndexes    },
+                    {"smodelIndexCount",      tree.smodelIndexCount                },
+                };
+            }
+
+            if (tree.smodelIndexes)
+                indexOwners.emplace_back(tree.smodelIndexes, tree.smodelIndexCount);
+
             return json{
                 {"bounds",                Bounds(tree.bounds)                                        },
                 {"childCount",            tree.childCount                                            },
@@ -461,7 +486,7 @@ namespace world
 {
     void CLASS_NAME::DumpAsset(AssetDumpingContext& context, const XAssetInfo<AssetGfxWorld::Type>& asset)
     {
-        const auto assetFile = context.OpenAssetFile(std::format("gfxworld/{}.json", asset.m_name));
+        const auto assetFile = context.OpenAssetFile(GetGfxWorldJsonFileName(asset.m_name));
         if (!assetFile)
             return;
 
