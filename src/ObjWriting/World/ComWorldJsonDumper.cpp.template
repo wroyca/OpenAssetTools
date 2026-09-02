@@ -6,13 +6,10 @@
 #set CLASS_NAME "ComWorldJsonDumper" + GAME
 #set GAME_LOWER_NAME "\"iw4\""
 
-// This file was templated.
-// See ComWorldJsonDumper.cpp.template.
-// Do not modify, changes will be lost.
-
 #include WRITER_HEADER
 
 #include "Dumping/AssetDumpingContext.h"
+#include "World/WorldCommon.h"
 #include "World/WorldJsonCommon.h"
 
 #include <iomanip>
@@ -82,7 +79,7 @@ namespace world
 {
     void CLASS_NAME::DumpAsset(AssetDumpingContext& context, const XAssetInfo<AssetComWorld::Type>& asset)
     {
-        const auto assetFile = context.OpenAssetFile(std::format("comworld/{}.json", asset.m_name));
+        const auto assetFile = context.OpenAssetFile(GetComWorldJsonFileName(asset.m_name));
         if (!assetFile)
             return;
 

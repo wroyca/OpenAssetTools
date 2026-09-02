@@ -33,6 +33,7 @@
 #include "StructuredDataDef/LoaderStructuredDataDefIW4.h"
 #include "Weapon/GdtLoaderWeaponIW4.h"
 #include "Weapon/RawLoaderWeaponIW4.h"
+#include "World/LoaderComWorldIW4.h"
 
 #include <memory>
 #endif // ARCH_x64
@@ -120,6 +121,7 @@ namespace
         collection.AddAssetCreator(string_table::CreateLoaderIW4(memory, searchPath));
         collection.AddAssetCreator(leaderboard::CreateLoaderIW4(memory, searchPath));
         collection.AddAssetCreator(structured_data_def::CreateLoaderIW4(memory, searchPath));
+        collection.AddAssetCreator(world::CreateComWorldLoaderIW4(memory, searchPath));
 
         collection.AddSubAssetCreator(weapon::CreateAccuracyGraphLoaderIW4(memory, searchPath));
     }
