@@ -5,16 +5,21 @@
 #set WRITER_HEADER "\"SndAliasListCsvDumper" + GAME + ".h\""
 #set FLAGS_HEADER "\"Game/" + GAME + "/Sound/SoundAliasFlags" + GAME + ".h\""
 
-// This file was templated.
-// See SndAliasListCsvDumper.cpp.template.
-// Do not modify, changes will be lost.
+#if GAME == "IW4"
+#define FEATURE_IW4
+#endif
 
 #include WRITER_HEADER
 
 #include "Csv/CsvStream.h"
+#include "Dumping/IZoneAssetDumperState.h"
+#include "Dumping/ReferencedAssetName.h"
 #include FLAGS_HEADER
+#include "Sound/SoundAliasCommon.h"
 
 #include <format>
+#include <string>
+#include <unordered_map>
 
 using namespace GAME;
 
@@ -52,13 +57,82 @@ namespace
         "envelop_max",
         "envelop percentage",
         "velocity_min",
+
+        "master percentage",
+        "unknown flags",
+        "speakermap default",
+        "speakermap mono 2speaker",
+        "speakermap mono 6speaker",
+        "speakermap stereo 2speaker",
+        "speakermap stereo 6speaker",
+        "file instance",
+    };
+
+    class SoundFileInstanceZoneState final : public IZoneAssetDumperState
+    {
+    public:
+        void SetZone(const Zone& zone) override
+        {
+            std::unordered_map<std::string, unsigned> instanceCounts;
+            for (const auto* assetInfo : zone.m_pools)
+            {
+                if (assetInfo->m_type != ASSET_TYPE_SOUND || assetInfo->IsReference())
+                    continue;
+
+                const auto* aliasList = static_cast<const XAssetInfo<snd_alias_list_t>*>(assetInfo)->Asset();
+                for (auto i = 0; aliasList->head && i < aliasList->count; i++)
+                {
+                    const auto* soundFile = aliasList->head[i].soundFile;
+                    if (!soundFile || m_instances.contains(soundFile))
+                        continue;
+
+                    const auto key = std::format("{}|{}", SoundFileType(soundFile), SoundFileName(soundFile));
+                    m_instances.emplace(soundFile, instanceCounts[key]++);
+                }
+            }
+        }
+
+        [[nodiscard]] unsigned GetInstance(const SoundFile* soundFile) const
+        {
+            const auto found = m_instances.find(soundFile);
+            return found != m_instances.end() ? found->second : 0u;
+        }
+
+        static std::string SoundFileName(const SoundFile* soundFile)
+        {
+            if (!soundFile)
+                return "";
+
+            if (soundFile->type == SAT_LOADED)
+                return soundFile->u.loadSnd ? dumping::ReferencedAssetName(soundFile->u.loadSnd->name) : "";
+
+            const std::string dir = soundFile->u.streamSnd.dir ? soundFile->u.streamSnd.dir : "";
+            const std::string name = soundFile->u.streamSnd.name ? soundFile->u.streamSnd.name : "";
+
+            if (dir.empty())
+                return name;
+
+            return std::format("{}/{}", dir, name);
+        }
+
+        static std::string SoundFileType(const SoundFile* soundFile)
+        {
+            if (!soundFile)
+                return "";
+
+            return soundFile->type == SAT_LOADED ? "loaded" : "streamed";
+        }
+
+    private:
+        std::unordered_map<const SoundFile*, unsigned> m_instances;
     };
 
     class Dumper
     {
     public:
-        explicit Dumper(std::ostream& stream)
-            : m_csv(stream)
+        Dumper(std::ostream& stream, const SoundFileInstanceZoneState& instances)
+            : m_csv(stream),
+              m_instances(instances)
         {
         }
 
@@ -90,27 +164,12 @@ namespace
 
         static std::string SoundFileName(const SoundFile* soundFile)
         {
-            if (!soundFile)
-                return "";
-
-            if (soundFile->type == SAT_LOADED)
-                return soundFile->u.loadSnd ? Str(soundFile->u.loadSnd->name) : "";
-
-            const auto dir = Str(soundFile->u.streamSnd.dir);
-            const auto name = Str(soundFile->u.streamSnd.name);
-
-            if (dir.empty())
-                return name;
-
-            return std::format("{}/{}", dir, name);
+            return SoundFileInstanceZoneState::SoundFileName(soundFile);
         }
 
         static std::string SoundFileType(const SoundFile* soundFile)
         {
-            if (!soundFile)
-                return "";
-
-            return soundFile->type == SAT_LOADED ? "loaded" : "streamed";
+            return SoundFileInstanceZoneState::SoundFileType(soundFile);
         }
 
         void DumpAlias(const snd_alias_t& alias)
@@ -137,7 +196,7 @@ namespace
             m_csv.WriteColumn(Str(alias.secondaryAliasName));
             m_csv.WriteColumn(Str(alias.chainAliasName));
             m_csv.WriteColumn(Str(alias.mixerGroup));
-            m_csv.WriteColumn(alias.volumeFalloffCurve ? Str(alias.volumeFalloffCurve->filename) : "");
+            m_csv.WriteColumn(alias.volumeFalloffCurve ? dumping::ReferencedAssetName(alias.volumeFalloffCurve->filename) : "");
             m_csv.WriteColumn(Num(alias.startDelay));
             m_csv.WriteColumn(alias.speakerMap ? Str(alias.speakerMap->name) : "");
 
@@ -151,10 +210,64 @@ namespace
             m_csv.WriteColumn(Num(alias.envelopPercentage));
             m_csv.WriteColumn(Num(alias.velocityMin));
 
+            m_csv.WriteColumn(Num(alias.masterPercentage));
+
+            const auto unrecovered = static_cast<uint32_t>(alias.flags) & snd_alias_flags::UNRECOVERED_MASK;
+            m_csv.WriteColumn(unrecovered ? std::format("{:#x}", unrecovered) : "");
+
+            WriteSpeakerMap(alias);
+
+            const auto instance = m_instances.GetInstance(alias.soundFile);
+            m_csv.WriteColumn(instance ? Num(static_cast<int>(instance)) : "");
+
             m_csv.NextRow();
         }
 
+#ifdef FEATURE_IW4
+        void WriteSpeakerMap(const snd_alias_t& alias)
+        {
+            if (!alias.speakerMap)
+            {
+                for (auto i = 0u; i < 5u; i++)
+                    m_csv.WriteColumn("");
+                return;
+            }
+
+            m_csv.WriteColumn(alias.speakerMap->isDefault ? "1" : "0");
+
+            for (const auto& channelMap : alias.speakerMap->channelMaps)
+            {
+                for (const auto& speakers : channelMap.speakers)
+                    m_csv.WriteColumn(SpeakerLevels(speakers));
+            }
+        }
+
+        [[nodiscard]] static std::string SpeakerLevels(const MSSSpeakerLevels& speakers)
+        {
+            std::string result;
+
+            for (auto i = 0u; i < static_cast<unsigned char>(speakers.levelCount) && speakers.levels; i++)
+            {
+                const auto& level = speakers.levels[i];
+
+                if (!result.empty())
+                    result += ' ';
+
+                result += std::format("{}:{}:{}", static_cast<int>(level.channel), static_cast<int>(level.speaker), Num(level.gain));
+            }
+
+            return result;
+        }
+#else
+        void WriteSpeakerMap([[maybe_unused]] const snd_alias_t& alias)
+        {
+            for (auto i = 0u; i < 5u; i++)
+                m_csv.WriteColumn("");
+        }
+#endif
+
         CsvOutputStream m_csv;
+        const SoundFileInstanceZoneState& m_instances;
     };
 } // namespace
 
@@ -164,12 +277,12 @@ namespace sound
 {
     void CLASS_NAME::DumpAsset(AssetDumpingContext& context, const XAssetInfo<AssetSound::Type>& asset)
     {
-        const auto assetFile = context.OpenAssetFile(std::format("soundaliases/{}.csv", asset.m_name));
+        const auto assetFile = context.OpenAssetFile(sound::GetSoundAliasCsvFileNameForAssetName(asset.m_name));
 
         if (!assetFile)
             return;
 
-        Dumper dumper(*assetFile);
+        Dumper dumper(*assetFile, *context.GetZoneAssetDumperState<SoundFileInstanceZoneState>());
         dumper.Dump(*asset.Asset());
     }
 } // namespace sound

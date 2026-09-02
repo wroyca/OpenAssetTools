@@ -33,6 +33,7 @@
 #include "PhysPreset/RawLoaderPhysPresetIW4.h"
 #include "RawFile/LoaderRawFileIW4.h"
 #include "Sound/LoaderLoadedSoundIW4.h"
+#include "Sound/LoaderSoundAliasIW4.h"
 #include "Sound/LoaderSoundCurveIW4.h"
 #include "StringTable/LoaderStringTableIW4.h"
 #include "StructuredDataDef/LoaderStructuredDataDefIW4.h"
@@ -121,6 +122,7 @@ namespace
         collection.AddAssetCreator(material::CreateLoaderIW4(memory, searchPath));
         collection.AddAssetCreator(sound_curve::CreateLoaderIW4(memory, searchPath));
         collection.AddAssetCreator(sound::CreateLoadedSoundLoaderIW4(memory, searchPath));
+        collection.AddAssetCreator(sound::CreateSoundAliasLoaderIW4(memory, searchPath));
         collection.AddAssetCreator(fx::CreateEfxLoaderIW4(memory, searchPath));
         collection.AddAssetCreator(fx::CreateImpactFxLoaderIW4(memory, searchPath));
         collection.AddAssetCreator(map_ents::CreateLoaderIW4(memory, searchPath));
