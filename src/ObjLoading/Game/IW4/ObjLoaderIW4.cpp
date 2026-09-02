@@ -22,6 +22,7 @@
 #include "Leaderboard/LoaderLeaderboardIW4.h"
 #include "LightDef/LightDefLoaderIW4.h"
 #include "Localize/LoaderLocalizeIW4.h"
+#include "Maps/LoaderMapEntsIW4.h"
 #include "Material/LoaderMaterialIW4.h"
 #include "Menu/LoaderMenuListIW4.h"
 #include "ObjLoading.h"
@@ -116,6 +117,8 @@ namespace
         collection.AddAssetCreator(material::CreateLoaderIW4(memory, searchPath));
         collection.AddAssetCreator(sound_curve::CreateLoaderIW4(memory, searchPath));
         collection.AddAssetCreator(sound::CreateLoadedSoundLoaderIW4(memory, searchPath));
+        collection.AddAssetCreator(map_ents::CreateLoaderIW4(memory, searchPath));
+        collection.AddAssetCreator(addon_map_ents::CreateLoaderIW4(memory, searchPath));
         collection.AddAssetCreator(light_def::CreateLoaderIW4(memory, searchPath));
         collection.AddAssetCreator(menu::CreateMenuListLoaderIW4(memory, searchPath));
         collection.AddAssetCreator(localize::CreateLoaderIW4(memory, searchPath, zone));

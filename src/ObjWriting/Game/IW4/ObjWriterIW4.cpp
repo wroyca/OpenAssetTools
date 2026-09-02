@@ -24,6 +24,7 @@
 #include "LightDef/LightDefDumperIW4.h"
 #include "Localize/LocalizeDumperIW4.h"
 #include "Maps/AddonMapEntsDumperIW4.h"
+#include "Maps/MapEntsJsonDumperIW4.h"
 #include "Menu/MenuDumperIW4.h"
 #include "Menu/MenuListDumperIW4.h"
 #include "PhysCollmap/PhysCollmapDumperIW4.h"
@@ -62,6 +63,7 @@ void ObjWriter::RegisterAssetDumpers([[maybe_unused]] AssetDumpingContext& conte
     RegisterAssetDumper(std::make_unique<sound_curve::DumperIW4>());
     RegisterAssetDumper(std::make_unique<sound::LoadedSoundDumperIW4>());
     RegisterAssetDumper(std::make_unique<map_ents::DumperIW4>());
+    RegisterAssetDumper(std::make_unique<map_ents::JsonDumperIW4>());
     RegisterAssetDumper(std::make_unique<light_def::DumperIW4>());
     RegisterAssetDumper(std::make_unique<font::JsonDumperIW4>());
     RegisterAssetDumper(std::make_unique<menu::MenuListDumperIW4>());
