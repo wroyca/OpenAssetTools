@@ -1,7 +1,9 @@
 #pragma once
 #include "Dumping/IZoneAssetDumperState.h"
 
+#include <cstddef>
 #include <map>
+#include <set>
 
 namespace menu
 {
@@ -18,6 +20,9 @@ namespace menu
         };
 
         std::map<const void*, MenuDumpingState> m_menu_dumping_state_map;
+        std::set<std::size_t> m_registered_strings;
+        std::set<std::size_t> m_registered_static_dvars;
+        bool m_supporting_data_checked = false;
 
         void CreateMenuDumpingState(const void* menuDef, std::string path, const void* aliasMenuList);
     };

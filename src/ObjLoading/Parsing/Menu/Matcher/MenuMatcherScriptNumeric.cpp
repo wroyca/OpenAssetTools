@@ -12,6 +12,9 @@ MatcherResult<SimpleParserValue> MenuMatcherScriptNumeric::CanMatch(ILexer<Simpl
             return MatcherResult<SimpleParserValue>::NoMatch();
 
         const auto& nextToken = lexer->GetToken(tokenOffset + 1);
+        if (nextToken.GetPos().m_line != token.GetPos().m_line || nextToken.GetPos().m_column != token.GetPos().m_column + 1u)
+            return MatcherResult<SimpleParserValue>::NoMatch();
+
         if (nextToken.m_type != SimpleParserValueType::FLOATING_POINT && nextToken.m_type != SimpleParserValueType::INTEGER)
             return MatcherResult<SimpleParserValue>::NoMatch();
 

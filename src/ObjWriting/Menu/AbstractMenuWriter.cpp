@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <format>
 #include <sstream>
 
 namespace
@@ -198,6 +199,9 @@ namespace menu
             case '"':
                 m_stream << "\\\"";
                 break;
+            case '\\':
+                m_stream << "\\\\";
+                break;
             default:
                 m_stream << c;
                 break;
@@ -275,7 +279,7 @@ namespace menu
 
         Indent();
         WriteKey(propertyKey);
-        m_stream << propertyValue << "\n";
+        m_stream << std::format("{}\n", propertyValue);
     }
 
     void AbstractBaseWriter::WriteColorProperty(const std::string& propertyKey, const float (&propertyValue)[4], const float (&defaultValue)[4]) const
@@ -290,7 +294,7 @@ namespace menu
 
         Indent();
         WriteKey(propertyKey);
-        m_stream << propertyValue[0] << " " << propertyValue[1] << " " << propertyValue[2] << " " << propertyValue[3] << "\n";
+        m_stream << std::format("{} {} {} {}\n", propertyValue[0], propertyValue[1], propertyValue[2], propertyValue[3]);
     }
 
     void AbstractBaseWriter::WriteKeywordProperty(const std::string& propertyKey, const bool shouldWrite) const

@@ -7,6 +7,7 @@
 #include "Utils/MemoryManager.h"
 
 #include <memory>
+#include <string>
 
 namespace IW4
 {
@@ -17,6 +18,7 @@ namespace IW4
         virtual ~IMenuConverter() = default;
 
         virtual bool ConvertMenu(const menu::CommonMenuDef& commonMenu, menuDef_t& menu, AssetRegistration<AssetMenu>& registration) = 0;
+        virtual bool ConvertFunction(const std::string& functionName) = 0;
 
         static std::unique_ptr<IMenuConverter> Create(bool disableOptimizations, ISearchPath& searchPath, MemoryManager& memory, AssetCreationContext& context);
     };

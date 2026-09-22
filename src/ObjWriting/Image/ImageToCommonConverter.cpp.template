@@ -9,7 +9,6 @@
 #define DX9
 #define IWI6
 #elif GAME == "IW4"
-// FEATURE_IW4 exists so a future x64-only divergence can be expressed without disturbing IW4.
 #define FEATURE_IW4
 #define DX9
 #define IWI8
@@ -165,9 +164,17 @@ namespace image
     std::unique_ptr<Texture> CLASS_NAME::Convert(const XAssetInfoGeneric& assetInfo, ISearchPath& searchPath)
     {
         const auto& image = *reinterpret_cast<const XAssetInfo<AssetImage::Type>*>(&assetInfo)->Asset();
-        
+
         if (image.texture.loadDef && image.texture.loadDef->resourceSize > 0)
             return LoadImageFromLoadDef(image);
+
+        if (image.category >= IMG_CATEGORY_FIRST_UNMANAGED)
+        {
+            con::debug("Not dumping image \"{}\": category {} is filled by the engine at runtime and holds no stored data",
+                       image.name,
+                       static_cast<unsigned>(image.category));
+            return nullptr;
+        }
 
         return LoadImageFromIwi(image, searchPath);
     }

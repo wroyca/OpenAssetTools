@@ -9,4 +9,9 @@ namespace menu
         IW5,
         T4
     };
+
+    constexpr bool UsesIw4MenuGrammar(const FeatureLevel featureLevel)
+    {
+        return featureLevel == FeatureLevel::IW4;
+    }
 } // namespace menu

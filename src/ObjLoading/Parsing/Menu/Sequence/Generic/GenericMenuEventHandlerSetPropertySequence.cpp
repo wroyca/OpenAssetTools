@@ -26,6 +26,7 @@ void GenericMenuEventHandlerSetPropertySequence::ProcessMatch(MenuFileParserStat
             eventHandlerPtr = std::make_unique<CommonEventHandlerSet>();
 
         state->m_current_event_handler_set = eventHandlerPtr.get();
+        state->m_current_event_handler_set_block_start = eventHandlerPtr->m_elements.size();
         state->m_current_nested_event_handler_set = eventHandlerPtr.get();
     }
 }

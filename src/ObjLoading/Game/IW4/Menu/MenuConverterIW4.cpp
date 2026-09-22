@@ -25,6 +25,15 @@ using namespace menu;
 
 namespace
 {
+    expressionEntry OperatorEntry(const int op)
+    {
+        expressionEntry entry;
+        std::memset(&entry, 0, sizeof(entry));
+        entry.type = EET_OPERATOR;
+        entry.data.op = op;
+        return entry;
+    }
+
     class MenuConverter final : public AbstractMenuConverter, public IMenuConverter
     {
         [[nodiscard]] static rectDef_s ConvertRectDef(const CommonRect& rect)
@@ -144,12 +153,16 @@ namespace
             if (staticDvarNameExpressionValue.m_type != SimpleExpressionValue::Type::STRING)
                 return false;
 
-            entries.emplace_back(expressionEntry{.type = EET_OPERATOR, .data = {.op = targetFunctionIndex}});
+            entries.emplace_back(OperatorEntry(targetFunctionIndex));
 
             const auto dvarIntVal = static_cast<int>(m_conversion_zone_state.AddStaticDvar(*staticDvarNameExpressionValue.m_string_value));
-            entries.emplace_back(expressionEntry{.type = EET_OPERAND, .data = {.operand = {.dataType = VAL_INT, .internals = {.intVal = dvarIntVal}}}});
+            expressionEntry dvarEntry{};
+            dvarEntry.type = EET_OPERAND;
+            dvarEntry.data.operand.dataType = VAL_INT;
+            dvarEntry.data.operand.internals.intVal = dvarIntVal;
+            entries.emplace_back(dvarEntry);
 
-            entries.emplace_back(expressionEntry{.type = EET_OPERATOR, .data = {.op = OP_RIGHTPAREN}});
+            entries.emplace_back(OperatorEntry(OP_RIGHTPAREN));
 
             gameStatement->supportingData = m_conversion_zone_state.m_supporting_data;
 
@@ -185,7 +198,9 @@ namespace
         {
             if (!HandleSpecialBaseFunctionCall(gameStatement, entries, baseFunction))
             {
-                entries.emplace_back(expressionEntry{.type = EET_OPERATOR, .data = {.op = static_cast<int>(baseFunction->m_function_index)}});
+                entries.emplace_back(OperatorEntry(static_cast<int>(baseFunction->m_function_index)));
+                if (baseFunction->m_wrapped_args)
+                    entries.emplace_back(OperatorEntry(OP_LEFTPAREN));
 
                 auto firstArg = true;
                 for (const auto& arg : baseFunction->m_args)
@@ -193,12 +208,20 @@ namespace
                     if (firstArg)
                         firstArg = false;
                     else
-                        entries.emplace_back(expressionEntry{.type = EET_OPERATOR, .data = {.op = OP_COMMA}});
+                        entries.emplace_back(OperatorEntry(OP_COMMA));
 
                     ConvertExpressionEntry(gameStatement, entries, arg.get(), menu, item);
                 }
 
-                entries.emplace_back(expressionEntry{.type = EET_OPERATOR, .data = {.op = OP_RIGHTPAREN}});
+                if (baseFunction->m_wrapped_args)
+                    entries.emplace_back(OperatorEntry(OP_RIGHTPAREN));
+                entries.emplace_back(OperatorEntry(OP_RIGHTPAREN));
+            }
+
+            for (auto i = 0uz; i < baseFunction->m_trailing_empty_parentheses; i++)
+            {
+                entries.emplace_back(OperatorEntry(OP_LEFTPAREN));
+                entries.emplace_back(OperatorEntry(OP_RIGHTPAREN));
             }
         }
 
@@ -228,10 +251,11 @@ namespace
                 functionStatement = m_conversion_zone_state.AddFunction(lowerCaseFunctionName, functionStatement);
             }
 
-            entries.emplace_back(expressionEntry{
-                .type = EET_OPERAND,
-                .data = {.operand = {.dataType = VAL_FUNCTION, .internals = {.function = functionStatement}}},
-            });
+            expressionEntry functionEntry{};
+            functionEntry.type = EET_OPERAND;
+            functionEntry.data.operand.dataType = VAL_FUNCTION;
+            functionEntry.data.operand.internals.function = functionStatement;
+            entries.emplace_back(functionEntry);
 
             // Statement uses custom function so it needs supporting data
             gameStatement->supportingData = m_conversion_zone_state.m_supporting_data;
@@ -245,17 +269,14 @@ namespace
         {
             assert(static_cast<unsigned>(unary->m_operation_type->m_id) < static_cast<unsigned>(SimpleUnaryOperationId::COUNT));
 
-            entries.emplace_back(expressionEntry{
-                .type = EET_OPERATOR,
-                .data = {.op = UNARY_OPERATION_MAPPING[static_cast<unsigned>(unary->m_operation_type->m_id)]},
-            });
+            entries.emplace_back(OperatorEntry(UNARY_OPERATION_MAPPING[static_cast<unsigned>(unary->m_operation_type->m_id)]));
 
-            const auto wrapOperand = IsOperation(unary->m_operand.get());
+            const auto wrapOperand = !m_disable_optimizations && IsOperation(unary->m_operand.get()) && unary->m_operand->m_parenthesis_count == 0u;
             if (wrapOperand)
-                entries.emplace_back(expressionEntry{.type = EET_OPERATOR, .data = {.op = OP_LEFTPAREN}});
+                entries.emplace_back(OperatorEntry(OP_LEFTPAREN));
             ConvertExpressionEntry(gameStatement, entries, unary->m_operand.get(), menu, item);
             if (wrapOperand)
-                entries.emplace_back(expressionEntry{.type = EET_OPERATOR, .data = {.op = OP_RIGHTPAREN}});
+                entries.emplace_back(OperatorEntry(OP_RIGHTPAREN));
         }
 
         void ConvertExpressionEntryBinaryOperation(Statement_s* gameStatement,
@@ -265,26 +286,23 @@ namespace
                                                    const CommonItemDef* item) const
         {
             // Game needs all nested operations to have parenthesis
-            const auto wrapLeft = IsOperation(binary->m_operand1.get());
+            const auto wrapLeft = !m_disable_optimizations && IsOperation(binary->m_operand1.get()) && binary->m_operand1->m_parenthesis_count == 0u;
             if (wrapLeft)
-                entries.emplace_back(expressionEntry{.type = EET_OPERATOR, .data = {.op = OP_LEFTPAREN}});
+                entries.emplace_back(OperatorEntry(OP_LEFTPAREN));
             ConvertExpressionEntry(gameStatement, entries, binary->m_operand1.get(), menu, item);
             if (wrapLeft)
-                entries.emplace_back(expressionEntry{.type = EET_OPERATOR, .data = {.op = OP_RIGHTPAREN}});
+                entries.emplace_back(OperatorEntry(OP_RIGHTPAREN));
 
             assert(static_cast<unsigned>(binary->m_operation_type->m_id) < static_cast<unsigned>(SimpleBinaryOperationId::COUNT));
-            entries.emplace_back(expressionEntry{
-                .type = EET_OPERATOR,
-                .data = {.op = BINARY_OPERATION_MAPPING[static_cast<unsigned>(binary->m_operation_type->m_id)]},
-            });
+            entries.emplace_back(OperatorEntry(BINARY_OPERATION_MAPPING[static_cast<unsigned>(binary->m_operation_type->m_id)]));
 
             // Game needs all nested operations to have parenthesis
-            const auto wrapRight = IsOperation(binary->m_operand2.get());
+            const auto wrapRight = !m_disable_optimizations && IsOperation(binary->m_operand2.get()) && binary->m_operand2->m_parenthesis_count == 0u;
             if (wrapRight)
-                entries.emplace_back(expressionEntry{.type = EET_OPERATOR, .data = {.op = OP_LEFTPAREN}});
+                entries.emplace_back(OperatorEntry(OP_LEFTPAREN));
             ConvertExpressionEntry(gameStatement, entries, binary->m_operand2.get(), menu, item);
             if (wrapRight)
-                entries.emplace_back(expressionEntry{.type = EET_OPERATOR, .data = {.op = OP_RIGHTPAREN}});
+                entries.emplace_back(OperatorEntry(OP_RIGHTPAREN));
         }
 
         void ConvertExpressionValue(std::vector<expressionEntry>& entries, const SimpleExpressionValue& value) const
@@ -316,6 +334,21 @@ namespace
                                     const ISimpleExpression* expression,
                                     const CommonMenuDef* menu,
                                     const CommonItemDef* item) const
+        {
+            for (auto i = 0u; i < expression->m_parenthesis_count; i++)
+                entries.emplace_back(OperatorEntry(OP_LEFTPAREN));
+
+            ConvertExpressionEntryContent(gameStatement, entries, expression, menu, item);
+
+            for (auto i = 0u; i < expression->m_parenthesis_count; i++)
+                entries.emplace_back(OperatorEntry(OP_RIGHTPAREN));
+        }
+
+        void ConvertExpressionEntryContent(Statement_s* gameStatement,
+                                           std::vector<expressionEntry>& entries,
+                                           const ISimpleExpression* expression,
+                                           const CommonMenuDef* menu,
+                                           const CommonItemDef* item) const
         {
             if (!m_disable_optimizations && expression->IsStatic())
             {
@@ -353,20 +386,41 @@ namespace
             }
         }
 
-        [[nodiscard]] Statement_s* ConvertExpression(const ISimpleExpression* expression, const CommonMenuDef* menu, const CommonItemDef* item = nullptr) const
+        [[nodiscard]] Statement_s* ConvertExpression(const ISimpleExpression* expression,
+                                                     const CommonMenuDef* menu,
+                                                     const CommonItemDef* item = nullptr,
+                                                     const bool wrapped = false) const
         {
             if (!expression)
                 return nullptr;
 
             auto* statement = m_memory.Alloc<Statement_s>();
             std::vector<expressionEntry> entries;
+            if (wrapped)
+                entries.emplace_back(OperatorEntry(OP_LEFTPAREN));
+
             ConvertExpressionEntry(statement, entries, expression, menu, item);
+            if (wrapped)
+                entries.emplace_back(OperatorEntry(OP_RIGHTPAREN));
+
+            if (!entries.empty() && entries.back().type == EET_OPERATOR && entries.back().data.op == OP_RIGHTPAREN)
+                entries.pop_back();
+
+            if (menu && menu->m_unclosed_expressions.contains(expression) && !entries.empty() && entries.back().type == EET_OPERATOR
+                && entries.back().data.op == OP_RIGHTPAREN)
+                entries.pop_back();
+
+            std::string content(reinterpret_cast<const char*>(entries.data()), sizeof(expressionEntry) * entries.size());
+            content.append(reinterpret_cast<const char*>(&statement->supportingData), sizeof(statement->supportingData));
+            if (auto* existingStatement = m_conversion_zone_state.FindStatement(content))
+                return existingStatement;
 
             auto* outEntries = m_memory.Alloc<expressionEntry>(entries.size());
             std::memcpy(outEntries, entries.data(), sizeof(expressionEntry) * entries.size());
 
             statement->numEntries = static_cast<int>(entries.size());
             statement->entries = outEntries;
+            m_conversion_zone_state.AddStatement(std::move(content), statement);
 
             return statement;
         }
@@ -464,7 +518,7 @@ namespace
             if (m_disable_optimizations)
             {
                 const auto* staticValue = dynamic_cast<const SimpleExpressionValue*>(expression);
-                isStatic = staticValue != nullptr;
+                isStatic = staticValue != nullptr && staticValue->m_parenthesis_count == 0u;
                 isTruthy = isStatic && (staticValue->m_type == SimpleExpressionValue::Type::INT || staticValue->m_type == SimpleExpressionValue::Type::DOUBLE)
                            && staticValue->IsTruthy();
             }
@@ -533,7 +587,7 @@ namespace
 
             auto* outputHandler = m_memory.Alloc<MenuEventHandler>();
             outputHandler->eventType = EVENT_UNCONDITIONAL;
-            outputHandler->eventData.unconditionalScript = m_memory.Dup(script->m_script.c_str());
+            outputHandler->eventData.unconditionalScript = m_memory.Dup(UnquoteSingleCharacterTokens(script->m_script).c_str());
 
             elements.emplace_back(outputHandler);
         }
@@ -564,7 +618,7 @@ namespace
                 outputHandler->eventType = EVENT_IF;
                 outputHandler->eventData.conditionalScript = outputCondition;
 
-                outputCondition->eventExpression = ConvertExpression(condition->m_condition.get(), menu, item);
+                outputCondition->eventExpression = ConvertExpression(condition->m_condition.get(), menu, item, true);
                 outputCondition->eventHandlerSet = ConvertEventHandlerSet(condition->m_condition_elements.get(), menu, item);
 
                 elements.emplace_back(outputHandler);
@@ -624,7 +678,12 @@ namespace
             ConvertEventHandlerElements(elements, eventHandlerSet, menu, item);
 
             if (elements.empty())
-                return nullptr;
+            {
+                auto* emptyHandler = m_memory.Alloc<MenuEventHandler>();
+                emptyHandler->eventType = EVENT_UNCONDITIONAL;
+                emptyHandler->eventData.unconditionalScript = m_memory.Dup("");
+                elements.emplace_back(emptyHandler);
+            }
 
             auto* outputSet = m_memory.Alloc<MenuEventHandlerSet>();
             auto* outputElements = m_memory.Alloc<MenuEventHandler*>(elements.size());
@@ -643,26 +702,37 @@ namespace
             if (keyHandlers.empty())
                 return nullptr;
 
-            const auto keyHandlerCount = keyHandlers.size();
+            std::vector<std::pair<int, const CommonEventHandlerSet*>> ordered;
+            for (const auto& [key, handlerSet] : keyHandlers)
+                ordered.emplace_back(key, handlerSet.get());
+            std::ranges::sort(ordered,
+                              [](const std::pair<int, const CommonEventHandlerSet*>& lhs, const std::pair<int, const CommonEventHandlerSet*>& rhs)
+                              {
+                                  return lhs.second->m_declaration_index < rhs.second->m_declaration_index;
+                              });
+
+            const auto keyHandlerCount = ordered.size();
             auto* output = m_memory.Alloc<ItemKeyHandler>(keyHandlerCount);
-            auto currentKeyHandler = keyHandlers.cbegin();
             for (auto i = 0u; i < keyHandlerCount; i++)
             {
-                output[i].key = currentKeyHandler->first;
-                output[i].action = ConvertEventHandlerSet(currentKeyHandler->second.get(), menu, item);
+                output[i].key = ordered[i].first;
+                output[i].action = ConvertEventHandlerSet(ordered[i].second, menu, item);
 
                 if (i + 1 < keyHandlerCount)
                     output[i].next = &output[i + 1];
                 else
                     output[i].next = nullptr;
-                ++currentKeyHandler;
             }
 
             return output;
         }
 
         ItemFloatExpression*
-            ConvertFloatExpressions(const CommonItemDef* commonItem, itemDef_s* item, const CommonMenuDef* parentMenu, int& floatExpressionCount) const
+            ConvertFloatExpressions(const CommonItemDef* commonItem,
+                                    itemDef_s* item,
+                                    const CommonMenuDef* parentMenu,
+                                    int& floatExpressionCount,
+                                    std::vector<std::pair<const ISimpleExpression*, Statement_s**>>& pendingExpressions) const
         {
             struct FloatExpressionLocation
             {
@@ -874,6 +944,19 @@ namespace
             if (floatExpressionCount <= 0)
                 return nullptr;
 
+            std::vector<const ISimpleExpression*> order;
+            for (const auto& [step, expression] : commonItem->m_conversion_order)
+            {
+                if (step == CommonItemConversionStep::FLOAT)
+                    order.emplace_back(expression);
+            }
+
+            std::ranges::stable_sort(locations,
+                                     [&order](const FloatExpressionLocation& lhs, const FloatExpressionLocation& rhs)
+                                     {
+                                         return std::ranges::find(order, lhs.m_expression) < std::ranges::find(order, rhs.m_expression);
+                                     });
+
             auto* floatExpressions = m_memory.Alloc<ItemFloatExpression>(floatExpressionCount);
             auto floatExpressionIndex = 0;
             for (const auto& [expression, expressionIsStatic, target, staticValue, staticValueArraySize, dynamicFlagsToSet] : locations)
@@ -883,7 +966,8 @@ namespace
 
                 assert(floatExpressionIndex < floatExpressionCount && floatExpressionIndex >= 0);
                 floatExpressions[floatExpressionIndex].target = target;
-                floatExpressions[floatExpressionIndex].expression = ConvertExpression(expression, parentMenu, commonItem);
+                floatExpressions[floatExpressionIndex].expression = nullptr;
+                pendingExpressions.emplace_back(expression, &floatExpressions[floatExpressionIndex].expression);
                 item->window.dynamicFlags[0] |= dynamicFlagsToSet;
                 floatExpressionIndex++;
             }
@@ -900,7 +984,35 @@ namespace
                 ss << "\"" << element << "\" ";
             }
 
-            return m_memory.Dup(ss.str().c_str());
+            return m_memory.Dup(UnquoteSingleCharacterTokens(ss.str()).c_str());
+        }
+
+        [[nodiscard]] static std::string UnquoteSingleCharacterTokens(const std::string& script)
+        {
+            std::string result;
+            result.reserve(script.size());
+            for (auto i = 0uz; i < script.size(); i++)
+            {
+                if (script[i] == '"' && i + 2uz < script.size() && script[i + 2uz] == '"' && script[i + 1uz] != '"')
+                {
+                    result.push_back(script[i + 1uz]);
+                    i += 2uz;
+                    continue;
+                }
+
+                if (script[i] == '"')
+                {
+                    const auto end = script.find('"', i + 1uz);
+                    const auto tokenEnd = end == std::string::npos ? script.size() : end + 1uz;
+                    result.append(script, i, tokenEnd - i);
+                    i = tokenEnd - 1uz;
+                    continue;
+                }
+
+                result.push_back(script[i]);
+            }
+
+            return result;
         }
 
         [[nodiscard]] const char* ConvertEnableDvar(const CommonItemDef& commonItem, int& dvarFlags) const
@@ -1003,12 +1115,12 @@ namespace
 
             for (auto i = 0; i < multiValue->count; i++)
             {
-                multiValue->dvarList[i] = ConvertString(commonMultiValue->m_step_names[i]);
+                multiValue->dvarList[i] = m_memory.Dup(commonMultiValue->m_step_names[i].c_str());
 
                 if (multiValue->strDef)
                 {
                     if (commonMultiValue->m_string_values.size() > static_cast<unsigned>(i))
-                        multiValue->dvarStr[i] = ConvertString(commonMultiValue->m_string_values[i]);
+                        multiValue->dvarStr[i] = m_memory.Dup(commonMultiValue->m_string_values[i].c_str());
                 }
                 else
                 {
@@ -1048,11 +1160,9 @@ namespace
             ApplyFlag(item->window.staticFlags, commonItem.m_auto_wrapped, WINDOW_FLAG_AUTO_WRAPPED);
             ApplyFlag(item->window.staticFlags, commonItem.m_horizontal_scroll, WINDOW_FLAG_HORIZONTAL_SCROLL);
             item->type = commonItem.m_type;
-            item->dataType = commonItem.m_type;
+            item->dataType = commonItem.m_data_type;
             item->window.border = commonItem.m_border;
             item->window.borderSize = static_cast<float>(commonItem.m_border_size);
-            item->visibleExp = ConvertVisibleExpression(item->window, commonItem.m_visible_expression.get(), &commonParentMenu, &commonItem);
-            item->disabledExp = ConvertExpression(commonItem.m_disabled_expression.get(), &commonParentMenu, &commonItem);
             item->window.ownerDraw = commonItem.m_owner_draw;
             item->window.ownerDrawFlags = commonItem.m_owner_draw_flags;
             item->alignment = commonItem.m_align;
@@ -1065,32 +1175,104 @@ namespace
             ConvertColor(item->window.backColor, commonItem.m_back_color);
 
             ConvertColor(item->window.foreColor, commonItem.m_fore_color);
-            ApplyFlag(item->window.dynamicFlags[0], !commonItem.m_fore_color.Equals(CommonColor(1.0, 1.0, 1.0, 1.0)), WINDOW_FLAG_NON_DEFAULT_FORECOLOR);
+            ApplyFlag(item->window.dynamicFlags[0],
+                      commonItem.m_fore_color_specified || !commonItem.m_fore_color.Equals(CommonColor(1.0, 1.0, 1.0, 1.0)),
+                      WINDOW_FLAG_NON_DEFAULT_FORECOLOR);
 
             ConvertColor(item->window.borderColor, commonItem.m_border_color);
             ConvertColor(item->window.outlineColor, commonItem.m_outline_color);
             ConvertColor(item->window.disableColor, commonItem.m_disable_color);
             ConvertColor(item->glowColor, commonItem.m_glow_color);
             item->window.background = ConvertMaterial(commonItem.m_background, &commonParentMenu, &commonItem);
-            item->onFocus = ConvertEventHandlerSet(commonItem.m_on_focus.get(), &commonParentMenu, &commonItem);
-            item->leaveFocus = ConvertEventHandlerSet(commonItem.m_on_leave_focus.get(), &commonParentMenu, &commonItem);
-            item->mouseEnter = ConvertEventHandlerSet(commonItem.m_on_mouse_enter.get(), &commonParentMenu, &commonItem);
-            item->mouseExit = ConvertEventHandlerSet(commonItem.m_on_mouse_exit.get(), &commonParentMenu, &commonItem);
-            item->mouseEnterText = ConvertEventHandlerSet(commonItem.m_on_mouse_enter_text.get(), &commonParentMenu, &commonItem);
-            item->mouseExitText = ConvertEventHandlerSet(commonItem.m_on_mouse_exit_text.get(), &commonParentMenu, &commonItem);
-            item->action = ConvertEventHandlerSet(commonItem.m_on_action.get(), &commonParentMenu, &commonItem);
-            item->onAccept = ConvertEventHandlerSet(commonItem.m_on_accept.get(), &commonParentMenu, &commonItem);
+            std::vector<std::pair<const ISimpleExpression*, Statement_s**>> pendingFloatExpressions;
+            item->floatExpressions = ConvertFloatExpressions(&commonItem, item, &commonParentMenu, item->floatExpressionCount, pendingFloatExpressions);
+            if (!item->floatExpressions)
+                item->floatExpressions = m_memory.Alloc<ItemFloatExpression>(1);
+
+            std::vector<std::pair<CommonItemConversionStep, const ISimpleExpression*>> conversionOrder;
+            const auto addStep = [&conversionOrder](const CommonItemConversionStep step, const ISimpleExpression* expression)
+            {
+                if (std::ranges::find(conversionOrder, std::make_pair(step, expression)) == conversionOrder.end())
+                    conversionOrder.emplace_back(step, expression);
+            };
+            for (const auto& [step, expression] : commonItem.m_conversion_order)
+                addStep(step, expression);
+            addStep(CommonItemConversionStep::VISIBLE, nullptr);
+            for (const auto& [expression, statement] : pendingFloatExpressions)
+                addStep(CommonItemConversionStep::FLOAT, expression);
+            for (const auto step : {CommonItemConversionStep::TEXT,
+                                    CommonItemConversionStep::MATERIAL,
+                                    CommonItemConversionStep::DISABLED,
+                                    CommonItemConversionStep::ON_FOCUS,
+                                    CommonItemConversionStep::LEAVE_FOCUS,
+                                    CommonItemConversionStep::MOUSE_ENTER,
+                                    CommonItemConversionStep::MOUSE_EXIT,
+                                    CommonItemConversionStep::MOUSE_ENTER_TEXT,
+                                    CommonItemConversionStep::MOUSE_EXIT_TEXT,
+                                    CommonItemConversionStep::ACTION,
+                                    CommonItemConversionStep::ACCEPT,
+                                    CommonItemConversionStep::KEY_HANDLERS})
+                addStep(step, nullptr);
+
+            for (const auto& [step, expression] : conversionOrder)
+            {
+                switch (step)
+                {
+                case CommonItemConversionStep::VISIBLE:
+                    item->visibleExp = ConvertVisibleExpression(item->window, commonItem.m_visible_expression.get(), &commonParentMenu, &commonItem);
+                    break;
+                case CommonItemConversionStep::DISABLED:
+                    item->disabledExp = ConvertExpression(commonItem.m_disabled_expression.get(), &commonParentMenu, &commonItem);
+                    break;
+                case CommonItemConversionStep::TEXT:
+                    item->textExp = ConvertOrApplyStatement(item->text, commonItem.m_text_expression.get(), &commonParentMenu, &commonItem);
+                    break;
+                case CommonItemConversionStep::MATERIAL:
+                    item->materialExp = ConvertOrApplyStatement(item->window.background, commonItem.m_material_expression.get(), &commonParentMenu, &commonItem);
+                    break;
+                case CommonItemConversionStep::FLOAT:
+                    for (const auto& [pendingExpression, statement] : pendingFloatExpressions)
+                    {
+                        if (pendingExpression == expression && !*statement)
+                            *statement = ConvertExpression(pendingExpression, &commonParentMenu, &commonItem);
+                    }
+                    break;
+                case CommonItemConversionStep::ON_FOCUS:
+                    item->onFocus = ConvertEventHandlerSet(commonItem.m_on_focus.get(), &commonParentMenu, &commonItem);
+                    break;
+                case CommonItemConversionStep::LEAVE_FOCUS:
+                    item->leaveFocus = ConvertEventHandlerSet(commonItem.m_on_leave_focus.get(), &commonParentMenu, &commonItem);
+                    break;
+                case CommonItemConversionStep::MOUSE_ENTER:
+                    item->mouseEnter = ConvertEventHandlerSet(commonItem.m_on_mouse_enter.get(), &commonParentMenu, &commonItem);
+                    break;
+                case CommonItemConversionStep::MOUSE_EXIT:
+                    item->mouseExit = ConvertEventHandlerSet(commonItem.m_on_mouse_exit.get(), &commonParentMenu, &commonItem);
+                    break;
+                case CommonItemConversionStep::MOUSE_ENTER_TEXT:
+                    item->mouseEnterText = ConvertEventHandlerSet(commonItem.m_on_mouse_enter_text.get(), &commonParentMenu, &commonItem);
+                    break;
+                case CommonItemConversionStep::MOUSE_EXIT_TEXT:
+                    item->mouseExitText = ConvertEventHandlerSet(commonItem.m_on_mouse_exit_text.get(), &commonParentMenu, &commonItem);
+                    break;
+                case CommonItemConversionStep::ACTION:
+                    item->action = ConvertEventHandlerSet(commonItem.m_on_action.get(), &commonParentMenu, &commonItem);
+                    break;
+                case CommonItemConversionStep::ACCEPT:
+                    item->onAccept = ConvertEventHandlerSet(commonItem.m_on_accept.get(), &commonParentMenu, &commonItem);
+                    break;
+                case CommonItemConversionStep::KEY_HANDLERS:
+                    item->onKey = ConvertKeyHandler(commonItem.m_key_handlers, &commonParentMenu, &commonItem);
+                    break;
+                }
+            }
             item->focusSound = ConvertSound(commonItem.m_focus_sound, &commonParentMenu, &commonItem);
-            item->dvar = ConvertString(commonItem.m_dvar);
+            item->dvar = commonItem.m_has_dvar ? m_memory.Dup(commonItem.m_dvar.c_str()) : nullptr;
             item->dvarTest = ConvertString(commonItem.m_dvar_test);
             item->enableDvar = ConvertEnableDvar(commonItem, item->dvarFlags);
-            item->onKey = ConvertKeyHandler(commonItem.m_key_handlers, &commonParentMenu, &commonItem);
-            item->textExp = ConvertOrApplyStatement(item->text, commonItem.m_text_expression.get(), &commonParentMenu, &commonItem);
-            item->materialExp = ConvertOrApplyStatement(item->window.background, commonItem.m_material_expression.get(), &commonParentMenu, &commonItem);
-            item->disabledExp = ConvertExpression(commonItem.m_disabled_expression.get(), &commonParentMenu, &commonItem);
-            item->floatExpressions = ConvertFloatExpressions(&commonItem, item, &commonParentMenu, item->floatExpressionCount);
             item->gameMsgWindowIndex = commonItem.m_game_message_window_index;
             item->gameMsgWindowMode = commonItem.m_game_message_window_mode;
+            item->decayActive = commonItem.m_decode_effect;
             item->fxLetterTime = commonItem.m_fx_letter_time;
             item->fxDecayStartTime = commonItem.m_fx_decay_start_time;
             item->fxDecayDuration = commonItem.m_fx_decay_duration;
@@ -1126,7 +1308,18 @@ namespace
             }
 
             // Do this last so any optimizations are considered
-            item->window.rect = ConvertRectDefRelativeTo(item->window.rectClient, parentMenu.window.rect);
+            auto origin = parentMenu.window.rect;
+            if (parentMenu.window.border != 0)
+            {
+                origin.x = parentMenu.window.borderSize + origin.x;
+                origin.y = parentMenu.window.borderSize + origin.y;
+            }
+
+            item->window.rect = ConvertRectDefRelativeTo(item->window.rectClient, origin);
+            if (item->window.rect.horzAlign == 0)
+                item->window.rect.horzAlign = parentMenu.window.rect.horzAlign;
+            if (item->window.rect.vertAlign == 0)
+                item->window.rect.vertAlign = parentMenu.window.rect.vertAlign;
 
             item->parent = &parentMenu;
 
@@ -1158,6 +1351,33 @@ namespace
         {
         }
 
+        bool ConvertFunction(const std::string& functionName) override
+        {
+            std::string lowerCaseFunctionName(functionName);
+            utils::MakeStringLowerCase(lowerCaseFunctionName);
+
+            if (m_conversion_zone_state.FindFunction(lowerCaseFunctionName))
+                return true;
+
+            const auto foundCommonFunction = m_parsing_zone_state.m_functions_by_name.find(lowerCaseFunctionName);
+            if (foundCommonFunction == m_parsing_zone_state.m_functions_by_name.end())
+                return true;
+
+            try
+            {
+                auto* functionStatement = ConvertExpression(foundCommonFunction->second->m_value.get(), nullptr, nullptr);
+
+                m_conversion_zone_state.AddFunction(lowerCaseFunctionName, functionStatement);
+            }
+            catch (const MenuConversionException& e)
+            {
+                PrintConversionExceptionDetails(e);
+                return false;
+            }
+
+            return true;
+        }
+
         bool ConvertMenu(const CommonMenuDef& commonMenu, menuDef_t& menu, AssetRegistration<AssetMenu>& registration) override
         {
             try
@@ -1167,7 +1387,7 @@ namespace
                 ApplyFlag(menu.window.staticFlags, commonMenu.m_screen_space, WINDOW_FLAG_SCREEN_SPACE);
                 ApplyFlag(menu.window.staticFlags, commonMenu.m_decoration, WINDOW_FLAG_DECORATION);
                 menu.window.rect = ConvertRectDef(commonMenu.m_rect);
-                menu.window.rectClient = menu.window.rect;
+                menu.cursorItem[0] = -1;
                 menu.window.style = commonMenu.m_style;
                 menu.window.border = commonMenu.m_border;
                 menu.window.borderSize = static_cast<float>(commonMenu.m_border_size);

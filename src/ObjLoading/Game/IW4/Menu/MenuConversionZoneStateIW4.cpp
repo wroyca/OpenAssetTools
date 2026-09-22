@@ -30,6 +30,9 @@ Statement_s* MenuConversionZoneState::FindFunction(const std::string& functionNa
 
 Statement_s* MenuConversionZoneState::AddFunction(const std::string& functionName, Statement_s* function)
 {
+    while (m_null_function_indices.contains(m_functions.size()))
+        m_functions.push_back(nullptr);
+
     m_functions.push_back(function);
     m_function_by_name.emplace(std::make_pair(functionName, function));
 
@@ -72,14 +75,31 @@ const char* MenuConversionZoneState::AddString(const std::string& str)
     return strDuped;
 }
 
+Statement_s* MenuConversionZoneState::FindStatement(const std::string& content) const
+{
+    const auto foundStatement = m_statements_by_content.find(content);
+    if (foundStatement != m_statements_by_content.end())
+        return foundStatement->second;
+
+    return nullptr;
+}
+
+void MenuConversionZoneState::AddStatement(std::string content, Statement_s* statement)
+{
+    m_statements_by_content.emplace(std::move(content), statement);
+}
+
 void MenuConversionZoneState::AddLoadedFile(std::string loadedFileName, std::vector<XAssetInfo<menuDef_t>*> menusOfFile)
 {
     m_menus_by_filename.emplace(std::move(loadedFileName), std::move(menusOfFile));
 }
 
-void MenuConversionZoneState::FinalizeSupportingData() const
+void MenuConversionZoneState::FinalizeSupportingData()
 {
     auto& memory = m_zone->Memory();
+
+    while (m_null_function_indices.contains(m_functions.size()))
+        m_functions.push_back(nullptr);
 
     m_supporting_data->uifunctions.totalFunctions = static_cast<int>(m_functions.size());
     m_supporting_data->staticDvarList.numStaticDvars = static_cast<int>(m_static_dvars.size());

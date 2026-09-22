@@ -47,6 +47,7 @@ namespace menu
         CommonMenuDef* m_current_menu;
         CommonItemDef* m_current_item;
         CommonEventHandlerSet* m_current_event_handler_set;
+        size_t m_current_event_handler_set_block_start = 0u;
 
         std::ostringstream m_current_script;
         bool m_current_script_statement_terminated;

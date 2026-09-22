@@ -10,4 +10,6 @@
 namespace menu
 {
     std::unique_ptr<AssetCreator<IW4::AssetMenuList>> CreateMenuListLoaderIW4(MemoryManager& memory, ISearchPath& searchPath);
+
+    std::unique_ptr<AssetCreator<IW4::AssetMenu>> CreateMenuLoaderIW4(MemoryManager& memory, ISearchPath& searchPath);
 }

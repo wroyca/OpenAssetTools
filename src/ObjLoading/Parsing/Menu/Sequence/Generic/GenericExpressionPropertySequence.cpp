@@ -22,6 +22,7 @@ std::unique_ptr<GenericExpressionPropertySequence> GenericExpressionPropertySequ
     result->AddMatchers({
         create.KeywordIgnoreCase(std::move(keyword)).Capture(CAPTURE_FIRST_TOKEN),
         create.Label(MenuExpressionMatchers::LABEL_EXPRESSION),
+        create.Optional(create.KeywordIgnoreCase("unclosed").Tag(TAG_UNCLOSED)),
         create.Optional(create.Char(';')),
     });
 
@@ -41,6 +42,7 @@ std::unique_ptr<GenericExpressionPropertySequence> GenericExpressionPropertySequ
     result->AddMatchers({
         create.And(std::move(keywordMatchers)).Capture(CAPTURE_FIRST_TOKEN),
         create.Label(MenuExpressionMatchers::LABEL_EXPRESSION),
+        create.Optional(create.KeywordIgnoreCase("unclosed").Tag(TAG_UNCLOSED)),
         create.Optional(create.Char(';')),
     });
 
@@ -56,6 +58,7 @@ std::unique_ptr<GenericExpressionPropertySequence> GenericExpressionPropertySequ
         create.KeywordIgnoreCase(std::move(keyword)).Capture(CAPTURE_FIRST_TOKEN),
         create.Optional(create.KeywordIgnoreCase("when")),
         create.Label(MenuExpressionMatchers::LABEL_EXPRESSION),
+        create.Optional(create.KeywordIgnoreCase("unclosed").Tag(TAG_UNCLOSED)),
         create.Optional(create.Char(';')),
     });
 
@@ -68,6 +71,8 @@ void GenericExpressionPropertySequence::ProcessMatch(MenuFileParserState* state,
     {
         const MenuExpressionMatchers expressionMatchers(state);
         auto expression = expressionMatchers.ProcessExpression(result);
+        if (result.PeekAndRemoveIfTag(TAG_UNCLOSED) == TAG_UNCLOSED && state->m_current_menu)
+            state->m_current_menu->m_unclosed_expressions.emplace(expression.get());
         m_set_callback(state, result.NextCapture(CAPTURE_FIRST_TOKEN).GetPos(), std::move(expression));
     }
 }

@@ -15,6 +15,7 @@ namespace menu
 
     private:
         static constexpr auto CAPTURE_FIRST_TOKEN = 1;
+        static constexpr auto TAG_UNCLOSED = 1;
 
         const callback_t m_set_callback;
 

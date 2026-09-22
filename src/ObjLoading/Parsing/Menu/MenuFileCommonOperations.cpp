@@ -17,7 +17,7 @@ void MenuFileCommonOperations::EnsureIsNumericExpression(const MenuFileParserSta
 
 void MenuFileCommonOperations::EnsureIsStringExpression(const MenuFileParserState* state, const TokenPos& pos, const ISimpleExpression& expression)
 {
-    if (!state->m_permissive_mode && expression.IsStatic())
+    if (!state->m_permissive_mode && state->m_feature_level != FeatureLevel::IW4 && expression.IsStatic())
     {
         const auto staticValue = expression.EvaluateStatic();
 

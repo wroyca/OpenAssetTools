@@ -23,6 +23,7 @@ namespace menu
         SetLocalVarType m_type;
         std::string m_var_name;
         std::unique_ptr<ISimpleExpression> m_value;
+        bool m_terminated = true;
 
         CommonEventHandlerSetLocalVar();
         CommonEventHandlerSetLocalVar(SetLocalVarType type, std::string varName, std::unique_ptr<ISimpleExpression> value);
