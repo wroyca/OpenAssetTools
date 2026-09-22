@@ -90,12 +90,20 @@ std::string IwiWriter::GetFileExtension()
 
 void IwiWriter::DumpImage(std::ostream& stream, const Texture* texture)
 {
+    DumpImage(stream, texture, CommonIwiMetaData{});
+}
+
+void IwiWriter::DumpImage(std::ostream& stream, const Texture* texture, const CommonIwiMetaData& meta)
+{
     assert(texture != nullptr);
 
     WriteVersion(stream);
 
     IwiHeader header{};
     header.flags = 0;
+
+    if (meta.m_no_picmip)
+        header.flags |= IMG_FLAG_NOPICMIP;
 
     header.format = static_cast<int8_t>(GetIwiFormatForImageFormat(texture->GetFormat()));
 

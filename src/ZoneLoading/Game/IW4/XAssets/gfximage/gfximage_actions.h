@@ -10,7 +10,6 @@ namespace IW4
     public:
         explicit Actions_GfxImage(Zone& zone);
 
-        void OnImageLoaded(GfxImage* image) const;
         void LoadImageData(GfxImageLoadDef* loadDef, GfxImage* image) const;
     };
 } // namespace IW4

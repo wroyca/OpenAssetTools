@@ -80,7 +80,7 @@ namespace
 #ifdef FEATURE_T6
             image->hash = Common::R_HashString(image->name, 0);
 #endif
-#if defined(FEATURE_IW3)
+#if defined(FEATURE_IW3) || defined(FEATURE_IW4)
             image->delayLoadPixels = false;
 #elif !defined(FEATURE_IW5)
             image->delayLoadPixels = true;
@@ -118,11 +118,11 @@ namespace
                 break;
             }
 
-#ifndef FEATURE_IW3
+#if !defined(FEATURE_IW3) && !defined(FEATURE_IW4)
             image->texture.loadDef = m_memory.Alloc<GfxImageLoadDef>();
 #endif
 
-#ifdef FEATURE_IW3
+#if defined(FEATURE_IW3) || defined(FEATURE_IW4)
             const auto* cardFormat = texture->GetFormat()->GetId() == ImageFormatId::B8_G8_R8 ? &format::B8_G8_R8_X8 : texture->GetFormat();
             const auto mipCount = texture->HasMipMaps() ? texture->GetMipMapCount() : 1;
             auto cardSize = 0uz;
@@ -133,7 +133,12 @@ namespace
             }
 
             const auto generated = assetName.starts_with('$');
-            const auto dataSize = generated ? cardSize : 0uz;
+#ifdef FEATURE_IW4
+            const auto embedded = generated || assetName.starts_with('*');
+#else
+            const auto embedded = generated;
+#endif
+            const auto dataSize = embedded ? cardSize : 0uz;
 
             image->category = generated ? IMG_CATEGORY_AUTO_GENERATED : IMG_CATEGORY_LOAD_FROM_FILE;
             image->cardMemory.platform[0] = static_cast<int>(cardSize);
@@ -142,7 +147,7 @@ namespace
             auto* loadDef = static_cast<GfxImageLoadDef*>(m_memory.AllocRaw(offsetof(GfxImageLoadDef, data) + std::max(dataSize, 1uz)));
             image->texture.loadDef = loadDef;
             loadDef->resourceSize = static_cast<unsigned>(dataSize);
-            if (generated)
+            if (embedded)
             {
                 auto* cardData = reinterpret_cast<uint8_t*>(loadDef->data);
                 for (auto face = 0; face < texture->GetFaceCount(); face++)
@@ -169,17 +174,26 @@ namespace
             }
 
             loadDef->format = static_cast<int>(cardFormat->GetD3DFormat());
+            loadDef->levelCount = texture->HasMipMaps() ? 0 : 1;
+            loadDef->flags = 0;
+#ifdef FEATURE_IW3
             loadDef->dimensions[0] = image->width;
             loadDef->dimensions[1] = image->height;
             loadDef->dimensions[2] = image->depth;
-            loadDef->levelCount = texture->HasMipMaps() ? 0 : 1;
-            loadDef->flags = 0;
             if (!texture->HasMipMaps())
                 loadDef->flags |= iwi6::IMG_FLAG_NOMIPMAPS;
             if (texture->GetTextureType() == TextureType::T_CUBE)
                 loadDef->flags |= iwi6::IMG_FLAG_CUBEMAP;
             if (texture->GetTextureType() == TextureType::T_3D)
                 loadDef->flags |= iwi6::IMG_FLAG_VOLMAP;
+#else
+            if (!texture->HasMipMaps())
+                loadDef->flags |= iwi8::IMG_FLAG_NOMIPMAPS;
+            if (texture->GetTextureType() == TextureType::T_CUBE)
+                loadDef->flags |= iwi8::IMG_FLAG_MAPTYPE_CUBE;
+            if (texture->GetTextureType() == TextureType::T_3D)
+                loadDef->flags |= iwi8::IMG_FLAG_MAPTYPE_3D;
+#endif
 #endif
 
             return AssetCreationResult::Success(context.AddAsset<AssetImage>(assetName, image));
