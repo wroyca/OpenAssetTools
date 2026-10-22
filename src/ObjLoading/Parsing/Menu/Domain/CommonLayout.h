@@ -3,12 +3,10 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <variant>
 
 namespace menu
 {
-    // The layout properties of a menu that declares a layoutVersion, which the client resolves against the display at run time.
-    // Lengths are in canonical units, that is in pixels of a 1920x1080 display.
-
     enum class LayoutSpace : std::uint8_t
     {
         PROTECTED,
@@ -60,6 +58,36 @@ namespace menu
         double m_height;
     };
 
+    enum class LayoutMotionPreset : std::uint8_t
+    {
+        NONE,
+        SNAPPY,
+        SMOOTH,
+        SPRINGY
+    };
+
+    struct LayoutResponse
+    {
+        double m_frequency;
+        double m_damping;
+        double m_response;
+    };
+
+    enum class LayoutIntegrator : std::uint8_t
+    {
+        EULER,
+        RK4
+    };
+
+    struct LayoutSpring
+    {
+        double m_stiffness;
+        double m_damping;
+        LayoutIntegrator m_integrator;
+    };
+
+    using LayoutMotion = std::variant<LayoutMotionPreset, LayoutResponse, LayoutSpring>;
+
     class CommonLayoutProperties
     {
     public:
@@ -92,5 +120,12 @@ namespace menu
         CommonLayoutProperties m_compact;
         std::optional<double> m_compact_below;
         bool m_clip_children = false;
+
+        std::optional<LayoutMotion> m_motion;
+        std::optional<double> m_enter_offset_x;
+        std::optional<double> m_enter_offset_y;
+        std::optional<double> m_enter_opacity;
+        std::optional<double> m_focus_offset_x;
+        std::optional<double> m_focus_offset_y;
     };
 } // namespace menu

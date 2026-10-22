@@ -10,6 +10,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 namespace menu
@@ -69,7 +70,9 @@ namespace menu
 
         std::optional<int> m_layout_version;
         std::optional<LayoutSpace> m_layout_space;
+        std::optional<LayoutMotion> m_layout_motion;
 
         std::vector<std::unique_ptr<CommonItemDef>> m_items;
+        std::unordered_set<const ISimpleExpression*> m_unclosed_expressions;
     };
 } // namespace menu
