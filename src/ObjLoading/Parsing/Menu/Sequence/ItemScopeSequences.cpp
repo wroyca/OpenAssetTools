@@ -7,6 +7,7 @@
 #include "Generic/GenericKeywordPropertySequence.h"
 #include "Generic/GenericMenuEventHandlerSetPropertySequence.h"
 #include "Generic/GenericStringPropertySequence.h"
+#include "LayoutSequences.h"
 #include "Parsing/Menu/Matcher/MenuExpressionMatchers.h"
 #include "Parsing/Menu/Matcher/MenuMatcherFactory.h"
 #include "Parsing/Menu/MenuFileCommonOperations.h"
@@ -125,7 +126,7 @@ namespace
                 item.m_list_box_features = std::make_unique<CommonItemFeaturesListBox>();
                 break;
             case CommonItemFeatureType::EDIT_FIELD:
-                item.m_edit_field_features = std::make_unique<CommonItemFeaturesEditField>();
+                item.m_edit_field_features = CreateEditFieldFeatures(featureLevel);
                 break;
             case CommonItemFeatureType::MULTI_VALUE:
                 item.m_multi_value_features = std::make_unique<CommonItemFeaturesMultiValue>();
@@ -144,6 +145,19 @@ namespace
                 throw ParsingException(pos, "Item must have be listbox to use this declaration");
         }
 
+        static std::unique_ptr<CommonItemFeaturesEditField> CreateEditFieldFeatures(const FeatureLevel featureLevel)
+        {
+            auto editField = std::make_unique<CommonItemFeaturesEditField>();
+            if (featureLevel == FeatureLevel::IW4)
+            {
+                editField->m_def_val = 0.0;
+                editField->m_min_val = 0.0;
+                editField->m_max_val = 0.0;
+            }
+
+            return editField;
+        }
+
         static void EnsureHasEditFieldFeatures(CommonItemDef& item, const FeatureLevel featureLevel, const TokenPos& pos)
         {
             // Due to default item types, edit field capabilities might not have been initialized
@@ -151,7 +165,7 @@ namespace
                 && GetFeatureTypeForItemType(featureLevel, pos, item.m_type) == CommonItemFeatureType::EDIT_FIELD)
             {
                 item.m_feature_type = CommonItemFeatureType::EDIT_FIELD;
-                item.m_edit_field_features = std::make_unique<CommonItemFeaturesEditField>();
+                item.m_edit_field_features = CreateEditFieldFeatures(featureLevel);
             }
             else if (item.m_feature_type != CommonItemFeatureType::EDIT_FIELD || !item.m_edit_field_features)
                 throw ParsingException(pos, "Item must have be edit field to use this declaration");
@@ -163,7 +177,14 @@ namespace
                 && GetFeatureTypeForItemType(featureLevel, pos, item.m_type) == CommonItemFeatureType::EDIT_FIELD)
             {
                 item.m_feature_type = CommonItemFeatureType::EDIT_FIELD;
-                item.m_edit_field_features = std::make_unique<CommonItemFeaturesEditField>();
+                item.m_edit_field_features = CreateEditFieldFeatures(featureLevel);
+            }
+
+            if (featureLevel == FeatureLevel::IW4 && item.m_edit_field_features)
+            {
+                item.m_edit_field_features->m_def_val = -1.0;
+                item.m_edit_field_features->m_min_val = -1.0;
+                item.m_edit_field_features->m_max_val = -1.0;
             }
         }
 
@@ -188,19 +209,23 @@ namespace
 
     class SequenceCloseBlock final : public MenuFileParser::sequence_t
     {
+        static constexpr auto CAPTURE_TOKEN = 1;
+
     public:
         SequenceCloseBlock()
         {
             const MenuMatcherFactory create(this);
 
             AddMatchers({
-                create.Char('}'),
+                create.Char('}').Capture(CAPTURE_TOKEN),
             });
         }
 
     protected:
         void ProcessMatch(MenuFileParserState* state, SequenceResult<SimpleParserValue>& result) const override
         {
+            LayoutSequences::EnsureCompactPropertiesHaveThreshold(state, result.NextCapture(CAPTURE_TOKEN).GetPos());
+
             state->m_current_item = nullptr;
         }
     };
@@ -224,6 +249,7 @@ namespace
     class SequenceRect final : public MenuFileParser::sequence_t
     {
         static constexpr auto TAG_ALIGN = 1;
+        static constexpr auto CAPTURE_FIRST_TOKEN = 1;
 
     public:
         SequenceRect()
@@ -232,7 +258,7 @@ namespace
 
             AddLabeledMatchers(MenuExpressionMatchers().Expression(this), MenuExpressionMatchers::LABEL_EXPRESSION);
             AddMatchers({
-                create.KeywordIgnoreCase("rect"),
+                create.KeywordIgnoreCase("rect").Capture(CAPTURE_FIRST_TOKEN),
                 create.NumericExpression(), // x
                 create.NumericExpression(), // y
                 create.NumericExpression(), // w
@@ -251,11 +277,20 @@ namespace
         {
             assert(state->m_current_item);
 
+            const auto& pos = result.NextCapture(CAPTURE_FIRST_TOKEN).GetPos();
             const auto x = MenuMatcherFactory::TokenNumericExpressionValue(state, result);
             const auto y = MenuMatcherFactory::TokenNumericExpressionValue(state, result);
             const auto w = MenuMatcherFactory::TokenNumericExpressionValue(state, result);
             const auto h = MenuMatcherFactory::TokenNumericExpressionValue(state, result);
             CommonRect rect{x, y, w, h, 0, 0};
+
+            if (state->m_current_menu->m_layout_version)
+            {
+                if (result.PeekTag() == TAG_ALIGN)
+                    throw ParsingException(pos, "Rect alignment is not supported in layout menus, use layoutSpace and anchor");
+
+                LayoutSequences::SetRect(state, pos, x, y, w, h);
+            }
 
             if (result.PeekAndRemoveIfTag(TAG_ALIGN) == TAG_ALIGN)
             {
@@ -269,6 +304,8 @@ namespace
 
     class SequenceOrigin final : public MenuFileParser::sequence_t
     {
+        static constexpr auto CAPTURE_FIRST_TOKEN = 1;
+
     public:
         SequenceOrigin()
         {
@@ -276,7 +313,7 @@ namespace
 
             AddLabeledMatchers(MenuExpressionMatchers().Expression(this), MenuExpressionMatchers::LABEL_EXPRESSION);
             AddMatchers({
-                create.KeywordIgnoreCase("origin"),
+                create.KeywordIgnoreCase("origin").Capture(CAPTURE_FIRST_TOKEN),
                 create.NumericExpression(), // x
                 create.NumericExpression(), // y
             });
@@ -286,6 +323,9 @@ namespace
         void ProcessMatch(MenuFileParserState* state, SequenceResult<SimpleParserValue>& result) const override
         {
             assert(state->m_current_item);
+
+            if (state->m_current_menu->m_layout_version)
+                throw ParsingException(result.NextCapture(CAPTURE_FIRST_TOKEN).GetPos(), "Origin is not supported in layout menus, use offsetX and offsetY");
 
             state->m_current_item->m_rect.x += MenuMatcherFactory::TokenNumericExpressionValue(state, result);
             state->m_current_item->m_rect.y += MenuMatcherFactory::TokenNumericExpressionValue(state, result);
@@ -313,6 +353,7 @@ namespace
         {
             assert(state->m_current_item);
 
+            state->m_current_item->m_decode_effect = true;
             state->m_current_item->m_fx_letter_time = MenuMatcherFactory::TokenIntExpressionValue(state, result);
             state->m_current_item->m_fx_decay_start_time = MenuMatcherFactory::TokenIntExpressionValue(state, result);
             state->m_current_item->m_fx_decay_duration = MenuMatcherFactory::TokenIntExpressionValue(state, result);
@@ -620,6 +661,7 @@ namespace
             newEventHandlerSet->m_declaration_index = state->m_current_item->m_key_handlers.size();
             state->m_current_event_handler_set = newEventHandlerSet.get();
             state->m_current_nested_event_handler_set = newEventHandlerSet.get();
+            state->m_current_item->m_conversion_order.emplace_back(CommonItemConversionStep::KEY_HANDLERS, nullptr);
             state->m_current_item->m_key_handlers.emplace(key, std::move(newEventHandlerSet));
         }
     };
@@ -655,6 +697,7 @@ namespace
             newEventHandlerSet->m_declaration_index = state->m_current_item->m_key_handlers.size();
             state->m_current_event_handler_set = newEventHandlerSet.get();
             state->m_current_nested_event_handler_set = newEventHandlerSet.get();
+            state->m_current_item->m_conversion_order.emplace_back(CommonItemConversionStep::KEY_HANDLERS, nullptr);
             state->m_current_item->m_key_handlers.emplace(keyValue, std::move(newEventHandlerSet));
         }
     };
@@ -742,6 +785,7 @@ void ItemScopeSequences::AddSequences(const FeatureLevel featureLevel, const boo
         [](const MenuFileParserState* state, const TokenPos& pos, std::unique_ptr<ISimpleExpression> value)
         {
             MenuFileCommonOperations::EnsureIsNumericExpression(state, pos, *value);
+            state->m_current_item->m_conversion_order.emplace_back(CommonItemConversionStep::VISIBLE, nullptr);
             state->m_current_item->m_visible_expression = std::move(value);
         }));
     AddSequence(GenericExpressionPropertySequence::WithKeywordAndBool(
@@ -749,6 +793,7 @@ void ItemScopeSequences::AddSequences(const FeatureLevel featureLevel, const boo
         [](const MenuFileParserState* state, const TokenPos& pos, std::unique_ptr<ISimpleExpression> value)
         {
             MenuFileCommonOperations::EnsureIsNumericExpression(state, pos, *value);
+            state->m_current_item->m_conversion_order.emplace_back(CommonItemConversionStep::DISABLED, nullptr);
             state->m_current_item->m_disabled_expression = std::move(value);
         }));
     AddSequence(std::make_unique<GenericIntPropertySequence>("ownerdraw",
@@ -801,6 +846,7 @@ void ItemScopeSequences::AddSequences(const FeatureLevel featureLevel, const boo
                                                                [](const MenuFileParserState* state, const TokenPos&, const CommonColor& value)
                                                                {
                                                                    state->m_current_item->m_fore_color = value;
+                                                                   state->m_current_item->m_fore_color_specified = true;
                                                                }));
     AddSequence(std::make_unique<GenericColorPropertySequence>("bordercolor",
                                                                [](const MenuFileParserState* state, const TokenPos&, const CommonColor& value)
@@ -831,48 +877,56 @@ void ItemScopeSequences::AddSequences(const FeatureLevel featureLevel, const boo
         "onFocus",
         [](const MenuFileParserState* state, const TokenPos&) -> std::unique_ptr<CommonEventHandlerSet>&
         {
+            state->m_current_item->m_conversion_order.emplace_back(CommonItemConversionStep::ON_FOCUS, nullptr);
             return state->m_current_item->m_on_focus;
         }));
     AddSequence(std::make_unique<GenericMenuEventHandlerSetPropertySequence>(
         "leaveFocus",
         [](const MenuFileParserState* state, const TokenPos&) -> std::unique_ptr<CommonEventHandlerSet>&
         {
+            state->m_current_item->m_conversion_order.emplace_back(CommonItemConversionStep::LEAVE_FOCUS, nullptr);
             return state->m_current_item->m_on_leave_focus;
         }));
     AddSequence(std::make_unique<GenericMenuEventHandlerSetPropertySequence>(
         "mouseEnter",
         [](const MenuFileParserState* state, const TokenPos&) -> std::unique_ptr<CommonEventHandlerSet>&
         {
+            state->m_current_item->m_conversion_order.emplace_back(CommonItemConversionStep::MOUSE_ENTER, nullptr);
             return state->m_current_item->m_on_mouse_enter;
         }));
     AddSequence(std::make_unique<GenericMenuEventHandlerSetPropertySequence>(
         "mouseExit",
         [](const MenuFileParserState* state, const TokenPos&) -> std::unique_ptr<CommonEventHandlerSet>&
         {
+            state->m_current_item->m_conversion_order.emplace_back(CommonItemConversionStep::MOUSE_EXIT, nullptr);
             return state->m_current_item->m_on_mouse_exit;
         }));
     AddSequence(std::make_unique<GenericMenuEventHandlerSetPropertySequence>(
         "mouseEnterText",
         [](const MenuFileParserState* state, const TokenPos&) -> std::unique_ptr<CommonEventHandlerSet>&
         {
+            state->m_current_item->m_conversion_order.emplace_back(CommonItemConversionStep::MOUSE_ENTER_TEXT, nullptr);
             return state->m_current_item->m_on_mouse_enter_text;
         }));
     AddSequence(std::make_unique<GenericMenuEventHandlerSetPropertySequence>(
         "mouseExitText",
         [](const MenuFileParserState* state, const TokenPos&) -> std::unique_ptr<CommonEventHandlerSet>&
         {
+            state->m_current_item->m_conversion_order.emplace_back(CommonItemConversionStep::MOUSE_EXIT_TEXT, nullptr);
             return state->m_current_item->m_on_mouse_exit_text;
         }));
     AddSequence(std::make_unique<GenericMenuEventHandlerSetPropertySequence>(
         "action",
         [](const MenuFileParserState* state, const TokenPos&) -> std::unique_ptr<CommonEventHandlerSet>&
         {
+            state->m_current_item->m_conversion_order.emplace_back(CommonItemConversionStep::ACTION, nullptr);
             return state->m_current_item->m_on_action;
         }));
     AddSequence(std::make_unique<GenericMenuEventHandlerSetPropertySequence>(
         "accept",
         [](const MenuFileParserState* state, const TokenPos&) -> std::unique_ptr<CommonEventHandlerSet>&
         {
+            state->m_current_item->m_conversion_order.emplace_back(CommonItemConversionStep::ACCEPT, nullptr);
             return state->m_current_item->m_on_accept;
         }));
     // special
@@ -955,6 +1009,7 @@ void ItemScopeSequences::AddSequences(const FeatureLevel featureLevel, const boo
                                                         [](const MenuFileParserState* state, const TokenPos& pos, std::unique_ptr<ISimpleExpression> value)
                                                         {
                                                             MenuFileCommonOperations::EnsureIsNumericExpression(state, pos, *value);
+                                                            state->m_current_item->m_conversion_order.emplace_back(CommonItemConversionStep::DISABLED, nullptr);
                                                             state->m_current_item->m_disabled_expression = std::move(value);
                                                         }));
     AddSequence(
@@ -962,6 +1017,7 @@ void ItemScopeSequences::AddSequences(const FeatureLevel featureLevel, const boo
                                                         [](const MenuFileParserState* state, const TokenPos& pos, std::unique_ptr<ISimpleExpression> value)
                                                         {
                                                             MenuFileCommonOperations::EnsureIsStringExpression(state, pos, *value);
+                                                            state->m_current_item->m_conversion_order.emplace_back(CommonItemConversionStep::TEXT, nullptr);
                                                             state->m_current_item->m_text_expression = std::move(value);
                                                         }));
     AddSequence(
@@ -969,6 +1025,7 @@ void ItemScopeSequences::AddSequences(const FeatureLevel featureLevel, const boo
                                                         [](const MenuFileParserState* state, const TokenPos& pos, std::unique_ptr<ISimpleExpression> value)
                                                         {
                                                             MenuFileCommonOperations::EnsureIsStringExpression(state, pos, *value);
+                                                            state->m_current_item->m_conversion_order.emplace_back(CommonItemConversionStep::MATERIAL, nullptr);
                                                             state->m_current_item->m_material_expression = std::move(value);
                                                         }));
     AddSequence(
@@ -976,6 +1033,8 @@ void ItemScopeSequences::AddSequences(const FeatureLevel featureLevel, const boo
                                                         [](const MenuFileParserState* state, const TokenPos& pos, std::unique_ptr<ISimpleExpression> value)
                                                         {
                                                             MenuFileCommonOperations::EnsureIsNumericExpression(state, pos, *value);
+                                                            LayoutSequences::EnsureIsNotLayoutMenu(state, pos, "Rect expressions");
+                                                            state->m_current_item->m_conversion_order.emplace_back(CommonItemConversionStep::FLOAT, value.get());
                                                             state->m_current_item->m_rect_x_exp = std::move(value);
                                                         }));
     AddSequence(
@@ -983,6 +1042,8 @@ void ItemScopeSequences::AddSequences(const FeatureLevel featureLevel, const boo
                                                         [](const MenuFileParserState* state, const TokenPos& pos, std::unique_ptr<ISimpleExpression> value)
                                                         {
                                                             MenuFileCommonOperations::EnsureIsNumericExpression(state, pos, *value);
+                                                            LayoutSequences::EnsureIsNotLayoutMenu(state, pos, "Rect expressions");
+                                                            state->m_current_item->m_conversion_order.emplace_back(CommonItemConversionStep::FLOAT, value.get());
                                                             state->m_current_item->m_rect_y_exp = std::move(value);
                                                         }));
     AddSequence(
@@ -990,6 +1051,8 @@ void ItemScopeSequences::AddSequences(const FeatureLevel featureLevel, const boo
                                                         [](const MenuFileParserState* state, const TokenPos& pos, std::unique_ptr<ISimpleExpression> value)
                                                         {
                                                             MenuFileCommonOperations::EnsureIsNumericExpression(state, pos, *value);
+                                                            LayoutSequences::EnsureIsNotLayoutMenu(state, pos, "Rect expressions");
+                                                            state->m_current_item->m_conversion_order.emplace_back(CommonItemConversionStep::FLOAT, value.get());
                                                             state->m_current_item->m_rect_w_exp = std::move(value);
                                                         }));
     AddSequence(
@@ -997,6 +1060,8 @@ void ItemScopeSequences::AddSequences(const FeatureLevel featureLevel, const boo
                                                         [](const MenuFileParserState* state, const TokenPos& pos, std::unique_ptr<ISimpleExpression> value)
                                                         {
                                                             MenuFileCommonOperations::EnsureIsNumericExpression(state, pos, *value);
+                                                            LayoutSequences::EnsureIsNotLayoutMenu(state, pos, "Rect expressions");
+                                                            state->m_current_item->m_conversion_order.emplace_back(CommonItemConversionStep::FLOAT, value.get());
                                                             state->m_current_item->m_rect_h_exp = std::move(value);
                                                         }));
     AddSequence(
@@ -1004,6 +1069,7 @@ void ItemScopeSequences::AddSequences(const FeatureLevel featureLevel, const boo
                                                         [](const MenuFileParserState* state, const TokenPos& pos, std::unique_ptr<ISimpleExpression> value)
                                                         {
                                                             MenuFileCommonOperations::EnsureIsNumericExpression(state, pos, *value);
+                                                            state->m_current_item->m_conversion_order.emplace_back(CommonItemConversionStep::FLOAT, value.get());
                                                             state->m_current_item->m_forecolor_expressions.m_r_exp = std::move(value);
                                                         }));
     AddSequence(
@@ -1011,6 +1077,7 @@ void ItemScopeSequences::AddSequences(const FeatureLevel featureLevel, const boo
                                                         [](const MenuFileParserState* state, const TokenPos& pos, std::unique_ptr<ISimpleExpression> value)
                                                         {
                                                             MenuFileCommonOperations::EnsureIsNumericExpression(state, pos, *value);
+                                                            state->m_current_item->m_conversion_order.emplace_back(CommonItemConversionStep::FLOAT, value.get());
                                                             state->m_current_item->m_forecolor_expressions.m_g_exp = std::move(value);
                                                         }));
     AddSequence(
@@ -1018,6 +1085,7 @@ void ItemScopeSequences::AddSequences(const FeatureLevel featureLevel, const boo
                                                         [](const MenuFileParserState* state, const TokenPos& pos, std::unique_ptr<ISimpleExpression> value)
                                                         {
                                                             MenuFileCommonOperations::EnsureIsNumericExpression(state, pos, *value);
+                                                            state->m_current_item->m_conversion_order.emplace_back(CommonItemConversionStep::FLOAT, value.get());
                                                             state->m_current_item->m_forecolor_expressions.m_b_exp = std::move(value);
                                                         }));
     AddSequence(
@@ -1025,6 +1093,7 @@ void ItemScopeSequences::AddSequences(const FeatureLevel featureLevel, const boo
                                                         [](const MenuFileParserState* state, const TokenPos& pos, std::unique_ptr<ISimpleExpression> value)
                                                         {
                                                             MenuFileCommonOperations::EnsureIsNumericExpression(state, pos, *value);
+                                                            state->m_current_item->m_conversion_order.emplace_back(CommonItemConversionStep::FLOAT, value.get());
                                                             state->m_current_item->m_forecolor_expressions.m_a_exp = std::move(value);
                                                         }));
     AddSequence(
@@ -1032,6 +1101,7 @@ void ItemScopeSequences::AddSequences(const FeatureLevel featureLevel, const boo
                                                         [](const MenuFileParserState* state, const TokenPos& pos, std::unique_ptr<ISimpleExpression> value)
                                                         {
                                                             MenuFileCommonOperations::EnsureIsNumericExpression(state, pos, *value);
+                                                            state->m_current_item->m_conversion_order.emplace_back(CommonItemConversionStep::FLOAT, value.get());
                                                             state->m_current_item->m_forecolor_expressions.m_rgb_exp = std::move(value);
                                                         }));
     AddSequence(
@@ -1039,6 +1109,7 @@ void ItemScopeSequences::AddSequences(const FeatureLevel featureLevel, const boo
                                                         [](const MenuFileParserState* state, const TokenPos& pos, std::unique_ptr<ISimpleExpression> value)
                                                         {
                                                             MenuFileCommonOperations::EnsureIsNumericExpression(state, pos, *value);
+                                                            state->m_current_item->m_conversion_order.emplace_back(CommonItemConversionStep::FLOAT, value.get());
                                                             state->m_current_item->m_glowcolor_expressions.m_r_exp = std::move(value);
                                                         }));
     AddSequence(
@@ -1046,6 +1117,7 @@ void ItemScopeSequences::AddSequences(const FeatureLevel featureLevel, const boo
                                                         [](const MenuFileParserState* state, const TokenPos& pos, std::unique_ptr<ISimpleExpression> value)
                                                         {
                                                             MenuFileCommonOperations::EnsureIsNumericExpression(state, pos, *value);
+                                                            state->m_current_item->m_conversion_order.emplace_back(CommonItemConversionStep::FLOAT, value.get());
                                                             state->m_current_item->m_glowcolor_expressions.m_g_exp = std::move(value);
                                                         }));
     AddSequence(
@@ -1053,6 +1125,7 @@ void ItemScopeSequences::AddSequences(const FeatureLevel featureLevel, const boo
                                                         [](const MenuFileParserState* state, const TokenPos& pos, std::unique_ptr<ISimpleExpression> value)
                                                         {
                                                             MenuFileCommonOperations::EnsureIsNumericExpression(state, pos, *value);
+                                                            state->m_current_item->m_conversion_order.emplace_back(CommonItemConversionStep::FLOAT, value.get());
                                                             state->m_current_item->m_glowcolor_expressions.m_b_exp = std::move(value);
                                                         }));
     AddSequence(
@@ -1060,6 +1133,7 @@ void ItemScopeSequences::AddSequences(const FeatureLevel featureLevel, const boo
                                                         [](const MenuFileParserState* state, const TokenPos& pos, std::unique_ptr<ISimpleExpression> value)
                                                         {
                                                             MenuFileCommonOperations::EnsureIsNumericExpression(state, pos, *value);
+                                                            state->m_current_item->m_conversion_order.emplace_back(CommonItemConversionStep::FLOAT, value.get());
                                                             state->m_current_item->m_glowcolor_expressions.m_a_exp = std::move(value);
                                                         }));
     AddSequence(
@@ -1067,6 +1141,7 @@ void ItemScopeSequences::AddSequences(const FeatureLevel featureLevel, const boo
                                                         [](const MenuFileParserState* state, const TokenPos& pos, std::unique_ptr<ISimpleExpression> value)
                                                         {
                                                             MenuFileCommonOperations::EnsureIsNumericExpression(state, pos, *value);
+                                                            state->m_current_item->m_conversion_order.emplace_back(CommonItemConversionStep::FLOAT, value.get());
                                                             state->m_current_item->m_glowcolor_expressions.m_rgb_exp = std::move(value);
                                                         }));
     AddSequence(
@@ -1074,6 +1149,7 @@ void ItemScopeSequences::AddSequences(const FeatureLevel featureLevel, const boo
                                                         [](const MenuFileParserState* state, const TokenPos& pos, std::unique_ptr<ISimpleExpression> value)
                                                         {
                                                             MenuFileCommonOperations::EnsureIsNumericExpression(state, pos, *value);
+                                                            state->m_current_item->m_conversion_order.emplace_back(CommonItemConversionStep::FLOAT, value.get());
                                                             state->m_current_item->m_backcolor_expressions.m_r_exp = std::move(value);
                                                         }));
     AddSequence(
@@ -1081,6 +1157,7 @@ void ItemScopeSequences::AddSequences(const FeatureLevel featureLevel, const boo
                                                         [](const MenuFileParserState* state, const TokenPos& pos, std::unique_ptr<ISimpleExpression> value)
                                                         {
                                                             MenuFileCommonOperations::EnsureIsNumericExpression(state, pos, *value);
+                                                            state->m_current_item->m_conversion_order.emplace_back(CommonItemConversionStep::FLOAT, value.get());
                                                             state->m_current_item->m_backcolor_expressions.m_g_exp = std::move(value);
                                                         }));
     AddSequence(
@@ -1088,6 +1165,7 @@ void ItemScopeSequences::AddSequences(const FeatureLevel featureLevel, const boo
                                                         [](const MenuFileParserState* state, const TokenPos& pos, std::unique_ptr<ISimpleExpression> value)
                                                         {
                                                             MenuFileCommonOperations::EnsureIsNumericExpression(state, pos, *value);
+                                                            state->m_current_item->m_conversion_order.emplace_back(CommonItemConversionStep::FLOAT, value.get());
                                                             state->m_current_item->m_backcolor_expressions.m_b_exp = std::move(value);
                                                         }));
     AddSequence(
@@ -1095,6 +1173,7 @@ void ItemScopeSequences::AddSequences(const FeatureLevel featureLevel, const boo
                                                         [](const MenuFileParserState* state, const TokenPos& pos, std::unique_ptr<ISimpleExpression> value)
                                                         {
                                                             MenuFileCommonOperations::EnsureIsNumericExpression(state, pos, *value);
+                                                            state->m_current_item->m_conversion_order.emplace_back(CommonItemConversionStep::FLOAT, value.get());
                                                             state->m_current_item->m_backcolor_expressions.m_a_exp = std::move(value);
                                                         }));
     AddSequence(
@@ -1102,6 +1181,7 @@ void ItemScopeSequences::AddSequences(const FeatureLevel featureLevel, const boo
                                                         [](const MenuFileParserState* state, const TokenPos& pos, std::unique_ptr<ISimpleExpression> value)
                                                         {
                                                             MenuFileCommonOperations::EnsureIsNumericExpression(state, pos, *value);
+                                                            state->m_current_item->m_conversion_order.emplace_back(CommonItemConversionStep::FLOAT, value.get());
                                                             state->m_current_item->m_backcolor_expressions.m_rgb_exp = std::move(value);
                                                         }));
 
@@ -1234,6 +1314,9 @@ void ItemScopeSequences::AddSequences(const FeatureLevel featureLevel, const boo
                                                                 {
                                                                     ItemScopeOperations::EnsureHasEditFieldFeatures(
                                                                         *state->m_current_item, state->m_feature_level, pos);
+                                                                    if (state->m_feature_level == FeatureLevel::IW4)
+                                                                        ItemScopeOperations::AddEditFieldFeaturesForDvar(
+                                                                            *state->m_current_item, state->m_feature_level, pos);
                                                                     state->m_current_item->m_edit_field_features->m_local_var = value;
                                                                 }));
     AddSequence(std::make_unique<GenericIntPropertySequence>("maxChars",
@@ -1289,6 +1372,12 @@ void ItemScopeSequences::AddSequences(const FeatureLevel featureLevel, const boo
                                                                  ItemScopeOperations::EnsureHasNewsTickerFeatures(*state->m_current_item, pos);
                                                                  state->m_current_item->m_news_ticker_features->m_news_feed_id = value;
                                                              }));
+
+    if (featureLevel == FeatureLevel::IW4)
+    {
+        for (auto& sequence : LayoutSequences::CreateItemSequences())
+            AddSequence(std::move(sequence));
+    }
 
     AddSequence(std::make_unique<SequenceConsumeSemicolons>());
 }

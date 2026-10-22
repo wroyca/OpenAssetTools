@@ -1,5 +1,6 @@
 #pragma once
 
+#include "CommonLayout.h"
 #include "CommonMenuTypes.h"
 #include "EventHandler/CommonEventHandlerSet.h"
 #include "Parsing/Simple/Expression/ISimpleExpression.h"
@@ -7,6 +8,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace menu
@@ -83,6 +85,24 @@ namespace menu
         int m_news_feed_id = 0;
     };
 
+    enum class CommonItemConversionStep
+    {
+        VISIBLE,
+        DISABLED,
+        TEXT,
+        MATERIAL,
+        FLOAT,
+        ON_FOCUS,
+        LEAVE_FOCUS,
+        MOUSE_ENTER,
+        MOUSE_EXIT,
+        MOUSE_ENTER_TEXT,
+        MOUSE_EXIT_TEXT,
+        ACTION,
+        ACCEPT,
+        KEY_HANDLERS
+    };
+
     class CommonItemDef
     {
     public:
@@ -126,6 +146,7 @@ namespace menu
         int m_text_font = 0;
         CommonColor m_back_color;
         CommonColor m_fore_color = CommonColor(1.0, 1.0, 1.0, 1.0);
+        bool m_fore_color_specified = false;
         CommonColor m_border_color;
         CommonColor m_outline_color;
         CommonColor m_disable_color;
@@ -144,6 +165,7 @@ namespace menu
         int m_game_message_window_mode = 0;
         unsigned m_linker_type_data = 0u;
         unsigned m_linker_dynamic_flags = 0u;
+        bool m_decode_effect = false;
         int m_fx_letter_time = 0;
         int m_fx_decay_start_time = 0;
         int m_fx_decay_duration = 0;
@@ -153,6 +175,7 @@ namespace menu
         std::unique_ptr<ISimpleExpression> m_text_expression;
         std::unique_ptr<ISimpleExpression> m_text_align_y_expression;
         std::unique_ptr<ISimpleExpression> m_material_expression;
+        std::vector<std::pair<CommonItemConversionStep, const ISimpleExpression*>> m_conversion_order;
         std::unique_ptr<ISimpleExpression> m_rect_x_exp;
         std::unique_ptr<ISimpleExpression> m_rect_y_exp;
         std::unique_ptr<ISimpleExpression> m_rect_w_exp;
@@ -176,5 +199,7 @@ namespace menu
         std::unique_ptr<CommonItemFeaturesMultiValue> m_multi_value_features;
         std::string m_enum_dvar_name;
         std::unique_ptr<CommonItemFeaturesNewsTicker> m_news_ticker_features;
+
+        CommonItemLayout m_layout;
     };
 } // namespace menu
