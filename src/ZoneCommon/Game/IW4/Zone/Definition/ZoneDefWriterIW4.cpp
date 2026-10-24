@@ -2,32 +2,95 @@
 
 #include "Game/IW4/IW4.h"
 
+#include "Utils/StringUtils.h"
+
+#include <cstdint>
+#include <format>
+#include <string>
+#include <unordered_set>
+#include <vector>
+
 using namespace IW4;
 
-void ZoneDefWriter::WriteMetaData(ZoneDefinitionOutputStream& stream, const Zone& zone) const {}
+namespace
+{
+    std::string LocalizeFileOfKey(const std::string& key)
+    {
+        auto fileName = key.substr(0, key.find('_'));
+        utils::MakeStringLowerCase(fileName);
+
+        return fileName;
+    }
+} // namespace
+
+void ZoneDefWriter::WriteMetaData(ZoneDefinitionOutputStream& stream, const Zone& zone) const
+{
+    const auto hex = [](const std::vector<std::uint8_t>& bytes)
+    {
+        std::string value;
+        value.reserve(bytes.size() * 2u);
+        for (const auto byte : bytes)
+            value += std::format("{:02x}", byte);
+
+        return value;
+    };
+
+    if (!zone.m_timestamp.empty())
+        stream.WriteMetaData("timestamp", hex(zone.m_timestamp));
+    if (!zone.m_signature.empty())
+        stream.WriteMetaData("signature", hex(zone.m_signature));
+}
 
 void ZoneDefWriter::WriteContent(ZoneDefinitionOutputStream& stream, const Zone& zone, const ZoneDefFilter& filter) const
 {
     const auto* game = IGame::GetGameById(zone.m_game_id);
 
-    // Localized strings are all collected in one string file. So only add this to the zone file.
-    auto localizePoolAssets = zone.m_pools.PoolAssets<AssetLocalize>();
-    if (localizePoolAssets.begin() != localizePoolAssets.end() && filter.ShouldWriteAssetType(ASSET_TYPE_LOCALIZE_ENTRY))
-        stream.WriteEntry(*game->GetAssetTypeName(ASSET_TYPE_LOCALIZE_ENTRY), zone.m_name);
-
-    for (const auto& asset : zone.m_pools)
+    std::vector<const XAssetInfoGeneric*> assets;
+    if (!zone.m_asset_list.empty())
+        assets.assign(zone.m_asset_list.begin(), zone.m_asset_list.end());
+    else
     {
-        if (!filter.ShouldWriteAsset(*asset))
+        for (const auto* asset : zone.m_pools)
+        {
+            if (asset->m_type == ASSET_TYPE_MENULIST)
+                assets.emplace_back(asset);
+        }
+
+        for (const auto* asset : zone.m_pools)
+        {
+            if (asset->m_type != ASSET_TYPE_MENULIST)
+                assets.emplace_back(asset);
+        }
+    }
+
+    if (!zone.UnlistedReferences().empty())
+        stream.WriteEntry("ignore", zone.UnlistedReferencesName());
+
+    for (auto index = 0uz; index < zone.m_script_strings.Count(); index++)
+    {
+        if (const auto* value = zone.m_script_strings.CValue(index))
+            stream.WriteEntry("scriptstring", value);
+    }
+
+    std::unordered_set<std::string> localizeFilesWritten;
+    std::unordered_set<const XAssetInfoGeneric*> written;
+    for (const auto* asset : assets)
+    {
+        if (!written.emplace(asset).second)
             continue;
 
-        switch (asset->m_type)
+        if (asset->m_type == ASSET_TYPE_LOCALIZE_ENTRY)
         {
-        case ASSET_TYPE_LOCALIZE_ENTRY:
-            break;
+            if (filter.ShouldWriteAssetType(ASSET_TYPE_LOCALIZE_ENTRY))
+            {
+                if (auto fileName = LocalizeFileOfKey(asset->m_name); localizeFilesWritten.emplace(fileName).second)
+                    stream.WriteEntry(*game->GetAssetTypeName(ASSET_TYPE_LOCALIZE_ENTRY), fileName);
+            }
 
-        default:
-            stream.WriteEntry(*game->GetAssetTypeName(asset->m_type), filter.EntryName(*asset));
-            break;
+            continue;
         }
+
+        if (filter.ShouldWriteAsset(*asset))
+            stream.WriteEntry(*game->GetAssetTypeName(asset->m_type), filter.EntryName(*asset));
     }
 }
