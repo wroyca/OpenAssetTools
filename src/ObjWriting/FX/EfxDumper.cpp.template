@@ -5,10 +5,6 @@
 #set WRITER_HEADER "\"EfxDumper" + GAME + ".h\""
 #set FLAGS_HEADER "\"Game/" + GAME + "/FX/FxElemFlags" + GAME + ".h\""
 
-// This file was templated.
-// See EfxDumper.cpp.template.
-// Do not modify, changes will be lost.
-
 #include WRITER_HEADER
 
 #include FLAGS_HEADER
@@ -44,15 +40,15 @@ namespace
         case FX_ELEM_TYPE_CLOUD:
             return "cloud";
         case FX_ELEM_TYPE_SPARK_CLOUD:
-            return "sparkCloud"; // derived from the enum, no reference file uses it
+            return "sparkCloud";
         case FX_ELEM_TYPE_SPARK_FOUNTAIN:
-            return "sparkFountain"; // derived from the enum, no reference file uses it
+            return "sparkFountain";
         case FX_ELEM_TYPE_MODEL:
             return "model";
         case FX_ELEM_TYPE_OMNI_LIGHT:
-            return "light"; // derived from the enum, no reference file uses it
+            return "light";
         case FX_ELEM_TYPE_SPOT_LIGHT:
-            return "spotLight"; // derived from the enum, no reference file uses it
+            return "spotLight";
         case FX_ELEM_TYPE_SOUND:
             return "sound";
         case FX_ELEM_TYPE_DECAL:
@@ -170,6 +166,7 @@ namespace
             Range("emitDistVariance", elem.emitDistVariance);
 
             WriteTrail(elem);
+            WriteSparkFountain(elem);
             WriteVisuals(elem);
         }
 
@@ -294,7 +291,7 @@ namespace
             if (scale > 0.0f)
             {
                 int exponent;
-                std::frexp(scale, &exponent);
+                static_cast<void>(std::frexp(scale, &exponent));
                 scale = std::ldexp(1.0f, exponent);
             }
 
@@ -314,7 +311,7 @@ namespace
                 const auto time = intervals ? static_cast<float>(i) / static_cast<float>(intervals) : 0.0f;
                 m_stream << "\t\t\t" << Float(time);
                 for (const auto component : curve[i])
-                    m_stream << ' ' << Float(scale != 0.0f ? component / scale : 0.0f);
+                    m_stream << ' ' << Float(scale != 0.0f ? component / scale : component);
                 m_stream << '\n';
             }
             m_stream << "\t\t}\n";
@@ -405,6 +402,28 @@ namespace
             }
         }
 
+        void WriteSparkFountain(const FxElemDef& elem)
+        {
+            if (static_cast<unsigned char>(elem.elemType) != FX_ELEM_TYPE_SPARK_FOUNTAIN || !elem.extended.sparkFountainDef)
+                return;
+
+            const auto& sparkFountain = *elem.extended.sparkFountainDef;
+            Scalar("sparkFountainGravity", sparkFountain.gravity);
+            Scalar("sparkFountainBounceFrac", sparkFountain.bounceFrac);
+            Scalar("sparkFountainBounceRand", sparkFountain.bounceRand);
+            Scalar("sparkFountainSparkSpacing", sparkFountain.sparkSpacing);
+            Scalar("sparkFountainSparkLength", sparkFountain.sparkLength);
+            Key("sparkFountainSparkCount");
+            m_stream << sparkFountain.sparkCount << ";\n";
+            Scalar("sparkFountainLoopTime", sparkFountain.loopTime);
+            Scalar("sparkFountainVelMin", sparkFountain.velMin);
+            Scalar("sparkFountainVelMax", sparkFountain.velMax);
+            Scalar("sparkFountainVelConeFrac", sparkFountain.velConeFrac);
+            Scalar("sparkFountainRestSpeed", sparkFountain.restSpeed);
+            Scalar("sparkFountainBoostTime", sparkFountain.boostTime);
+            Scalar("sparkFountainBoostFactor", sparkFountain.boostFactor);
+        }
+
         void WriteTrail(const FxElemDef& elem)
         {
             const auto* trail = static_cast<unsigned char>(elem.elemType) == FX_ELEM_TYPE_TRAIL ? elem.extended.trailDef : nullptr;
@@ -481,7 +500,6 @@ namespace
             case FX_ELEM_TYPE_SPARK_FOUNTAIN:
                 return dumping::ReferencedAssetName(visual.material ? visual.material->info.name : nullptr);
             default:
-                // The light types, and anything unrecognised. No arm is populated.
                 return "";
             }
         }
