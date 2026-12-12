@@ -38,21 +38,36 @@
 #include "Base64.h"
 #endif
 
+#if defined(FEATURE_IW3)
+#include "Game/IW3/LinkerRandomStateIW3.h"
+#endif
+
 #set COMMON_HEADER "\"Game/" + GAME + "/Common" + GAME + ".h\""
 #include COMMON_HEADER
 #set JSON_HEADER "\"Game/" + GAME + "/Material/JsonMaterial" + GAME + ".h\""
 #include JSON_HEADER
 #include "Utils/Logging/Log.h"
 
+#include <algorithm>
 #include <format>
 #include <iostream>
 #include <nlohmann/json.hpp>
+#include <unordered_map>
 
 using namespace nlohmann;
 using namespace GAME;
 
 namespace
 {
+#if defined(FEATURE_IW3)
+    class WaterZoneState final : public IZoneAssetCreationState
+    {
+    public:
+        std::unordered_map<std::string, water_t*> m_waters;
+        std::unordered_map<std::string, XAssetInfo<GfxImage>*> m_images;
+    };
+#endif
+
     class JsonLoader
     {
     public:
@@ -215,7 +230,12 @@ namespace
             textureDef.isMatureContent = jTexture.isMatureContent;
 #endif
 
+#if defined(FEATURE_IW3)
+            auto* imageAsset = jTexture.semantic == TS_WATER_MAP && jTexture.water ? CreateWaterImage(jTexture.image, *jTexture.water)
+                                                                                    : m_context.LoadDependency<AssetImage>(jTexture.image);
+#else
             auto* imageAsset = m_context.LoadDependency<AssetImage>(jTexture.image);
+#endif
             if (!imageAsset)
             {
                 PrintError(material, std::format("Could not find textureDef image: {}", jTexture.image));
@@ -254,11 +274,23 @@ namespace
 
             if (jTexture.water)
             {
+#if defined(FEATURE_IW3)
+                auto*& water = m_context.GetZoneAssetCreationState<WaterZoneState>().m_waters[jTexture.image];
+                if (!water)
+                {
+                    water = m_memory.Alloc<water_t>();
+                    water->image = imageAsset->Asset();
+
+                    if (!CreateWaterFromJson(*jTexture.water, *water, material))
+                        return false;
+                }
+#else
                 auto* water = m_memory.Alloc<water_t>();
                 water->image = imageAsset->Asset();
 
                 if (!CreateWaterFromJson(*jTexture.water, *water, material))
                     return false;
+#endif
 
                 textureDef.u.water = water;
             }
@@ -270,6 +302,54 @@ namespace
 
             return true;
         }
+
+#if defined(FEATURE_IW3)
+        XAssetInfo<GfxImage>* CreateWaterImage(const std::string& imageName, const JsonWater& jWater) const
+        {
+            constexpr auto D3DFMT_L8 = 50;
+
+            auto& images = m_context.GetZoneAssetCreationState<WaterZoneState>().m_images;
+            if (const auto existing = images.find(imageName); existing != images.end())
+                return existing->second;
+
+            auto* image = m_memory.Alloc<GfxImage>();
+            image->name = m_memory.Dup(imageName.c_str());
+            image->mapType = MAPTYPE_2D;
+            image->semantic = TS_WATER_MAP;
+            image->category = IMG_CATEGORY_WATER;
+            image->width = static_cast<uint16_t>(jWater.m);
+            image->height = static_cast<uint16_t>(jWater.n);
+            image->depth = 1u;
+
+            auto* loadDef = m_memory.Alloc<GfxImageLoadDef>();
+            loadDef->dimensions[0] = image->width;
+            loadDef->dimensions[1] = image->height;
+            loadDef->dimensions[2] = image->depth;
+            loadDef->format = D3DFMT_L8;
+            image->texture.loadDef = loadDef;
+
+            unsigned width = image->width;
+            unsigned height = image->height;
+            unsigned depth = image->depth;
+            auto cardMemory = static_cast<int>(width * height * depth);
+            while (width + height + depth > 3u)
+            {
+                width = std::max(width >> 1u, 1u);
+                height = std::max(height >> 1u, 1u);
+                depth = std::max(depth >> 1u, 1u);
+                cardMemory += static_cast<int>(width * height * depth);
+            }
+
+            image->cardMemory.platform[0] = cardMemory;
+            image->cardMemory.platform[1] = cardMemory;
+
+            m_context.GetZoneAssetCreationState<LinkerRandomState>().SkipWaterSetup(jWater.m, jWater.n);
+
+            auto* imageAsset = m_context.AddAsset<AssetImage>(imageName, image);
+            images.emplace(imageName, imageAsset);
+            return imageAsset;
+        }
+#endif
 
         static bool CreateConstantDefFromJson(const JsonConstant& jConstant, MaterialConstantDef& constantDef, const Material& material)
         {
