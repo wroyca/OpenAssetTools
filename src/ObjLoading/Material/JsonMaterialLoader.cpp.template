@@ -396,7 +396,11 @@ namespace
 
             if (jStateBitsTableEntry.stencilFront)
             {
+#if defined(FEATURE_IW3)
+                structured.stencilFrontEnabled = jStateBitsTableEntry.stencilFront->enabled.value_or(true) ? 1 : 0;
+#else
                 structured.stencilFrontEnabled = 1;
+#endif
                 structured.stencilFrontPass = jStateBitsTableEntry.stencilFront->pass;
                 structured.stencilFrontFail = jStateBitsTableEntry.stencilFront->fail;
                 structured.stencilFrontZFail = jStateBitsTableEntry.stencilFront->zfail;
@@ -405,7 +409,11 @@ namespace
 
             if (jStateBitsTableEntry.stencilBack)
             {
+#if defined(FEATURE_IW3)
+                structured.stencilBackEnabled = jStateBitsTableEntry.stencilBack->enabled.value_or(true) ? 1 : 0;
+#else
                 structured.stencilBackEnabled = 1;
+#endif
                 structured.stencilBackPass = jStateBitsTableEntry.stencilBack->pass;
                 structured.stencilBackFail = jStateBitsTableEntry.stencilBack->fail;
                 structured.stencilBackZFail = jStateBitsTableEntry.stencilBack->zfail;
