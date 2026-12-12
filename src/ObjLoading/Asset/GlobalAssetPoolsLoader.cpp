@@ -59,3 +59,24 @@ bool GlobalAssetPoolsRegistrationPreparation::Failed() const
 {
     return m_failure;
 }
+
+GlobalAssetPoolsScriptStringCollector::GlobalAssetPoolsScriptStringCollector(Zone& zone, Zone& foreignZone, AssetCreationContext& context)
+    : m_zone(zone),
+      m_foreign_zone(foreignZone),
+      m_context(context)
+{
+}
+
+std::optional<XAssetInfoGeneric*> GlobalAssetPoolsScriptStringCollector::Visit_Dependency(const asset_type_t assetType, const char* assetName)
+{
+    if (assetName)
+        m_context.AddScriptStringsOfIgnoredAsset(assetType, assetName[0] == ',' ? &assetName[1] : assetName);
+
+    return std::nullopt;
+}
+
+std::optional<scr_string_t> GlobalAssetPoolsScriptStringCollector::Visit_ScriptString(const scr_string_t scriptString)
+{
+    m_zone.m_script_strings.AddOrGetScriptString(m_foreign_zone.m_script_strings.CValue(scriptString));
+    return std::nullopt;
+}

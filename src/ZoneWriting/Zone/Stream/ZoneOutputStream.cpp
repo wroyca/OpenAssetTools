@@ -7,7 +7,10 @@
 #include <algorithm>
 #include <cassert>
 #include <cstring>
+#include <map>
+#include <optional>
 #include <stack>
+#include <string>
 #include <type_traits>
 #include <unordered_map>
 #include <vector>
@@ -142,6 +145,7 @@ namespace
             case XBlockType::BLOCK_TYPE_NORMAL:
                 result = m_zone_data.GetBufferOfSize(size);
                 memcpy(result, src, size);
+                RecordWrittenRegion(result, size, *block);
                 break;
 
             case XBlockType::BLOCK_TYPE_RUNTIME:
@@ -194,6 +198,7 @@ namespace
                 case XBlockType::BLOCK_TYPE_TEMP:
                 case XBlockType::BLOCK_TYPE_NORMAL:
                     result = m_zone_data.GetBufferOfSize(size);
+                    RecordWrittenRegion(result, size, *block);
                     break;
 
                 case XBlockType::BLOCK_TYPE_RUNTIME:
@@ -217,7 +222,7 @@ namespace
             auto* ptr = static_cast<char*>(outputOffset.Offset());
             assert(ptr != nullptr);
 
-            if (m_block_stack.top()->m_type == XBlockType::BLOCK_TYPE_TEMP)
+            if (m_block_stack.top()->m_type == XBlockType::BLOCK_TYPE_TEMP && !NormalBlockZonePointer(ptr))
             {
                 for (auto i = 0u; i < m_pointer_byte_count; i++)
                     ptr[i] = reinterpret_cast<const char*>(&m_zone_ptr_insert)[i];
@@ -232,6 +237,8 @@ namespace
         bool ReusableShouldWrite(void* ptr, const ZoneOutputOffset outputOffset, const size_t entrySize, const std::type_index type) override
         {
             assert(!m_block_stack.empty());
+
+            m_pending_pointer_location = outputOffset.Offset();
 
             if (ptr == nullptr)
                 return false;
@@ -267,7 +274,13 @@ namespace
             assert(!m_block_stack.empty());
 
             const auto inTemp = m_block_stack.top()->m_type == XBlockType::BLOCK_TYPE_TEMP;
-            auto zoneOffset = inTemp ? InsertPointer() : GetCurrentZonePointer();
+            uintptr_t zoneOffset;
+            if (!inTemp)
+                zoneOffset = GetCurrentZonePointer();
+            else if (const auto pointerLocation = NormalBlockZonePointer(m_pending_pointer_location))
+                zoneOffset = *pointerLocation;
+            else
+                zoneOffset = InsertPointer();
             const auto foundEntriesForType = m_reusable_entries.find(type);
             if (foundEntriesForType == m_reusable_entries.end())
             {
@@ -281,7 +294,38 @@ namespace
             }
         }
 
-    private:
+        void ShareStringsByValue() override
+        {
+            m_share_strings_by_value = true;
+        }
+
+        bool ReusableShouldWriteString(const char* str, const ZoneOutputOffset outputOffset) override
+        {
+            if (!ZoneOutputStream::ReusableShouldWrite(str, outputOffset))
+                return false;
+
+            if (!m_share_strings_by_value)
+                return true;
+
+            const auto existing = m_strings_by_value.find(str);
+            if (existing == m_strings_by_value.end())
+                return true;
+
+            auto* writtenPtrOffset = static_cast<char*>(outputOffset.Offset());
+            for (auto i = 0u; i < m_pointer_byte_count; i++)
+                writtenPtrOffset[i] = reinterpret_cast<const char*>(&existing->second)[i];
+
+            return false;
+        }
+
+        void ReusableAddStringOffset(const char* str) override
+        {
+            ZoneOutputStream::ReusableAddOffset(str);
+
+            if (m_share_strings_by_value)
+                m_strings_by_value.emplace(str, m_reusable_entries[std::type_index(typeid(const char))].back().m_start_zone_ptr);
+        }
+
         uintptr_t GetCurrentZonePointer()
         {
             assert(!m_block_stack.empty());
@@ -290,6 +334,47 @@ namespace
             uintptr_t ptr = 0;
             ptr |= static_cast<uintptr_t>(m_block_stack.top()->m_index) << (m_pointer_byte_count * 8 - m_block_bit_count);
             ptr |= m_block_stack.top()->m_buffer_size & (UINTPTR_MAX >> (m_block_bit_count + (sizeof(uintptr_t) - m_pointer_byte_count) * 8));
+            ptr++;
+
+            return ptr;
+        }
+
+        void RecordWrittenRegion(const void* buffer, const size_t size, const XBlock& block)
+        {
+            if (size == 0)
+                return;
+
+            const auto start = reinterpret_cast<uintptr_t>(buffer);
+            const auto blockOffset = block.m_type == XBlockType::BLOCK_TYPE_TEMP ? m_temp_sizes.top() : block.m_buffer_size;
+
+            if (!m_written_regions.empty())
+            {
+                auto& [lastStart, last] = *m_written_regions.rbegin();
+                if (lastStart + last.m_size == start && last.m_block == &block && last.m_block_offset + last.m_size == blockOffset)
+                {
+                    last.m_size += size;
+                    return;
+                }
+            }
+
+            m_written_regions.insert_or_assign(start, WrittenRegion{size, &block, blockOffset});
+        }
+
+        [[nodiscard]] std::optional<uintptr_t> NormalBlockZonePointer(const void* location) const
+        {
+            const auto address = reinterpret_cast<uintptr_t>(location);
+            auto region = m_written_regions.upper_bound(address);
+            if (region == m_written_regions.begin())
+                return std::nullopt;
+
+            --region;
+            const auto& [start, written] = *region;
+            if (address >= start + written.m_size || written.m_block->m_type != XBlockType::BLOCK_TYPE_NORMAL)
+                return std::nullopt;
+
+            uintptr_t ptr = 0;
+            ptr |= static_cast<uintptr_t>(written.m_block->m_index) << (m_pointer_byte_count * 8 - m_block_bit_count);
+            ptr |= (written.m_block_offset + (address - start)) & (UINTPTR_MAX >> (m_block_bit_count + (sizeof(uintptr_t) - m_pointer_byte_count) * 8));
             ptr++;
 
             return ptr;
@@ -320,6 +405,19 @@ namespace
 
         uintptr_t m_zone_ptr_following;
         uintptr_t m_zone_ptr_insert;
+
+        bool m_share_strings_by_value = false;
+        std::unordered_map<std::string, uintptr_t> m_strings_by_value;
+
+        struct WrittenRegion
+        {
+            size_t m_size;
+            const XBlock* m_block;
+            size_t m_block_offset;
+        };
+
+        std::map<uintptr_t, WrittenRegion> m_written_regions;
+        void* m_pending_pointer_location = nullptr;
 
         std::unordered_map<std::type_index, std::vector<ReusableEntry>> m_reusable_entries;
     };

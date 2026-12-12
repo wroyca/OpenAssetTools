@@ -6,6 +6,7 @@
 
 #include <cassert>
 #include <cstddef>
+#include <cstdint>
 #include <cstring>
 #include <memory>
 #include <typeindex>
@@ -107,6 +108,19 @@ public:
     virtual bool ReusableShouldWrite(void* pPtr, ZoneOutputOffset outputOffset, size_t size, std::type_index type) = 0;
     virtual void ReusableAddOffset(void* ptr, size_t size, size_t count, size_t blockSize, std::type_index type) = 0;
     virtual void MarkFollowing(ZoneOutputOffset offset) = 0;
+
+    /**
+     * \brief Makes strings with the same value share what was written, as if they were the same string.
+     * The linker of some games has a pool of strings, which makes their equal strings the same string.
+     */
+    virtual void ShareStringsByValue() = 0;
+
+    /**
+     * \brief Like \c ReusableShouldWrite for a string, which also finds a string with the same value when strings are shared by value.
+     */
+    virtual bool ReusableShouldWriteString(const char* str, ZoneOutputOffset outputOffset) = 0;
+
+    virtual void ReusableAddStringOffset(const char* str) = 0;
 
     template<typename T> bool ReusableShouldWrite(T* pPtr, const ZoneOutputOffset outputOffset)
     {

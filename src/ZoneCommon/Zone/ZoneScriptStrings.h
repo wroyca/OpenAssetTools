@@ -10,6 +10,9 @@
 class ZoneScriptStrings
 {
     int m_null_entry_pos;
+
+    std::vector<size_t> m_written_strings;
+    std::vector<scr_string_t> m_written_indices;
     std::vector<std::string> m_scr_strings;
     std::unordered_map<std::string, scr_string_t> m_scr_string_lookup;
 
@@ -23,6 +26,14 @@ public:
     void AddScriptString(const std::string& value);
     scr_string_t AddOrGetScriptString(const char* value);
     scr_string_t AddOrGetScriptString(const std::string& value);
+
+    void LeaveOutUnused(const std::vector<bool>& used);
+
+    [[nodiscard]] size_t WrittenCount() const;
+
+    [[nodiscard]] const char* WrittenCValue(size_t writtenIndex) const;
+
+    [[nodiscard]] scr_string_t WrittenIndex(scr_string_t scriptString) const;
     [[nodiscard]] scr_string_t GetScriptString(const char* value) const;
     [[nodiscard]] scr_string_t GetScriptString(const std::string& value) const;
 

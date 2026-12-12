@@ -9,6 +9,7 @@
 
 #include <memory>
 #include <string>
+#include <vector>
 
 class Zone
 {
@@ -24,6 +25,10 @@ public:
 
     [[nodiscard]] ZoneMemory& Memory() const;
 
+    [[nodiscard]] std::vector<const XAssetInfoGeneric*> UnlistedReferences() const;
+
+    [[nodiscard]] std::string UnlistedReferencesName() const;
+
     std::string m_name;
     zone_priority_t m_priority;
     GameLanguage m_language;
@@ -31,6 +36,8 @@ public:
     GamePlatform m_platform;
     ZoneScriptStrings m_script_strings;
     ZoneAssetPools m_pools;
+
+    std::vector<XAssetInfoGeneric*> m_asset_list;
 
 private:
     std::unique_ptr<ZoneMemory> m_memory;

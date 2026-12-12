@@ -30,7 +30,11 @@
 #include "Weapon/WeaponGdtLoaderIW3.h"
 #include "Weapon/WeaponRawLoaderIW3.h"
 
+#include <algorithm>
+#include <cassert>
 #include <memory>
+#include <optional>
+#include <vector>
 
 using namespace IW3;
 
@@ -144,9 +148,145 @@ namespace
     }
 } // namespace
 
+namespace
+{
+    void MarkAsset(AssetVisitor& visitor, const XAssetInfoGeneric& assetInfo)
+    {
+#define MARK_ASSET(assetType)                                                                                                                                  \
+    case assetType::EnumEntry:                                                                                                                                 \
+    {                                                                                                                                                          \
+        AssetMarker<assetType> marker(visitor);                                                                                                                \
+        marker.Mark(static_cast<assetType::Type*>(assetInfo.m_ptr));                                                                                           \
+        break;                                                                                                                                                 \
+    }
+
+        if (assetInfo.IsReference())
+            return;
+
+        switch (assetInfo.m_type)
+        {
+            MARK_ASSET(AssetPhysPreset)
+            MARK_ASSET(AssetXAnim)
+            MARK_ASSET(AssetXModel)
+            MARK_ASSET(AssetMaterial)
+            MARK_ASSET(AssetTechniqueSet)
+            MARK_ASSET(AssetImage)
+            MARK_ASSET(AssetSound)
+            MARK_ASSET(AssetSoundCurve)
+            MARK_ASSET(AssetLoadedSound)
+            MARK_ASSET(AssetClipMapPvs)
+
+        case AssetClipMap::EnumEntry:
+        {
+            AssetMarker<AssetClipMapPvs> marker(visitor);
+            marker.Mark(static_cast<AssetClipMapPvs::Type*>(assetInfo.m_ptr));
+            break;
+        }
+
+            MARK_ASSET(AssetComWorld)
+            MARK_ASSET(AssetGameWorldSp)
+            MARK_ASSET(AssetGameWorldMp)
+            MARK_ASSET(AssetMapEnts)
+            MARK_ASSET(AssetGfxWorld)
+            MARK_ASSET(AssetLightDef)
+            MARK_ASSET(AssetFont)
+            MARK_ASSET(AssetMenuList)
+            MARK_ASSET(AssetMenu)
+            MARK_ASSET(AssetLocalize)
+            MARK_ASSET(AssetWeapon)
+            MARK_ASSET(AssetFx)
+            MARK_ASSET(AssetImpactFx)
+            MARK_ASSET(AssetRawFile)
+            MARK_ASSET(AssetStringTable)
+
+        default:
+            break;
+        }
+
+#undef MARK_ASSET
+    }
+
+    class UsedScriptStringFinder final : public AssetVisitor
+    {
+    public:
+        UsedScriptStringFinder(const Zone& zone, std::vector<bool>& used)
+            : m_zone(zone),
+              m_asset_zone(&zone),
+              m_used(used)
+        {
+        }
+
+        void SetAssetZone(const Zone& assetZone)
+        {
+            m_asset_zone = &assetZone;
+        }
+
+        void MarkUsed(const scr_string_t scriptString)
+        {
+            const auto index =
+                m_asset_zone == &m_zone ? scriptString : m_zone.m_script_strings.GetScriptString(m_asset_zone->m_script_strings.CValue(scriptString));
+            assert(index < m_used.size());
+            m_used[index] = true;
+        }
+
+        std::optional<scr_string_t> Visit_ScriptString(const scr_string_t scriptString) override
+        {
+            MarkUsed(scriptString);
+            return std::nullopt;
+        }
+
+    private:
+        const Zone& m_zone;
+        const Zone* m_asset_zone;
+        std::vector<bool>& m_used;
+    };
+
+    class UnusedScriptStringOmitter final : public IAssetCreator
+    {
+    public:
+        explicit UnusedScriptStringOmitter(Zone& zone)
+            : m_zone(zone)
+        {
+        }
+
+        [[nodiscard]] std::optional<asset_type_t> GetHandlingAssetType() const override
+        {
+            return std::nullopt;
+        }
+
+        AssetCreationResult CreateAsset(const std::string& assetName, AssetCreationContext& context) override
+        {
+            return AssetCreationResult::NoAction();
+        }
+
+        void FinalizeZone(AssetCreationContext& context) override
+        {
+            std::vector<bool> used(m_zone.m_script_strings.Count(), false);
+            UsedScriptStringFinder finder(m_zone, used);
+            for (const auto* assetInfo : m_zone.m_pools)
+            {
+                if (assetInfo->IsReference())
+                    continue;
+
+                finder.SetAssetZone(*assetInfo->m_zone);
+                MarkAsset(finder, *assetInfo);
+                for (const auto scriptString : assetInfo->m_used_script_strings)
+                    finder.MarkUsed(scriptString);
+            }
+
+            if (std::ranges::find(used, false) != used.end())
+                m_zone.m_script_strings.LeaveOutUnused(used);
+        }
+
+    private:
+        Zone& m_zone;
+    };
+} // namespace
+
 void ObjLoader::ConfigureCreatorCollection(AssetCreatorCollection& collection, Zone& zone, ISearchPath& searchPath, IGdtQueryable& gdt) const
 {
     ConfigureDefaultCreators(collection, zone);
     ConfigureLoaders(collection, zone, searchPath, gdt);
     ConfigureGlobalAssetPoolsLoaders(collection, zone);
+    collection.AddAssetCreator(std::make_unique<UnusedScriptStringOmitter>(zone));
 }

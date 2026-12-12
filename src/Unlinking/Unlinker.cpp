@@ -9,6 +9,7 @@
 #include "SearchPath/SharedSearchPaths.h"
 #include "UnlinkerArgs.h"
 #include "Utils/Logging/Log.h"
+#include "Zone/AssetList/AssetListOutputStream.h"
 #include "Zone/Definition/ZoneDefWriter.h"
 #include "Zone/LoadedZoneInformation.h"
 #include "ZoneLoading.h"
@@ -139,6 +140,33 @@ namespace
             zoneDefWriter->WriteZoneDef(zoneDefinitionFile, zone, m_args.m_use_gdt, m_args.m_minimal_zone_def);
 
             zoneDefinitionFile.close();
+
+            return WriteUnlistedReferences(zone, zoneDefinitionFileFolder);
+        }
+
+        [[nodiscard]] static bool WriteUnlistedReferences(const Zone& zone, const fs::path& zoneDefinitionFileFolder)
+        {
+            const auto references = zone.UnlistedReferences();
+            if (references.empty())
+                return true;
+
+            auto assetListFolder(zoneDefinitionFileFolder);
+            assetListFolder.append("assetlist");
+            fs::create_directories(assetListFolder);
+
+            auto assetListFilePath(assetListFolder);
+            assetListFilePath.append(std::format("{}.csv", zone.UnlistedReferencesName()));
+
+            std::ofstream assetListFile(assetListFilePath, std::fstream::out | std::fstream::binary);
+            if (!assetListFile.is_open())
+            {
+                con::error("Failed to open file for references of zone \"{}\".", zone.m_name);
+                return false;
+            }
+
+            AssetListOutputStream assetListStream(assetListFile, zone.m_game_id);
+            for (const auto* reference : references)
+                assetListStream.WriteEntry(AssetListEntry(reference->m_type, reference->ReferencedAssetName(), false));
 
             return true;
         }

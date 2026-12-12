@@ -90,6 +90,41 @@ scr_string_t ZoneScriptStrings::AddOrGetScriptString(const std::string& value)
     return newScrStringIndex;
 }
 
+void ZoneScriptStrings::LeaveOutUnused(const std::vector<bool>& used)
+{
+    assert(used.size() == m_scr_strings.size());
+
+    m_written_strings.clear();
+    m_written_indices.assign(m_scr_strings.size(), 0);
+    for (auto index = 0uz; index < m_scr_strings.size(); index++)
+    {
+        if (!used[index])
+            continue;
+
+        m_written_indices[index] = static_cast<scr_string_t>(m_written_strings.size());
+        m_written_strings.emplace_back(index);
+    }
+}
+
+size_t ZoneScriptStrings::WrittenCount() const
+{
+    return m_written_indices.empty() ? m_scr_strings.size() : m_written_strings.size();
+}
+
+const char* ZoneScriptStrings::WrittenCValue(const size_t writtenIndex) const
+{
+    return CValue(m_written_indices.empty() ? writtenIndex : m_written_strings[writtenIndex]);
+}
+
+scr_string_t ZoneScriptStrings::WrittenIndex(const scr_string_t scriptString) const
+{
+    if (m_written_indices.empty())
+        return scriptString;
+
+    assert(scriptString < m_written_indices.size());
+    return m_written_indices[scriptString];
+}
+
 scr_string_t ZoneScriptStrings::GetScriptString(const char* value) const
 {
     if (value == nullptr)
