@@ -270,6 +270,41 @@ namespace
 
         return result;
     }
+
+    std::vector<BoneTrack> OrderBoneTracksForFile(std::vector<BoneTrack> boneTracks, const XAnimParts& parts)
+    {
+        if (!parts.names || boneTracks.size() < 2u)
+            return boneTracks;
+
+        std::vector<std::vector<size_t>> groups;
+        for (size_t boneIndex = 0u; boneIndex < boneTracks.size(); boneIndex++)
+        {
+            if (boneIndex == 0u || boneTracks[boneIndex].m_quat.m_type != boneTracks[boneIndex - 1u].m_quat.m_type)
+                groups.emplace_back();
+            groups.back().emplace_back(boneIndex);
+        }
+
+        std::vector<size_t> groupPositions(groups.size(), 0u);
+        std::vector<BoneTrack> result;
+        result.reserve(boneTracks.size());
+        while (result.size() < boneTracks.size())
+        {
+            std::optional<size_t> nextGroup;
+            for (size_t groupIndex = 0u; groupIndex < groups.size(); groupIndex++)
+            {
+                if (groupPositions[groupIndex] >= groups[groupIndex].size())
+                    continue;
+
+                const auto boneIndex = groups[groupIndex][groupPositions[groupIndex]];
+                if (!nextGroup || parts.names[boneIndex] < parts.names[groups[*nextGroup][groupPositions[*nextGroup]]])
+                    nextGroup = groupIndex;
+            }
+
+            result.emplace_back(std::move(boneTracks[groups[*nextGroup][groupPositions[*nextGroup]++]]));
+        }
+
+        return result;
+    }
 } // namespace
 
 #set CLASS_NAME "Dumper" + GAME
@@ -341,7 +376,7 @@ namespace xanim
         commonParts.m_primed_length = parts.primedLength;
 #endif
         commonParts.m_asset_type = parts.assetType;
-        commonParts.m_bone_tracks = std::move(maybeBoneTracks).value();
+        commonParts.m_bone_tracks = OrderBoneTracksForFile(std::move(maybeBoneTracks).value(), parts);
         commonParts.m_notifies = ConvertNotifies(parts, asset);
         commonParts.m_delta_track = ConvertDeltaTrack(parts, useByteIndices, numLoopFrames);
 
