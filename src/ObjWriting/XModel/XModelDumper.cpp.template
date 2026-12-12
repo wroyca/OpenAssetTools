@@ -41,6 +41,9 @@
 #include CONVERTER_HEADER
 
 #include "ObjWriting.h"
+#if defined(FEATURE_IW3)
+#include "Game/IW3/XModel/XModelSharingZoneStateIW3.h"
+#endif
 #include "Utils/DistinctMapper.h"
 #include "Utils/QuatInt16.h"
 #include "XModel/Export/XModelBinWriter.h"
@@ -51,8 +54,11 @@
 #include "XModel/Obj/ObjWriter.h"
 #include "XModel/XModelWriter.h"
 
+#include <algorithm>
+#include <array>
 #include <cassert>
 #include <format>
+#include <span>
 
 using namespace GAME;
 
@@ -369,8 +375,96 @@ namespace
                && ObjWriting::Configuration.ModelOutputFormat != ModelOutputFormat_e::XMODEL_BIN;
     }
     
+#if defined(FEATURE_IW3)
+    template<typename T> std::array<std::array<int, 3>, 2> ToIntArrays(const T (&values)[2][3])
+    {
+        std::array<std::array<int, 3>, 2> result{};
+        for (auto i = 0u; i < 2u; i++)
+        {
+            for (auto j = 0u; j < 3u; j++)
+                result[i][j] = values[i][j];
+        }
+
+        return result;
+    }
+
+    JsonXModelPhysBrush CreateJsonPhysBrush(const BrushWrapper& brush)
+    {
+        JsonXModelPhysBrush jBrush;
+        jBrush.mins = std::to_array(brush.mins);
+        jBrush.maxs = std::to_array(brush.maxs);
+        jBrush.contents = brush.contents;
+
+        if (brush.sides)
+        {
+            for (const auto& side : std::span(brush.sides, brush.numsides))
+            {
+                JsonXModelPhysBrushSide jSide{};
+                if (side.plane)
+                {
+                    jSide.plane.normal = std::to_array(side.plane->normal);
+                    jSide.plane.dist = side.plane->dist;
+                    jSide.plane.type = side.plane->type;
+                    jSide.plane.signbits = side.plane->signbits;
+                }
+
+                jSide.materialNum = side.materialNum;
+                jSide.firstAdjacentSideOffset = side.firstAdjacentSideOffset;
+                jSide.edgeCount = side.edgeCount;
+                jBrush.sides.emplace_back(jSide);
+            }
+        }
+
+        jBrush.axialMaterialNum = ToIntArrays(brush.axialMaterialNum);
+        jBrush.firstAdjacentSideOffsets = ToIntArrays(brush.firstAdjacentSideOffsets);
+        jBrush.edgeCount = ToIntArrays(brush.edgeCount);
+
+        if (brush.baseAdjacentSide)
+        {
+            for (const auto edge : std::span(brush.baseAdjacentSide, static_cast<size_t>(std::max(brush.totalEdgeCount, 0))))
+                jBrush.baseAdjacentSide.emplace_back(edge);
+        }
+
+        return jBrush;
+    }
+
+    JsonXModelPhysGeoms CreateJsonPhysGeoms(const PhysGeomList& physGeoms)
+    {
+        JsonXModelPhysGeoms jPhysGeoms;
+        if (physGeoms.geoms)
+        {
+            for (const auto& geom : std::span(physGeoms.geoms, physGeoms.count))
+            {
+                JsonXModelPhysGeom jGeom;
+                jGeom.type = geom.type;
+                for (auto i = 0u; i < 3u; i++)
+                    jGeom.orientation[i] = std::to_array(geom.orientation[i]);
+                jGeom.offset = std::to_array(geom.offset);
+                jGeom.halfLengths = std::to_array(geom.halfLengths);
+                if (geom.brush)
+                    jGeom.brush = CreateJsonPhysBrush(*geom.brush);
+
+                jPhysGeoms.geoms.emplace_back(std::move(jGeom));
+            }
+        }
+
+        jPhysGeoms.centerOfMass = std::to_array(physGeoms.mass.centerOfMass);
+        jPhysGeoms.momentsOfInertia = std::to_array(physGeoms.mass.momentsOfInertia);
+        jPhysGeoms.productsOfInertia = std::to_array(physGeoms.mass.productsOfInertia);
+        return jPhysGeoms;
+    }
+#endif
+
     void CreateJsonXModel(AssetDumpingContext& context, JsonXModel& jXModel, const XModel& model)
     {
+#if defined(FEATURE_IW3)
+        const auto* sharingState = context.GetZoneAssetDumperState<XModelSharingZoneState>();
+        if (const auto* partsLoader = sharingState->GetPartsLoader(&model))
+            jXModel.sharedParts = partsLoader->name;
+
+        jXModel.radius = model.radius;
+#endif
+
         if (model.collLod >= 0)
             jXModel.collLod = model.collLod;
 
@@ -390,11 +484,99 @@ namespace
             lod.file = std::format("model_export/{}_lod{}{}", model.name, lodNumber, GetExtensionForModelByConfig());
             lod.distance = model.lodInfo[lodNumber].dist;
 
+#if defined(FEATURE_IW3)
+            if (const auto* surfsLoader = sharingState->GetSurfsLoader(&model, lodNumber))
+                lod.sharedSurfs = std::format("model_export/{}_lod{}{}", surfsLoader->first->name, surfsLoader->second, GetExtensionForModelByConfig());
+
+            const auto& lodInfo = model.lodInfo[lodNumber];
+            std::vector<int> tileModes;
+            for (auto surfOffset = 0u; model.surfs && surfOffset < lodInfo.numsurfs; surfOffset++)
+                tileModes.emplace_back(model.surfs[lodInfo.surfIndex + surfOffset].tileMode);
+            if (std::ranges::any_of(tileModes, [](const int tileMode) { return tileMode != 0; }))
+                lod.tileModes = std::move(tileModes);
+#endif
+
             jXModel.lods.emplace_back(std::move(lod));
         }
 
         if (model.physPreset && model.physPreset->name)
             jXModel.physPreset = AssetName(model.physPreset->name);
+
+#if defined(FEATURE_IW3)
+        if (model.boneInfo && model.numBones > 0)
+        {
+            std::vector<JsonXModelBoneBounds> boneBounds(model.numBones);
+            for (auto boneIndex = 0u; boneIndex < static_cast<unsigned>(model.numBones); boneIndex++)
+            {
+                const auto& info = model.boneInfo[boneIndex];
+                for (auto axis = 0uz; axis < 3uz; axis++)
+                {
+                    boneBounds[boneIndex].mins[axis] = info.bounds[0].v[axis];
+                    boneBounds[boneIndex].maxs[axis] = info.bounds[1].v[axis];
+                }
+            }
+
+            jXModel.boneBounds = std::move(boneBounds);
+        }
+
+        // A tree of one node with more leafs than a leaf node takes is one
+        // the linker didn't manage to split.
+        std::vector<unsigned> unsplitCollisionTrees;
+        for (auto surfIndex = 0u; model.surfs && surfIndex < model.numsurfs; surfIndex++)
+        {
+            const auto& surface = model.surfs[surfIndex];
+            for (auto vertListIndex = 0u; surface.vertList && vertListIndex < surface.vertListCount; vertListIndex++)
+            {
+                const auto* tree = surface.vertList[vertListIndex].collisionTree;
+                if (tree && tree->nodeCount == 1 && tree->leafCount > 16)
+                {
+                    unsplitCollisionTrees.emplace_back(surfIndex);
+                    break;
+                }
+            }
+        }
+        if (!unsplitCollisionTrees.empty())
+            jXModel.unsplitCollisionTrees = std::move(unsplitCollisionTrees);
+
+        if (model.partClassification && model.numBones > 0)
+        {
+            std::vector<unsigned> partClassification(model.partClassification, model.partClassification + model.numBones);
+            if (std::ranges::any_of(partClassification, [](const unsigned hitLoc) { return hitLoc != 0u; }))
+                jXModel.partClassification = std::move(partClassification);
+        }
+#endif
+
+#if defined(FEATURE_IW3)
+        if (model.collSurfs && model.numCollSurfs > 0)
+        {
+            auto& collSurfs = jXModel.collSurfs.emplace();
+            for (const auto& surf : std::span(model.collSurfs, static_cast<size_t>(model.numCollSurfs)))
+            {
+                JsonXModelCollSurf jSurf;
+                if (surf.collTris)
+                {
+                    for (const auto& tri : std::span(surf.collTris, static_cast<size_t>(std::max(surf.numCollTris, 0))))
+                    {
+                        jSurf.tris.emplace_back(JsonXModelCollTri{
+                            .plane = std::to_array(tri.plane),
+                            .svec = std::to_array(tri.svec),
+                            .tvec = std::to_array(tri.tvec),
+                        });
+                    }
+                }
+
+                jSurf.mins = std::to_array(surf.mins);
+                jSurf.maxs = std::to_array(surf.maxs);
+                jSurf.boneIdx = surf.boneIdx;
+                jSurf.contents = surf.contents;
+                jSurf.surfFlags = surf.surfFlags;
+                collSurfs.emplace_back(std::move(jSurf));
+            }
+        }
+
+        if (model.physGeoms)
+            jXModel.physGeoms = CreateJsonPhysGeoms(*model.physGeoms);
+#endif
 
 #if defined(FEATURE_IW4) || defined(FEATURE_IW5)
         if (model.physCollmap && model.physCollmap->name)

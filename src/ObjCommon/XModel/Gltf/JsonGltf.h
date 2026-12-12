@@ -259,13 +259,14 @@ namespace gltf
     public:
         std::optional<unsigned> POSITION;
         std::optional<unsigned> NORMAL;
+        std::optional<unsigned> TANGENT;
         std::optional<unsigned> COLOR_0;
         std::optional<unsigned> TEXCOORD_0;
         std::optional<unsigned> JOINTS_0;
         std::optional<unsigned> WEIGHTS_0;
     };
 
-    NLOHMANN_DEFINE_TYPE_EXTENSION(JsonMeshPrimitivesAttributes, POSITION, NORMAL, COLOR_0, TEXCOORD_0, JOINTS_0, WEIGHTS_0);
+    NLOHMANN_DEFINE_TYPE_EXTENSION(JsonMeshPrimitivesAttributes, POSITION, NORMAL, TANGENT, COLOR_0, TEXCOORD_0, JOINTS_0, WEIGHTS_0);
 
     class JsonMeshPrimitives
     {

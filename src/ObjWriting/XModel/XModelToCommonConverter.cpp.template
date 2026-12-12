@@ -30,12 +30,17 @@
 #include COMMON_HEADER
 
 #include "ObjWriting.h"
+#if defined(FEATURE_IW3)
+#include "Game/IW3/XModel/XModelBaseMatIW3.h"
+#endif
 #include "Utils/DistinctMapper.h"
 #include "Utils/QuatInt16.h"
 #include "XModel/XModelWriter.h"
 
+#include <algorithm>
 #include <cassert>
 #include <format>
+#include <span>
 #include <string_view>
 #include <utility>
 
@@ -250,6 +255,15 @@ namespace
 
     void AddXModelBones(XModelCommon& out, const ZoneScriptStrings& scriptStrings, const XModel& model)
     {
+#if defined(FEATURE_IW3)
+        const auto nonRootBoneCount = static_cast<size_t>(model.numBones - model.numRootBones);
+        const auto nulledTrans = model.trans && std::ranges::all_of(std::span(model.trans, nonRootBoneCount * 3u),
+                                                                     [](const float value)
+                                                                     {
+                                                                         return value == 0.0f;
+                                                                     });
+#endif
+
         for (auto boneNum = 0u; boneNum < model.numBones; boneNum++)
         {
             XModelBone bone;
@@ -303,6 +317,14 @@ namespace
                 bone.localOffset[0] = trans[0];
                 bone.localOffset[1] = trans[1];
                 bone.localOffset[2] = trans[2];
+
+#if defined(FEATURE_IW3)
+                if (nulledTrans && bone.parentIndex)
+                {
+                    const auto& parentMat = model.baseMat[*bone.parentIndex];
+                    IW3::xmodel_base_mat::FindLinkerBoneTrans(parentMat, model.baseMat[boneNum], bone.localOffset);
+                }
+#endif
 
                 const auto& quat = model.quats[boneNum - model.numRootBones];
                 bone.localRotation = {
@@ -391,6 +413,11 @@ namespace
                 vertex.coordinates[1] = v.xyz.y;
                 vertex.coordinates[2] = v.xyz.z;
                 Common::Vec3UnpackUnitVec(v.normal, vertex.normal);
+#ifdef FEATURE_IW3
+                float tangent[3];
+                Common::Vec3UnpackUnitVec(v.tangent, tangent);
+                out.m_tangents.push_back({tangent[0], tangent[1], tangent[2], v.binormalSign});
+#endif
 #ifdef FEATURE_QOS
                 vertex.color[0] = 1.0f;
                 vertex.color[1] = 1.0f;
@@ -643,6 +670,10 @@ namespace xmodel
         {
             AddXModelBones(result, assetInfo.m_zone->m_script_strings, model);
             AddXModelVertexBoneWeights(result, model, lod);
+
+#if defined(FEATURE_IW3)
+            result.m_exact_bone_locals = true;
+#endif
         }
         else
         {

@@ -42,8 +42,49 @@ namespace pack32
         return length;
     }
 
+    bool Vec3PackUnitVecScaleBasedExact(const float (&in)[3], uint32_t& out)
+    {
+        constexpr auto PREFERRED_SCALE = 63u;
+
+        PackUtil32 testEncoding{};
+        for (auto attempt = 0u; attempt <= std::numeric_limits<uint8_t>::max() + 1u; attempt++)
+        {
+            const auto scale = attempt == 0u ? PREFERRED_SCALE : attempt - 1u;
+            if (attempt != 0u && scale == PREFERRED_SCALE)
+                continue;
+
+            testEncoding.uc[3] = static_cast<uint8_t>(scale);
+            const auto decodeScale = (static_cast<float>(scale) - -192.0f) / 32385.0f;
+
+            auto matches = true;
+            for (auto i = 0u; i < 3u && matches; i++)
+            {
+                const auto value = std::nearbyint(in[i] / decodeScale) + 127.0f;
+                if (value < 0.0f || value > 255.0f)
+                {
+                    matches = false;
+                    break;
+                }
+
+                testEncoding.uc[i] = static_cast<uint8_t>(value);
+                matches = (static_cast<float>(testEncoding.uc[i]) + -127.0f) * decodeScale == in[i];
+            }
+
+            if (matches)
+            {
+                out = testEncoding.u;
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     uint32_t Vec3PackUnitVecScaleBased(const float (&in)[3])
     {
+        if (uint32_t exact; Vec3PackUnitVecScaleBasedExact(in, exact))
+            return exact;
+
         PackUtil32 testEncoding{};
         float normalized[3]{in[0], in[1], in[2]};
         float decoded[3];

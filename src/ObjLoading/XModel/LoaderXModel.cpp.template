@@ -52,17 +52,26 @@
 #include "XModel/TangentData.h"
 #include "XModel/Tangentspace.h"
 
+#if defined(FEATURE_IW3)
+#include "Game/IW3/XModel/XModelBaseMatIW3.h"
+#include "Game/IW3/XModel/XModelMemUsageIW3.h"
+#endif
+
 #ifdef FEATURE_T5
 #set HIGH_MIPS_HEADER "\"Game/" + GAME + "/XModel/XModelHighMipVolume" + GAME + ".h\""
 #include HIGH_MIPS_HEADER
 #endif
 
 #include <algorithm>
+#include <cstring>
 #include <filesystem>
 #include <format>
 #include <iostream>
 #include <limits>
 #include <numeric>
+#include <string>
+#include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 using namespace GAME;
@@ -172,7 +181,13 @@ namespace
                 }
 
                 const auto jXModel = jRoot.get<JsonXModel>();
-                return CreateXModelFromJson(jXModel, xmodel, context, registration);
+                if (!CreateXModelFromJson(jXModel, xmodel, context, registration))
+                    return false;
+
+#if defined(FEATURE_IW3)
+                ShareData(xmodel, jXModel);
+#endif
+                return true;
             }
             catch (const nlohmann::json::exception& e)
             {
@@ -181,6 +196,87 @@ namespace
 
             return false;
         }
+
+#if defined(FEATURE_IW3)
+        template<typename T> static void CopyIntArrays(const std::array<std::array<int, 3>, 2>& values, T (&out)[2][3])
+        {
+            for (auto i = 0u; i < 2u; i++)
+            {
+                for (auto j = 0u; j < 3u; j++)
+                    out[i][j] = static_cast<T>(values[i][j]);
+            }
+        }
+
+        BrushWrapper* CreatePhysBrush(const JsonXModelPhysBrush& jBrush)
+        {
+            auto* brush = m_memory.Alloc<BrushWrapper>();
+            std::ranges::copy(jBrush.mins, brush->mins);
+            std::ranges::copy(jBrush.maxs, brush->maxs);
+            brush->contents = jBrush.contents;
+
+            brush->numsides = static_cast<unsigned>(jBrush.sides.size());
+            if (!jBrush.sides.empty())
+            {
+                brush->sides = m_memory.Alloc<cbrushside_t>(jBrush.sides.size());
+                brush->planes = m_memory.Alloc<cplane_s>(jBrush.sides.size());
+                for (auto sideIndex = 0uz; sideIndex < jBrush.sides.size(); sideIndex++)
+                {
+                    const auto& jSide = jBrush.sides[sideIndex];
+                    auto& plane = brush->planes[sideIndex];
+                    std::ranges::copy(jSide.plane.normal, plane.normal);
+                    plane.dist = jSide.plane.dist;
+                    plane.type = static_cast<char>(jSide.plane.type);
+                    plane.signbits = static_cast<char>(jSide.plane.signbits);
+
+                    auto& side = brush->sides[sideIndex];
+                    side.plane = &plane;
+                    side.materialNum = jSide.materialNum;
+                    side.firstAdjacentSideOffset = static_cast<int16_t>(jSide.firstAdjacentSideOffset);
+                    side.edgeCount = static_cast<char>(jSide.edgeCount);
+                }
+            }
+
+            CopyIntArrays(jBrush.axialMaterialNum, brush->axialMaterialNum);
+            CopyIntArrays(jBrush.firstAdjacentSideOffsets, brush->firstAdjacentSideOffsets);
+            CopyIntArrays(jBrush.edgeCount, brush->edgeCount);
+
+            brush->totalEdgeCount = static_cast<int>(jBrush.baseAdjacentSide.size());
+            if (!jBrush.baseAdjacentSide.empty())
+            {
+                brush->baseAdjacentSide = m_memory.Alloc<cbrushedge_t>(jBrush.baseAdjacentSide.size());
+                for (auto edgeIndex = 0uz; edgeIndex < jBrush.baseAdjacentSide.size(); edgeIndex++)
+                    brush->baseAdjacentSide[edgeIndex] = static_cast<cbrushedge_t>(jBrush.baseAdjacentSide[edgeIndex]);
+            }
+
+            return brush;
+        }
+
+        PhysGeomList* CreatePhysGeoms(const JsonXModelPhysGeoms& jPhysGeoms)
+        {
+            auto* physGeoms = m_memory.Alloc<PhysGeomList>();
+            physGeoms->count = static_cast<unsigned>(jPhysGeoms.geoms.size());
+            if (!jPhysGeoms.geoms.empty())
+            {
+                physGeoms->geoms = m_memory.Alloc<PhysGeomInfo>(jPhysGeoms.geoms.size());
+                for (auto geomIndex = 0uz; geomIndex < jPhysGeoms.geoms.size(); geomIndex++)
+                {
+                    const auto& jGeom = jPhysGeoms.geoms[geomIndex];
+                    auto& geom = physGeoms->geoms[geomIndex];
+                    geom.type = jGeom.type;
+                    for (auto i = 0u; i < 3u; i++)
+                        std::ranges::copy(jGeom.orientation[i], geom.orientation[i]);
+                    std::ranges::copy(jGeom.offset, geom.offset);
+                    std::ranges::copy(jGeom.halfLengths, geom.halfLengths);
+                    geom.brush = jGeom.brush ? CreatePhysBrush(*jGeom.brush) : nullptr;
+                }
+            }
+
+            std::ranges::copy(jPhysGeoms.centerOfMass, physGeoms->mass.centerOfMass);
+            std::ranges::copy(jPhysGeoms.momentsOfInertia, physGeoms->mass.momentsOfInertia);
+            std::ranges::copy(jPhysGeoms.productsOfInertia, physGeoms->mass.productsOfInertia);
+            return physGeoms;
+        }
+#endif
 
         static void PrintError(const XModel& xmodel, const std::string& message)
         {
@@ -337,9 +433,48 @@ namespace
             offset.y = boundsCenter.y();
             offset.z = boundsCenter.z();
 
+#if defined(FEATURE_IW3)
+            info.radiusSquared = static_cast<float>(static_cast<double>(halfSizeEigen.x()) * halfSizeEigen.x()
+                                                    + static_cast<double>(halfSizeEigen.y()) * halfSizeEigen.y()
+                                                    + static_cast<double>(halfSizeEigen.z()) * halfSizeEigen.z());
+#else
             info.radiusSquared = halfSizeEigen.squaredNorm();
+#endif
         }
         
+#if defined(FEATURE_IW3)
+        static void ApplyBoneBounds(XBoneInfo& info, const JsonXModelBoneBounds& bounds)
+        {
+            float halfSize[3];
+            for (auto axis = 0uz; axis < 3uz; axis++)
+            {
+                info.bounds[0].v[axis] = bounds.mins[axis];
+                info.bounds[1].v[axis] = bounds.maxs[axis];
+                info.offset.v[axis] = static_cast<float>((static_cast<double>(bounds.maxs[axis]) + bounds.mins[axis]) * 0.5);
+                halfSize[axis] = bounds.maxs[axis] - info.offset.v[axis];
+            }
+
+            info.radiusSquared = static_cast<float>(static_cast<double>(halfSize[1]) * halfSize[1] + static_cast<double>(halfSize[0]) * halfSize[0]
+                                                    + static_cast<double>(halfSize[2]) * halfSize[2]);
+        }
+
+        static void ComputeLinkerBaseMats(XModel& xmodel)
+        {
+            for (auto boneIndex = 0u; boneIndex < xmodel.numRootBones; boneIndex++)
+                xmodel.baseMat[boneIndex] = IW3::xmodel_base_mat::LinkerRootBaseMat();
+
+            for (auto boneIndex = static_cast<unsigned>(xmodel.numRootBones); boneIndex < xmodel.numBones; boneIndex++)
+            {
+                const auto nonRootIndex = boneIndex - xmodel.numRootBones;
+                const auto* trans = &xmodel.trans[nonRootIndex * 3];
+                const float boneTrans[3]{trans[0], trans[1], trans[2]};
+
+                xmodel.baseMat[boneIndex] = IW3::xmodel_base_mat::LinkerBoneBaseMat(
+                    xmodel.baseMat[boneIndex - xmodel.parentList[nonRootIndex]], xmodel.quats[nonRootIndex], boneTrans);
+            }
+        }
+#endif
+
         bool ApplyCommonBonesToXModel(
             const JsonXModel& jXModel, const JsonXModelLod& jLod, XModel& xmodel, unsigned lodNumber, const XModelCommon& common, AssetRegistration<AssetXModel>& registration)
         {
@@ -400,6 +535,10 @@ namespace
                 xmodel.boneNames[boneIndex] = m_script_strings.AddOrGetScriptString(bone.name);
                 registration.AddScriptString(xmodel.boneNames[boneIndex]);
                 xmodel.partClassification[boneIndex] = static_cast<unsigned char>(m_part_classification_state.GetPartClassificationForBoneName(bone.name));
+#if defined(FEATURE_IW3)
+                if (xmodel.partClassification[boneIndex] == HITLOC_NONE && bone.parentIndex && *bone.parentIndex < boneIndex)
+                    xmodel.partClassification[boneIndex] = xmodel.partClassification[*bone.parentIndex];
+#endif
 
                 ApplyBasePose(xmodel.baseMat[boneIndex], bone);
                 CalculateBoneBounds(xmodel.boneInfo[boneIndex], boneIndex, common);
@@ -423,12 +562,24 @@ namespace
                     trans[2] = bone.localOffset[2];
 
                     auto& quats = xmodel.quats[nonRootIndex];
+#if defined(FEATURE_IW3)
+                    const auto sign = bone.localRotation.w < 0.0f ? -1.0f : 1.0f;
+                    quats.v[0] = QuatInt16::ToInt16(sign * bone.localRotation.x);
+                    quats.v[1] = QuatInt16::ToInt16(sign * bone.localRotation.y);
+                    quats.v[2] = QuatInt16::ToInt16(sign * bone.localRotation.z);
+                    quats.v[3] = IW3::xmodel_base_mat::LinkerQuatW(quats.v[0], quats.v[1], quats.v[2]);
+#else
                     quats.v[0] = QuatInt16::ToInt16(bone.localRotation.x);
                     quats.v[1] = QuatInt16::ToInt16(bone.localRotation.y);
                     quats.v[2] = QuatInt16::ToInt16(bone.localRotation.z);
                     quats.v[3] = QuatInt16::ToInt16(bone.localRotation.w);
+#endif
                 }
             }
+
+#if defined(FEATURE_IW3)
+            ComputeLinkerBaseMats(xmodel);
+#endif
 
             // Viewhands seem to have nulled trans for some reason?
             if (jXModel.type.value_or(JsonXModelType::RIGID) == JsonXModelType::VIEWHANDS)
@@ -500,6 +651,20 @@ namespace
             vertex.tangent = Common::Vec3PackUnitVec(tangentPlainArray);
         }
 
+        static void CreateVertex(GfxPackedVertex& vertex, const XModelVertex& commonVertex, const std::array<float, 4>& tangent)
+        {
+            const float tangentPlainArray[]{tangent[0], tangent[1], tangent[2]};
+
+            vertex.xyz.x = commonVertex.coordinates[0];
+            vertex.xyz.y = commonVertex.coordinates[1];
+            vertex.xyz.z = commonVertex.coordinates[2];
+            vertex.binormalSign = tangent[3];
+            vertex.color = Common::Vec4PackGfxColor(commonVertex.color);
+            vertex.texCoord = Common::Vec2PackTexCoords(commonVertex.uv);
+            vertex.normal = Common::Vec3PackUnitVec(commonVertex.normal);
+            vertex.tangent = Common::Vec3PackUnitVec(tangentPlainArray);
+        }
+
         static size_t GetRigidBoneForVertex(const size_t vertexIndex, const XModelCommon& common)
         {
             return common.m_bone_weight_data.weights[common.m_vertex_bone_weights[vertexIndex].weightOffset].boneIndex;
@@ -533,7 +698,7 @@ namespace
 
             std::vector<size_t> triSortList(surface.triCount);
             std::ranges::iota(triSortList, 0);
-            std::ranges::sort(triSortList,
+            std::ranges::stable_sort(triSortList,
                               [&rigidBoneIndexForTri](const size_t triIndex0, const size_t triIndex1)
                               {
                                   const auto rigidBone0 = rigidBoneIndexForTri[triIndex0];
@@ -636,7 +801,12 @@ namespace
                 if (boneVertList.triCount > 0 || boneVertList.vertCount > 0)
                 {
                     RigidVertListAccessor vertListAccessor(surface, boneVertList);
-                    const auto commonCollisionTree = xmodel::CreateCollisionTree(vertListAccessor);
+#if defined(FEATURE_IW3)
+                    const auto split = !m_unsplit_collision_trees.contains(m_surfaces.size());
+#else
+                    constexpr auto split = true;
+#endif
+                    const auto commonCollisionTree = xmodel::CreateCollisionTree(vertListAccessor, split);
                     boneVertList.collisionTree = ConvertCollisionTree(*commonCollisionTree);
                     
                     vertLists.emplace_back(boneVertList);
@@ -771,17 +941,29 @@ namespace
             const auto vertexCount = vertexIndices.size();
             std::vector<size_t> reorderLookup(vertexCount);
             std::ranges::iota(reorderLookup, 0);
-            std::ranges::sort(reorderLookup,
-                              [&common, &vertexIndices](const size_t& i0, const size_t& i1)
+
+            // Only rigid surfaces need the vertices of a bone to follow one
+            // another, since they list vertices per bone. A deformed surface
+            // has the bone of each vertex, so there we leave them in the
+            // order they come, as the game does.
+            const auto isRigid = std::ranges::all_of(vertexIndices,
+                                                     [&common](const size_t vertexIndex)
+                                                     {
+                                                         return common.m_vertex_bone_weights[vertexIndex].weightCount <= 1;
+                                                     });
+
+            // Stable, so vertices already in order stay where they are.
+            std::ranges::stable_sort(reorderLookup,
+                              [&common, &vertexIndices, isRigid](const size_t& i0, const size_t& i1)
                               {
                                   const auto& weights0 = common.m_vertex_bone_weights[vertexIndices[i0]];
                                   const auto& weights1 = common.m_vertex_bone_weights[vertexIndices[i1]];
 
-                                  if (weights0.weightCount < weights1.weightCount)
-                                      return true;
+                                  if (weights0.weightCount != weights1.weightCount)
+                                      return weights0.weightCount < weights1.weightCount;
 
                                   // If there is only one weight, make sure all vertices of the same bone follow another
-                                  if (weights0.weightCount == 1)
+                                  if (isRigid && weights0.weightCount == 1)
                                   {
                                       const auto bone0 = common.m_bone_weight_data.weights[weights0.weightOffset].boneIndex;
                                       const auto bone1 = common.m_bone_weight_data.weights[weights1.weightOffset].boneIndex;
@@ -828,7 +1010,20 @@ namespace
             }
 
             surface.triCount = static_cast<uint16_t>(commonObject.m_faces.size());
-            
+
+#if defined(FEATURE_IW3)
+            if (surface.triCount >= 2 && surface.triCount % 2 == 0)
+            {
+                const auto& lastFace = commonObject.m_faces[surface.triCount - 1];
+                const auto& previousFace = commonObject.m_faces[surface.triCount - 2];
+                if (lastFace.vertexIndex[0] == lastFace.vertexIndex[1] && lastFace.vertexIndex[1] == lastFace.vertexIndex[2]
+                    && lastFace.vertexIndex[0] == previousFace.vertexIndex[2])
+                {
+                    surface.triCount--;
+                }
+            }
+#endif
+
 #ifdef EVEN_TRI_COUNT
             // Some games round up to an even tri count 
             const auto allocatedTriCount = utils::Align<unsigned>(surface.triCount, 2);
@@ -837,27 +1032,27 @@ namespace
             surface.triIndices = m_memory.Alloc<XSurfaceTri>(surface.triCount);
 #endif
 
-            xmodelToCommonVertexIndexLookup.reserve(static_cast<size_t>(surface.triCount) * std::extent_v<decltype(XModelFace::vertexIndex)>);
+            for (auto faceIndex = 0u; faceIndex < surface.triCount; faceIndex++)
+            {
+                for (const auto commonVertexIndex : commonObject.m_faces[faceIndex].vertexIndex)
+                    usedVertices.emplace(commonVertexIndex, 0u);
+            }
+
+            xmodelToCommonVertexIndexLookup.reserve(usedVertices.size());
+            for (const auto& usedVertex : usedVertices)
+                xmodelToCommonVertexIndexLookup.emplace_back(usedVertex.first);
+
+            std::ranges::sort(xmodelToCommonVertexIndexLookup);
+            for (auto xmodelVertexIndex = 0uz; xmodelVertexIndex < xmodelToCommonVertexIndexLookup.size(); xmodelVertexIndex++)
+                usedVertices[xmodelToCommonVertexIndexLookup[xmodelVertexIndex]] = xmodelVertexIndex;
+
             for (auto faceIndex = 0u; faceIndex < surface.triCount; faceIndex++)
             {
                 const auto& face = commonObject.m_faces[faceIndex];
                 auto& tris = surface.triIndices[faceIndex];
 
                 for (auto triVertIndex = 0u; triVertIndex < std::extent_v<decltype(XModelFace::vertexIndex)>; triVertIndex++)
-                {
-                    const auto commonVertexIndex = face.vertexIndex[triVertIndex];
-                    const auto existingVertex = usedVertices.find(commonVertexIndex);
-                    if (existingVertex == usedVertices.end())
-                    {
-                        const auto xmodelVertexIndex = xmodelToCommonVertexIndexLookup.size();
-                        tris.i[triVertIndex] = static_cast<uint16_t>(xmodelVertexIndex);
-
-                        xmodelToCommonVertexIndexLookup.emplace_back(commonVertexIndex);
-                        usedVertices.emplace(commonVertexIndex, xmodelVertexIndex);
-                    }
-                    else
-                        tris.i[triVertIndex] = static_cast<uint16_t>(existingVertex->second);
-                }
+                    tris.i[triVertIndex] = static_cast<uint16_t>(usedVertices[face.vertexIndex[triVertIndex]]);
             }
 
             ReorderVerticesByWeightCount(xmodelToCommonVertexIndexLookup, surface, common);
@@ -904,7 +1099,10 @@ namespace
             {
                 const auto commonVertexIndex = xmodelToCommonVertexIndexLookup[vertexIndex];
                 const auto& commonVertex = common.m_vertices[commonVertexIndex];
-                CreateVertex(surface.verts0[vertexIndex], commonVertex, tangentData.m_tangents[commonVertexIndex], tangentData.m_binormals[commonVertexIndex]);
+                if (common.m_tangents.size() == common.m_vertices.size())
+                    CreateVertex(surface.verts0[vertexIndex], commonVertex, common.m_tangents[commonVertexIndex]);
+                else
+                    CreateVertex(surface.verts0[vertexIndex], commonVertex, tangentData.m_tangents[commonVertexIndex], tangentData.m_binormals[commonVertexIndex]);
             }
 
             if (!common.m_bone_weight_data.weights.empty())
@@ -937,6 +1135,9 @@ namespace
                 surface.triIndices[allocatedTriCount - 1].i[0] = surface.triIndices[surface.triCount - 1].i[2];
                 surface.triIndices[allocatedTriCount - 1].i[1] = surface.triIndices[surface.triCount - 1].i[2];
                 surface.triIndices[allocatedTriCount - 1].i[2] = surface.triIndices[surface.triCount - 1].i[2];
+#if defined(FEATURE_IW3)
+                surface.triCount++;
+#endif
             }
 #endif
 
@@ -1010,7 +1211,8 @@ namespace
 
             auto vertexOffset = 0u;
             TangentData tangentData;
-            tangentData.CreateTangentData(*common);
+            if (common->m_tangents.size() != common->m_vertices.size())
+                tangentData.CreateTangentData(*common);
             const auto surfaceCreationSuccessful =
                 std::ranges::all_of(common->m_objects,
                                     [this, &common, &materialAssets, &tangentData, &vertexOffset](const XModelObject& commonObject)
@@ -1026,6 +1228,28 @@ namespace
 
             if (!surfaceCreationSuccessful)
                 return false;
+
+#if defined(FEATURE_IW3)
+            auto triOffset = 0u;
+            for (auto surfaceOffset = 0u; surfaceOffset < lodInfo.numsurfs; surfaceOffset++)
+            {
+                auto& surface = m_surfaces[lodInfo.surfIndex + surfaceOffset];
+                surface.baseTriIndex = static_cast<uint16_t>(triOffset);
+                triOffset += surface.triCount;
+            }
+
+            if (jLod.tileModes)
+            {
+                if (jLod.tileModes->size() != lodInfo.numsurfs)
+                {
+                    PrintError(xmodel, std::format("Lod {} has {} tile modes for {} surfaces", lodNumber, jLod.tileModes->size(), lodInfo.numsurfs));
+                    return false;
+                }
+
+                for (auto surfaceOffset = 0u; surfaceOffset < lodInfo.numsurfs; surfaceOffset++)
+                    m_surfaces[lodInfo.surfIndex + surfaceOffset].tileMode = static_cast<char>((*jLod.tileModes)[surfaceOffset]);
+            }
+#endif
 
             // Lod part bits are the sum of part bits of all of its surfaces
             static_assert(std::extent_v<decltype(XModelLodInfo::partBits)> == std::extent_v<decltype(XSurface::partBits)>);
@@ -1054,6 +1278,8 @@ namespace
             lodInfo.surfs = modelSurfs->surfs;
 
             lodInfo.lod = static_cast<decltype(XModelLodInfo::lod)>(lodNumber);
+#elif defined(FEATURE_IW3)
+            lodInfo.lod = static_cast<decltype(XModelLodInfo::lod)>(lodNumber);
 #endif
 
             return true;
@@ -1075,6 +1301,11 @@ namespace
 
             auto& minCoordinate = xmodel.mins;
             auto& maxCoordinate = xmodel.maxs;
+#if defined(FEATURE_IW3)
+            constexpr auto coordinateLimit = std::numeric_limits<float>::max();
+            minCoordinate = vec3_t{{coordinateLimit, coordinateLimit, coordinateLimit}};
+            maxCoordinate = vec3_t{{-coordinateLimit, -coordinateLimit, -coordinateLimit}};
+#endif
 #endif
 
             for (auto surfaceIndex = 0u; surfaceIndex < xmodel.lodInfo[0].numsurfs; surfaceIndex++)
@@ -1126,7 +1357,7 @@ namespace
 #endif
         }
 
-#if defined(FEATURE_T4) || defined(FEATURE_T5) || defined(FEATURE_T6)
+#if defined(FEATURE_IW3) || defined(FEATURE_T4) || defined(FEATURE_T5) || defined(FEATURE_T6)
         static bool HasAnySkinnedSurfs(const XModel& xmodel)
         {
             for (auto lodIndex = 0u; lodIndex < xmodel.numLods; lodIndex++)
@@ -1135,7 +1366,7 @@ namespace
                 for (auto surfaceOffset = 0u; surfaceOffset < lod.numsurfs; surfaceOffset++)
                 {
                     const auto& surf = xmodel.surfs[lod.surfIndex + surfaceOffset];
-#ifdef FEATURE_T4
+#if defined(FEATURE_IW3) || defined(FEATURE_T4)
                     if (surf.deformed)
 #else
                     if (surf.flags & XSURFACE_FLAG_DEFORMED)
@@ -1157,6 +1388,12 @@ namespace
                 return false;
             }
 
+#if defined(FEATURE_IW3)
+            m_unsplit_collision_trees.clear();
+            if (jXModel.unsplitCollisionTrees)
+                m_unsplit_collision_trees.insert(jXModel.unsplitCollisionTrees->begin(), jXModel.unsplitCollisionTrees->end());
+#endif
+
             auto lodNumber = 0u;
             xmodel.numLods = static_cast<decltype(XModel::numLods)>(jXModel.lods.size());
             for (const auto& jLod : jXModel.lods)
@@ -1164,6 +1401,48 @@ namespace
                 if (!LoadLod(jXModel, jLod, xmodel, lodNumber++, context, registration))
                     return false;
             }
+
+#if defined(FEATURE_IW3)
+            if (jXModel.boneBounds)
+            {
+                if (jXModel.boneBounds->size() != static_cast<size_t>(xmodel.numBones) || !xmodel.boneInfo)
+                {
+                    PrintError(xmodel, std::format("Model has bounds for {} bones but {} bones", jXModel.boneBounds->size(), xmodel.numBones));
+                    return false;
+                }
+
+                for (auto boneIndex = 0uz; boneIndex < jXModel.boneBounds->size(); boneIndex++)
+                    ApplyBoneBounds(xmodel.boneInfo[boneIndex], (*jXModel.boneBounds)[boneIndex]);
+            }
+
+            if (jXModel.partClassification)
+            {
+                if (jXModel.partClassification->size() != static_cast<size_t>(xmodel.numBones) || !xmodel.partClassification)
+                {
+                    PrintError(xmodel,
+                               std::format("Model has a part classification for {} bones but {} bones", jXModel.partClassification->size(), xmodel.numBones));
+                    return false;
+                }
+
+                for (auto boneIndex = 0uz; boneIndex < jXModel.partClassification->size(); boneIndex++)
+                {
+                    const auto hitLoc = (*jXModel.partClassification)[boneIndex];
+                    if (hitLoc >= HITLOC_COUNT)
+                    {
+                        PrintError(xmodel, std::format("Bone {} has an invalid part classification {}", boneIndex, hitLoc));
+                        return false;
+                    }
+
+                    xmodel.partClassification[boneIndex] = static_cast<unsigned char>(hitLoc);
+                }
+            }
+
+            for (auto& lodInfo : xmodel.lodInfo)
+            {
+                if (lodInfo.dist == 0.0f)
+                    lodInfo.dist = 1000000.0f;
+            }
+#endif
 
             constexpr auto maxSurfaces = std::numeric_limits<decltype(XModel::numsurfs)>::max();
             if (m_surfaces.size() > maxSurfaces)
@@ -1183,6 +1462,10 @@ namespace
             memcpy(xmodel.materialHandles, m_materials.data(), sizeof(Material*) * xmodel.numsurfs);
 
             CalculateModelBounds(xmodel);
+#if defined(FEATURE_IW3)
+            if (jXModel.radius)
+                xmodel.radius = *jXModel.radius;
+#endif
 
             if (jXModel.collLod && jXModel.collLod.value() >= 0)
             {
@@ -1196,8 +1479,49 @@ namespace
             else
                 xmodel.collLod = -1;
 
-#if defined(FEATURE_T4) || defined(FEATURE_T5) || defined(FEATURE_T6)
+#if defined(FEATURE_IW3)
+            xmodel.lodRampType = HasAnySkinnedSurfs(xmodel) ? 1 : 0;
+#elif defined(FEATURE_T4) || defined(FEATURE_T5) || defined(FEATURE_T6)
             xmodel.lodRampType = HasAnySkinnedSurfs(xmodel) ? XMODEL_LOD_RAMP_SKINNED : XMODEL_LOD_RAMP_RIGID;
+#endif
+
+#if defined(FEATURE_IW3)
+            xmodel.contents = 0;
+            if (jXModel.collSurfs && !jXModel.collSurfs->empty())
+            {
+                xmodel.numCollSurfs = static_cast<int>(jXModel.collSurfs->size());
+                xmodel.collSurfs = m_memory.Alloc<XModelCollSurf_s>(jXModel.collSurfs->size());
+                for (auto surfIndex = 0uz; surfIndex < jXModel.collSurfs->size(); surfIndex++)
+                {
+                    const auto& jSurf = (*jXModel.collSurfs)[surfIndex];
+                    auto& surf = xmodel.collSurfs[surfIndex];
+
+                    surf.numCollTris = static_cast<int>(jSurf.tris.size());
+                    surf.collTris = m_memory.Alloc<XModelCollTri_s>(jSurf.tris.size());
+                    for (auto triIndex = 0uz; triIndex < jSurf.tris.size(); triIndex++)
+                    {
+                        const auto& jTri = jSurf.tris[triIndex];
+                        auto& tri = surf.collTris[triIndex];
+                        std::ranges::copy(jTri.plane, tri.plane);
+                        std::ranges::copy(jTri.svec, tri.svec);
+                        std::ranges::copy(jTri.tvec, tri.tvec);
+                    }
+
+                    std::ranges::copy(jSurf.mins, surf.mins);
+                    std::ranges::copy(jSurf.maxs, surf.maxs);
+                    surf.boneIdx = jSurf.boneIdx;
+                    surf.contents = jSurf.contents;
+                    surf.surfFlags = jSurf.surfFlags;
+                    xmodel.contents |= surf.contents;
+                }
+            }
+            else
+            {
+                xmodel.numCollSurfs = 0;
+                xmodel.collSurfs = nullptr;
+            }
+
+            xmodel.physGeoms = jXModel.physGeoms ? CreatePhysGeoms(*jXModel.physGeoms) : nullptr;
 #endif
 
             if (jXModel.physPreset)
@@ -1267,6 +1591,148 @@ namespace
 
             return true;
         }
+
+#if defined(FEATURE_IW3)
+        // The zone writer of the linker writes vertices, indices and blend
+        // data once for all surfaces that have the same, so we share those
+        // by what they are.
+        template<typename T> void ReuseData(T*& data, const size_t count, const char kind)
+        {
+            if (!data || count == 0)
+                return;
+
+            std::string key(1, kind);
+            key.append(reinterpret_cast<const char*>(data), sizeof(T) * count);
+
+            const auto [existing, inserted] = m_reusable_data.try_emplace(std::move(key), data);
+            if (!inserted)
+                data = static_cast<T*>(existing->second);
+        }
+
+        template<typename T> static bool SameData(const T* lhs, const T* rhs, const size_t count)
+        {
+            if (lhs == rhs || count == 0)
+                return true;
+
+            return lhs && rhs && std::memcmp(lhs, rhs, sizeof(T) * count) == 0;
+        }
+
+        static bool SameCollisionTree(const XSurfaceCollisionTree* lhs, const XSurfaceCollisionTree* rhs)
+        {
+            if (lhs == rhs)
+                return true;
+            if (!lhs || !rhs)
+                return false;
+
+            return std::memcmp(&lhs->trans, &rhs->trans, sizeof(lhs->trans)) == 0 && std::memcmp(&lhs->scale, &rhs->scale, sizeof(lhs->scale)) == 0
+                   && lhs->nodeCount == rhs->nodeCount && lhs->leafCount == rhs->leafCount && SameData(lhs->nodes, rhs->nodes, lhs->nodeCount)
+                   && SameData(lhs->leafs, rhs->leafs, lhs->leafCount);
+        }
+
+        static bool SameVertLists(const XSurface& lhs, const XSurface& rhs)
+        {
+            if (lhs.vertListCount != rhs.vertListCount || !lhs.vertList || !rhs.vertList)
+                return false;
+
+            for (auto vertListIndex = 0u; vertListIndex < lhs.vertListCount; vertListIndex++)
+            {
+                const auto& lhsVertList = lhs.vertList[vertListIndex];
+                const auto& rhsVertList = rhs.vertList[vertListIndex];
+                if (lhsVertList.boneOffset != rhsVertList.boneOffset || lhsVertList.vertCount != rhsVertList.vertCount
+                    || lhsVertList.triOffset != rhsVertList.triOffset || lhsVertList.triCount != rhsVertList.triCount
+                    || !SameCollisionTree(lhsVertList.collisionTree, rhsVertList.collisionTree))
+                    return false;
+            }
+
+            return true;
+        }
+
+        static bool SameParts(const XModel& lhs, const XModel& rhs)
+        {
+            if (lhs.numBones != rhs.numBones || lhs.numRootBones != rhs.numRootBones)
+                return false;
+
+            const auto nonRootBoneCount = static_cast<size_t>(lhs.numBones - lhs.numRootBones);
+            return SameData(lhs.boneNames, rhs.boneNames, lhs.numBones) && SameData(lhs.parentList, rhs.parentList, nonRootBoneCount)
+                   && SameData(lhs.quats, rhs.quats, nonRootBoneCount) && SameData(lhs.trans, rhs.trans, nonRootBoneCount * 4u)
+                   && SameData(lhs.partClassification, rhs.partClassification, lhs.numBones) && SameData(lhs.baseMat, rhs.baseMat, lhs.numBones);
+        }
+
+        void ShareData(XModel& xmodel, const JsonXModel& jXModel)
+        {
+            const auto partsName = jXModel.sharedParts.value_or(xmodel.name);
+            if (const auto [existing, inserted] = m_shared_parts.try_emplace(partsName, &xmodel); !inserted)
+            {
+                const auto& other = *existing->second;
+                if (SameParts(xmodel, other))
+                {
+                    xmodel.boneNames = other.boneNames;
+                    xmodel.parentList = other.parentList;
+                    xmodel.quats = other.quats;
+                    xmodel.trans = other.trans;
+                    xmodel.partClassification = other.partClassification;
+                    xmodel.baseMat = other.baseMat;
+                }
+                else
+                    con::warn("XModel \"{}\" does not have the same bones as the model it shares them with", xmodel.name);
+            }
+
+            for (auto lodNumber = 0u; lodNumber < xmodel.numLods && lodNumber < jXModel.lods.size(); lodNumber++)
+            {
+                const auto& jLod = jXModel.lods[lodNumber];
+                const auto& lodInfo = xmodel.lodInfo[lodNumber];
+                const auto& surfsName = jLod.sharedSurfs.value_or(jLod.file);
+                for (auto surfOffset = 0u; surfOffset < lodInfo.numsurfs; surfOffset++)
+                {
+                    auto& surface = xmodel.surfs[lodInfo.surfIndex + surfOffset];
+                    if (!surface.vertList)
+                        continue;
+
+                    const auto [existing, inserted] = m_shared_surfs.try_emplace(std::format("{}#{}", surfsName, surfOffset), &surface);
+                    if (inserted)
+                        continue;
+
+                    const auto& other = *existing->second;
+                    if (SameVertLists(surface, other))
+                        surface.vertList = other.vertList;
+                    else
+                        con::warn("XModel \"{}\" does not have the same surfaces as the lod it shares them with", xmodel.name);
+                }
+            }
+
+            for (auto surfIndex = 0u; surfIndex < xmodel.numsurfs; surfIndex++)
+            {
+                auto& surface = xmodel.surfs[surfIndex];
+                ReuseData(surface.verts0, surface.vertCount, 'v');
+                ReuseData(surface.triIndices, surface.triCount, 'i');
+
+                const auto& vertCount = surface.vertInfo.vertCount;
+                ReuseData(surface.vertInfo.vertsBlend,
+                          static_cast<size_t>(vertCount[0] + 3 * vertCount[1] + 5 * vertCount[2] + 7 * vertCount[3]),
+                          'w');
+            }
+
+            auto memUsage = xmodel_mem_usage::ModelMemUsage(xmodel.numBones);
+            if (!jXModel.sharedParts)
+                memUsage += xmodel_mem_usage::PartsMemUsage(xmodel.numBones, xmodel.numRootBones);
+
+            for (auto lodNumber = 0u; lodNumber < xmodel.numLods && lodNumber < jXModel.lods.size(); lodNumber++)
+            {
+                if (jXModel.lods[lodNumber].sharedSurfs)
+                    continue;
+
+                const auto& lodInfo = xmodel.lodInfo[lodNumber];
+                memUsage += xmodel_mem_usage::SurfsMemUsage(&xmodel.surfs[lodInfo.surfIndex], lodInfo.numsurfs);
+            }
+
+            xmodel.memUsage = static_cast<int>(memUsage);
+        }
+
+        std::unordered_map<std::string, const XModel*> m_shared_parts;
+        std::unordered_map<std::string, const XSurface*> m_shared_surfs;
+        std::unordered_map<std::string, void*> m_reusable_data;
+        std::unordered_set<size_t> m_unsplit_collision_trees;
+#endif
 
         bool m_gltf_bad_rotation_formulas;
 
