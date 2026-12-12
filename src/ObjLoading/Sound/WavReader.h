@@ -6,6 +6,7 @@
 #include <istream>
 #include <optional>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace wav
@@ -15,10 +16,8 @@ namespace wav
     public:
         WavFormatChunkPcm m_format;
         std::vector<uint8_t> m_data;
+        std::unordered_map<uint32_t, std::vector<uint8_t>> m_other_chunks;
     };
 
-    // Reads a RIFF wave file containing PCM data. Chunks other than "fmt "
-    // and "data" are skipped. Errors are reported with the specified file
-    // name.
     std::optional<PcmSound> ReadPcm(std::istream& stream, const std::string& fileName);
 } // namespace wav

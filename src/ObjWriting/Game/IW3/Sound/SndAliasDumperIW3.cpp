@@ -6,7 +6,9 @@
 
 #include <format>
 #include <string>
+#include <string_view>
 #include <type_traits>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -162,9 +164,9 @@ namespace
             return FormatFloat(alias.envelopMax);
         if (column == "envelop percentage")
             return FormatFloat(alias.envelopPercentage);
+        if (column == "slave percentage")
+            return !(alias.flags & SND_ALIAS_FLAG_SLAVE) && alias.slavePercentage != 0.0f ? FormatFloat(alias.slavePercentage) : "";
 
-        // vol_mod, loadspec, compression, platform and conversion are only
-        // used by the linker and are not kept in the zone.
         return "";
     }
 
@@ -226,6 +228,7 @@ namespace sound
         csv.NextRow();
 
         std::unordered_set<std::string> dumpedSpeakerMaps;
+        std::unordered_map<std::string, const SoundFile*> soundFiles;
 
         for (const auto* aliasListInfo : aliasLists)
         {
@@ -237,8 +240,20 @@ namespace sound
             {
                 const auto& alias = aliasList->head[i];
 
+                auto ownFile = false;
+                if (alias.soundFile)
+                {
+                    const auto key = std::format("{}:{}", static_cast<int>(alias.soundFile->type), GetSoundFileName(alias.soundFile));
+                    const auto [existing, inserted] = soundFiles.try_emplace(key, alias.soundFile);
+                    if (!inserted && existing->second != alias.soundFile)
+                    {
+                        ownFile = true;
+                        existing->second = alias.soundFile;
+                    }
+                }
+
                 for (const auto* column : SOUND_ALIAS_COLUMNS)
-                    csv.WriteColumn(GetColumnValue(column, alias));
+                    csv.WriteColumn(std::string_view(column) == "own file" ? (ownFile ? "1" : "") : GetColumnValue(column, alias));
                 csv.NextRow();
 
                 if (alias.speakerMap && alias.speakerMap->name && !alias.speakerMap->isDefault && dumpedSpeakerMaps.emplace(alias.speakerMap->name).second)

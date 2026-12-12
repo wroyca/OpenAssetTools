@@ -325,6 +325,14 @@ namespace
             return ReadFloat(row, "masterslave", alias.slavePercentage, 0.0f, 1.0f);
         }
 
+        bool ReadStaleSlavePercentage(const AliasRow& row, snd_alias_t& alias, const unsigned flags) const
+        {
+            if (flags & SND_ALIAS_FLAG_SLAVE || row.GetString("slave percentage").empty())
+                return true;
+
+            return ReadFloat(row, "slave percentage", alias.slavePercentage, 0.0f, 1.0f);
+        }
+
         static void ReadReverb(const AliasRow& row, unsigned& flags)
         {
             const auto value = row.GetString("reverb");
@@ -341,16 +349,14 @@ namespace
 
         SoundFile* CreateSoundFile(const std::string& fileName,
                                    const snd_alias_type_t type,
+                                   const bool ownFile,
                                    AssetRegistration<AssetSound>& registration,
-                                   AssetCreationContext& context) const
+                                   AssetCreationContext& context)
         {
-            auto* soundFile = m_memory.Alloc<SoundFile>();
-            soundFile->type = static_cast<char>(type);
-            soundFile->exists = true;
-
+            XAssetInfo<LoadedSound>* loadedSound = nullptr;
             if (type == SAT_LOADED)
             {
-                auto* loadedSound = context.LoadDependency<AssetLoadedSound>(fileName);
+                loadedSound = context.LoadDependency<AssetLoadedSound>(fileName);
                 if (!loadedSound)
                 {
                     con::error("Sound alias file {}: Failed to load sound '{}'", m_file_name, fileName);
@@ -358,8 +364,18 @@ namespace
                 }
 
                 registration.AddDependency(loadedSound);
-                soundFile->u.loadSnd = loadedSound->Asset();
             }
+
+            auto& soundFile = m_sound_files[std::format("{}:{}", static_cast<int>(type), fileName)];
+            if (soundFile && !ownFile)
+                return soundFile;
+
+            soundFile = m_memory.Alloc<SoundFile>();
+            soundFile->type = static_cast<char>(type);
+            soundFile->exists = true;
+
+            if (loadedSound)
+                soundFile->u.loadSnd = loadedSound->Asset();
             else
             {
                 const auto separator = fileName.find_last_of("/\\");
@@ -423,29 +439,29 @@ namespace
 
             auto flags = 0u;
             snd_alias_type_t type;
-            if (!ReadChannel(row, flags) || !ReadType(row, type) || !ReadLoop(row, flags) || !ReadMasterSlave(row, alias, flags))
+            if (!ReadChannel(row, flags) || !ReadType(row, type) || !ReadLoop(row, flags) || !ReadMasterSlave(row, alias, flags)
+                || !ReadStaleSlavePercentage(row, alias, flags))
                 return false;
 
             ReadReverb(row, flags);
             flags |= static_cast<unsigned>(type) << SND_ALIAS_FLAG_TYPE_SHIFT;
             alias.flags = static_cast<int>(flags);
 
-            alias.soundFile = CreateSoundFile(row.GetString("file"), type, registration, context);
+            alias.soundFile = CreateSoundFile(row.GetString("file"), type, row.GetString("own file") == "1", registration, context);
             if (!alias.soundFile)
                 return false;
 
             const auto curveName = row.GetString("volumefalloffcurve");
-            if (!curveName.empty())
+            auto* curve = context.LoadDependency<AssetSoundCurve>(curveName);
+            if (curve)
             {
-                auto* curve = context.LoadDependency<AssetSoundCurve>(curveName);
-                if (!curve)
-                {
-                    con::error("Sound alias file {}: Volume Falloff Curve '{}' not found.", m_file_name, curveName);
-                    return false;
-                }
-
                 registration.AddDependency(curve);
                 alias.volumeFalloffCurve = curve->Asset();
+            }
+            else if (!curveName.empty())
+            {
+                con::error("Sound alias file {}: Volume Falloff Curve '{}' not found.", m_file_name, curveName);
+                return false;
             }
 
             const auto speakerMapName = row.GetString("speakermap");
@@ -455,8 +471,43 @@ namespace
                 if (!alias.speakerMap)
                     return false;
             }
+            else
+                alias.speakerMap = GetDefaultSpeakerMap();
 
             return true;
+        }
+
+        SpeakerMap* GetDefaultSpeakerMap()
+        {
+            if (m_default_speaker_map)
+                return m_default_speaker_map;
+
+            auto* speakerMap = m_memory.Alloc<SpeakerMap>();
+            speakerMap->isDefault = true;
+            speakerMap->name = "";
+
+            for (auto surround = 0; surround < 2; surround++)
+            {
+                auto& mono = speakerMap->channelMaps[0][surround];
+                auto& stereo = speakerMap->channelMaps[1][surround];
+                mono.speakerCount = surround ? 6 : 2;
+                stereo.speakerCount = surround ? 6 : 2;
+
+                for (auto speaker = 0; speaker < mono.speakerCount; speaker++)
+                {
+                    mono.speakers[speaker].speaker = speaker;
+                    mono.speakers[speaker].numLevels = 1;
+                    mono.speakers[speaker].levels[0] = speaker < 2 ? 0.5f : 0.0f;
+
+                    stereo.speakers[speaker].speaker = speaker;
+                    stereo.speakers[speaker].numLevels = 2;
+                    stereo.speakers[speaker].levels[0] = speaker == 0 ? 1.0f : 0.0f;
+                    stereo.speakers[speaker].levels[1] = speaker == 1 ? 1.0f : 0.0f;
+                }
+            }
+
+            m_default_speaker_map = speakerMap;
+            return speakerMap;
         }
 
         SpeakerMap* GetSpeakerMap(const std::string& name)
@@ -546,6 +597,8 @@ namespace
         std::unordered_set<std::string> m_created_aliases;
         std::unordered_map<std::string, AliasFile> m_alias_file_cache;
         std::unordered_map<std::string, SpeakerMap*> m_speaker_maps;
+        std::unordered_map<std::string, SoundFile*> m_sound_files;
+        SpeakerMap* m_default_speaker_map = nullptr;
     };
 } // namespace
 
