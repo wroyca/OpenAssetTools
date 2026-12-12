@@ -138,7 +138,7 @@ namespace
         collection.AddAssetCreator(weapon::CreateGdtLoaderIW3(memory, searchPath, gdt, zone));
         // collection.AddAssetCreator(std::make_unique<AssetLoaderSoundDriverGlobals>(memory));
         collection.AddAssetCreator(fx::CreateEffectDefLoaderIW3(memory, searchPath));
-        collection.AddAssetCreator(fx::CreateImpactTableLoaderIW3(memory, searchPath));
+        collection.AddAssetCreator(fx::CreateImpactTableLoaderIW3(memory, searchPath, zone));
         collection.AddAssetCreator(raw_file::CreateLoaderIW3(memory, searchPath));
         collection.AddAssetCreator(string_table::CreateLoaderIW3(memory, searchPath));
 
