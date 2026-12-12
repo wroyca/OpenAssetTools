@@ -6054,6 +6054,48 @@ namespace
         return PopulateWorldDpvsNodes(world, bsp, memory);
     }
 
+    struct BuiltClipMap
+    {
+        clipMap_t* clipMap;
+        std::vector<XAssetInfo<XModel>*> staticModelDependencies;
+        std::vector<DynModelDependency> dynModelDependencies;
+    };
+
+    // Build the clipmap of the bsp without adding it to the zone. The world
+    // needs its data too but the game's zones have the world before it.
+    [[nodiscard]] BspLoadValue<BuiltClipMap>
+        BuildClipMap(const std::string& assetName, const IW3::d3dbsp::File& bsp, AssetCreationContext& context, MemoryManager& memory)
+    {
+        auto* clipMap = AllocZeroed<clipMap_t>(memory);
+        clipMap->name = memory.Dup(assetName.c_str());
+        clipMap->isInUse = 1;
+
+        if (auto result = PopulateClipMap(*clipMap, bsp, memory); !result)
+            return std::unexpected(result.error());
+
+        std::vector<EntityBlock> entityBlocks;
+        if (const auto* entityLump = bsp.GetLump(LUMP_ENTITIES))
+        {
+            auto parsedEntityBlocks = ParseEntityBlocks(entityLump->data);
+            if (!parsedEntityBlocks)
+                return std::unexpected(parsedEntityBlocks.error());
+            entityBlocks = std::move(*parsedEntityBlocks);
+        }
+
+        const auto staticModelBlocks = StaticModelEntityBlocks(entityBlocks);
+        auto staticModelDependencies = LoadStaticModelDependencies(staticModelBlocks, context);
+        const auto dynModelBlocks = DynModelEntityBlocks(entityBlocks);
+        auto dynModelDependencies = LoadDynModelDependencies(dynModelBlocks, context);
+        PopulateStaticModels(*clipMap, staticModelBlocks, staticModelDependencies, memory);
+        PopulateDynModelEntities(*clipMap, dynModelBlocks, dynModelDependencies, context, memory);
+
+        return BuiltClipMap{
+            .clipMap = clipMap,
+            .staticModelDependencies = std::move(staticModelDependencies),
+            .dynModelDependencies = std::move(dynModelDependencies),
+        };
+    }
+
     class ClipMapPvsLoader final : public AssetCreator<AssetClipMapPvs>
     {
     public:
@@ -6069,36 +6111,15 @@ namespace
             if (!bsp)
                 return BspWasInvalid(assetName, m_search_path, context) ? AssetCreationResult::Failure() : AssetCreationResult::NoAction();
 
-            auto* clipMap = AllocZeroed<clipMap_t>(m_memory);
-            clipMap->name = m_memory.Dup(assetName.c_str());
-            clipMap->isInUse = 1;
-
-            const auto populateResult = PopulateClipMap(*clipMap, *bsp, m_memory);
-            if (!populateResult)
+            auto built = BuildClipMap(assetName, *bsp, context, m_memory);
+            if (!built)
             {
-                con::error("Could not create clipmap \"{}\" from {}: {}", assetName, bsp->m_file_name, populateResult.error());
+                con::error("Could not create clipmap \"{}\" from {}: {}", assetName, bsp->m_file_name, built.error());
                 return AssetCreationResult::Failure();
             }
-
-            std::vector<EntityBlock> entityBlocks;
-            const auto* entityLump = bsp->GetLump(LUMP_ENTITIES);
-            if (entityLump)
-            {
-                auto parsedEntityBlocks = ParseEntityBlocks(entityLump->data);
-                if (!parsedEntityBlocks)
-                {
-                    con::error("Could not create clipmap \"{}\" from {}: {}", assetName, bsp->m_file_name, parsedEntityBlocks.error());
-                    return AssetCreationResult::Failure();
-                }
-                entityBlocks = std::move(*parsedEntityBlocks);
-            }
-
-            const auto staticModelBlocks = StaticModelEntityBlocks(entityBlocks);
-            const auto staticModelDependencies = LoadStaticModelDependencies(staticModelBlocks, context);
-            const auto dynModelBlocks = DynModelEntityBlocks(entityBlocks);
-            const auto dynModelDependencies = LoadDynModelDependencies(dynModelBlocks, context);
-            PopulateStaticModels(*clipMap, staticModelBlocks, staticModelDependencies, m_memory);
-            PopulateDynModelEntities(*clipMap, dynModelBlocks, dynModelDependencies, context, m_memory);
+            auto* clipMap = built->clipMap;
+            const auto& staticModelDependencies = built->staticModelDependencies;
+            const auto& dynModelDependencies = built->dynModelDependencies;
 
             auto* mapEntsDependency = context.LoadDependency<AssetMapEnts>(assetName);
             if (mapEntsDependency)
@@ -6505,10 +6526,8 @@ namespace
             if (!bsp)
                 return BspWasInvalid(assetName, m_search_path, context) ? AssetCreationResult::Failure() : AssetCreationResult::NoAction();
 
-            auto* clipMapDependency = context.LoadDependency<AssetClipMapPvs>(assetName);
-            auto* mapEntsDependency = context.LoadDependency<AssetMapEnts>(assetName);
             auto* comWorldDependency = context.LoadDependency<AssetComWorld>(assetName);
-            if (!clipMapDependency || !mapEntsDependency || !comWorldDependency)
+            if (!comWorldDependency)
             {
                 con::error("Could not create GfxWorld \"{}\" from {}: required sibling map asset is missing", assetName, bsp->m_file_name);
                 return AssetCreationResult::Failure();
@@ -6554,8 +6573,6 @@ namespace
             SetOutdoorLookupIdentity(*world);
 
             AssetRegistration<AssetGfxWorld> registration(assetName, world);
-            registration.AddDependency(clipMapDependency);
-            registration.AddDependency(mapEntsDependency);
             registration.AddDependency(comWorldDependency);
             for (auto* dependency : materialDependencies)
             {
@@ -6576,7 +6593,13 @@ namespace
             }
             auto lightDefDependencies = std::move(*lightDefDependenciesResult);
 
-            const auto* clipMap = clipMapDependency->Asset();
+            const auto builtClipMap = BuildClipMap(assetName, *bsp, context, m_memory);
+            if (!builtClipMap)
+            {
+                con::error("Could not create GfxWorld \"{}\" from {}: {}", assetName, bsp->m_file_name, builtClipMap.error());
+                return AssetCreationResult::Failure();
+            }
+            const auto* clipMap = builtClipMap->clipMap;
             if (auto result = PopulateWorldIndices(*world, *bsp, m_memory); !result)
             {
                 con::error("Could not create GfxWorld \"{}\" from {}: {}", assetName, bsp->m_file_name, result.error());
