@@ -20,12 +20,12 @@ are supported to be dumped to disk (using `Unlinker`) and loaded from disk (usin
 | snd_alias_list_t     | ✅              | ✅              |                                                                              |
 | SndCurve             | ✅              | ✅              |                                                                              |
 | LoadedSound          | ✅              | ✅              |                                                                              |
-| clipMap_t            | ❌              | ❌              |                                                                              |
-| ComWorld             | ❌              | ❌              |                                                                              |
-| GameWorldSp          | ❌              | ❌              |                                                                              |
-| GameWorldMp          | ❌              | ❌              |                                                                              |
-| MapEnts              | ✅              | ❌              |                                                                              |
-| GfxWorld             | ❌              | ❌              |                                                                              |
+| clipMap_t            | ✅              | ✅              | Dumped to and loaded from `maps/<name>.d3dbsp` (IBSP v22, as written by `cod4map`).|
+| ComWorld             | ✅              | ✅              | Dumped to and loaded from `maps/<name>.d3dbsp` (IBSP v22, as written by `cod4map`).|
+| GameWorldSp          | ✅              | ✅              | Dumped to and loaded from `maps/<name>.d3dbsp` (IBSP v22, as written by `cod4map`).|
+| GameWorldMp          | ✅              | ✅              | Dumped to and loaded from `maps/<name>.d3dbsp` (IBSP v22, as written by `cod4map`).|
+| MapEnts              | ✅              | ✅              | Dumped to and loaded from `maps/<name>.d3dbsp` (IBSP v22, as written by `cod4map`).|
+| GfxWorld             | ✅              | ✅              | Dumped to and loaded from `maps/<name>.d3dbsp` (IBSP v22, as written by `cod4map`).|
 | GfxLightDef          | ✅              | ✅              |                                                                              |
 | Font_s               | ✅              | ✅              |                                                                              |
 | MenuList             | ✅              | ✅              | The output is decompiled. The result will not be the same as the input.      |
