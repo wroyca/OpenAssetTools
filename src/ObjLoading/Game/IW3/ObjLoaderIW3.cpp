@@ -2,6 +2,7 @@
 
 #include "Asset/GlobalAssetPoolsLoader.h"
 #include "Fx/LoaderFxEffectDefIW3.h"
+#include "Fx/LoaderFxImpactTableIW3.h"
 #include "Game/IW3/AssetMarkerIW3.h"
 #include "Game/IW3/Font/FontLoaderIW3.h"
 #include "Game/IW3/GameIW3.h"
@@ -133,7 +134,7 @@ namespace
         collection.AddAssetCreator(weapon::CreateGdtLoaderIW3(memory, searchPath, gdt, zone));
         // collection.AddAssetCreator(std::make_unique<AssetLoaderSoundDriverGlobals>(memory));
         collection.AddAssetCreator(fx::CreateEffectDefLoaderIW3(memory, searchPath));
-        // collection.AddAssetCreator(std::make_unique<AssetLoaderImpactFx>(memory));
+        collection.AddAssetCreator(fx::CreateImpactTableLoaderIW3(memory, searchPath));
         collection.AddAssetCreator(raw_file::CreateLoaderIW3(memory, searchPath));
         collection.AddAssetCreator(string_table::CreateLoaderIW3(memory, searchPath));
 
