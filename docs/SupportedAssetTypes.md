@@ -33,7 +33,7 @@ are supported to be dumped to disk (using `Unlinker`) and loaded from disk (usin
 | LocalizeEntry        | ✅              | ✅              |                                                                              |
 | WeaponDef            | ✅              | ✅              |                                                                              |
 | FxEffectDef          | ✅              | ✅              | Dumped to and loaded from `fx/<name>.json`, not the `.efx` editor format.    |
-| FxImpactTable        | ❌              | ❌              |                                                                              |
+| FxImpactTable        | ✅              | ✅              | Dumped to `impactfx/<zone>.csv`; loads the mod tools `fx/iw_impacts.csv` too.|
 | RawFile              | ✅              | ✅              |                                                                              |
 | StringTable          | ✅              | ✅              |                                                                              |
 
