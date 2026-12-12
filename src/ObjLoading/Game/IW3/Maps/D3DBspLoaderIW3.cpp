@@ -3224,6 +3224,25 @@ namespace
         // page, and appends each raw index span into a canonical runtime index
         // buffer. The surface baseIndex values then point into this rewritten
         // buffer before R_SortSurfaces moves the surface records.
+        auto spansInRecordOrder = true;
+        for (auto i = 1uz; i < rawSurfaces.size() && spansInRecordOrder; i++)
+            spansInRecordOrder = rawSurfaces[i - 1].firstIndex <= rawSurfaces[i].firstIndex;
+
+        if (!spansInRecordOrder)
+        {
+            for (auto surfaceIndex = 0uz; surfaceIndex < rawSurfaces.size(); surfaceIndex++)
+            {
+                const auto& rawSurface = rawSurfaces[surfaceIndex];
+                if (rawSurface.firstIndex < 0 || static_cast<size_t>(rawSurface.firstIndex) > static_cast<size_t>(world.indexCount)
+                    || static_cast<size_t>(rawSurface.indexCount) > static_cast<size_t>(world.indexCount) - static_cast<size_t>(rawSurface.firstIndex))
+                    return std::unexpected(std::format("world surface {} index range is out of bounds", surfaceIndex));
+
+                world.dpvs.surfaces[surfaceIndex].tris.baseIndex = rawSurface.firstIndex;
+            }
+
+            return {};
+        }
+
         for (auto firstSurface = 0uz; firstSurface < rawSurfaces.size(); firstSurface++)
         {
             if (assigned[firstSurface])
