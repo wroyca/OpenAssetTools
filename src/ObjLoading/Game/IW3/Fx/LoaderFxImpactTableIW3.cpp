@@ -4,6 +4,7 @@
 #include "Game/IW3/Fx/FxConstantsIW3.h"
 #include "Game/IW3/MaterialConstantsIW3.h"
 #include "Utils/Logging/Log.h"
+#include "Zone/Zone.h"
 
 #include <format>
 #include <optional>
@@ -28,18 +29,16 @@ namespace
     class LoaderFxImpactTable final : public AssetCreator<AssetImpactFx>
     {
     public:
-        LoaderFxImpactTable(MemoryManager& memory, ISearchPath& searchPath)
+        LoaderFxImpactTable(MemoryManager& memory, ISearchPath& searchPath, const Zone& zone)
             : m_memory(memory),
-              m_search_path(searchPath)
+              m_search_path(searchPath),
+              m_zone(zone)
         {
         }
 
-        // The table of a zone is impactfx/<zone>.csv. Without one, fall back
-        // to the mod tools' fx/iw_impacts.csv, which the stock linker uses
-        // for every map.
         AssetCreationResult CreateAsset(const std::string& assetName, AssetCreationContext& context) override
         {
-            auto fileName = std::format("impactfx/{}.csv", assetName);
+            auto fileName = std::format("impactfx/{}.csv", assetName.empty() ? m_zone.m_name : assetName);
             auto file = m_search_path.Open(fileName);
             if (!file.IsOpen())
             {
@@ -124,13 +123,14 @@ namespace
     private:
         MemoryManager& m_memory;
         ISearchPath& m_search_path;
+        const Zone& m_zone;
     };
 } // namespace
 
 namespace fx
 {
-    std::unique_ptr<AssetCreator<AssetImpactFx>> CreateImpactTableLoaderIW3(MemoryManager& memory, ISearchPath& searchPath)
+    std::unique_ptr<AssetCreator<AssetImpactFx>> CreateImpactTableLoaderIW3(MemoryManager& memory, ISearchPath& searchPath, const Zone& zone)
     {
-        return std::make_unique<LoaderFxImpactTable>(memory, searchPath);
+        return std::make_unique<LoaderFxImpactTable>(memory, searchPath, zone);
     }
 } // namespace fx

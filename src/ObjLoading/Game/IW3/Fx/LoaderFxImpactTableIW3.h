@@ -4,10 +4,11 @@
 #include "Game/IW3/IW3.h"
 #include "SearchPath/ISearchPath.h"
 #include "Utils/MemoryManager.h"
+#include "Zone/Zone.h"
 
 #include <memory>
 
 namespace fx
 {
-    std::unique_ptr<AssetCreator<IW3::AssetImpactFx>> CreateImpactTableLoaderIW3(MemoryManager& memory, ISearchPath& searchPath);
+    std::unique_ptr<AssetCreator<IW3::AssetImpactFx>> CreateImpactTableLoaderIW3(MemoryManager& memory, ISearchPath& searchPath, const Zone& zone);
 } // namespace fx
