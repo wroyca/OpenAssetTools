@@ -933,6 +933,28 @@ namespace
             std::memcpy(surface.vertInfo.vertsBlend, vertsBlendData.data(), sizeof(uint16_t) * vertsBlendData.size());
         }
 
+        static bool IsRigidSurface(const std::vector<size_t>& vertexIndices, const XModelCommon& common)
+        {
+            const auto singleWeights = std::ranges::all_of(vertexIndices,
+                                                           [&common](const size_t vertexIndex)
+                                                           {
+                                                               return common.m_vertex_bone_weights[vertexIndex].weightCount <= 1;
+                                                           });
+#if defined(FEATURE_IW3)
+            if (!singleWeights || common.m_bone_weight_data.weights.empty())
+                return singleWeights;
+
+            return std::ranges::is_sorted(vertexIndices,
+                                          std::less{},
+                                          [&common](const size_t vertexIndex)
+                                          {
+                                              return GetRigidBoneForVertex(vertexIndex, common);
+                                          });
+#else
+            return singleWeights;
+#endif
+        }
+
         static void ReorderVerticesByWeightCount(std::vector<size_t>& vertexIndices, const XSurface& surface, const XModelCommon& common)
         {
             if (common.m_bone_weight_data.weights.empty())
@@ -942,17 +964,8 @@ namespace
             std::vector<size_t> reorderLookup(vertexCount);
             std::ranges::iota(reorderLookup, 0);
 
-            // Only rigid surfaces need the vertices of a bone to follow one
-            // another, since they list vertices per bone. A deformed surface
-            // has the bone of each vertex, so there we leave them in the
-            // order they come, as the game does.
-            const auto isRigid = std::ranges::all_of(vertexIndices,
-                                                     [&common](const size_t vertexIndex)
-                                                     {
-                                                         return common.m_vertex_bone_weights[vertexIndex].weightCount <= 1;
-                                                     });
+            const auto isRigid = IsRigidSurface(vertexIndices, common);
 
-            // Stable, so vertices already in order stay where they are.
             std::ranges::stable_sort(reorderLookup,
                               [&common, &vertexIndices, isRigid](const size_t& i0, const size_t& i1)
                               {
@@ -1059,7 +1072,7 @@ namespace
 
             // Since bone weights are sorted by weight count, the last must have the highest weight count
             const auto maxWeightCount = common.m_vertex_bone_weights[xmodelToCommonVertexIndexLookup[xmodelToCommonVertexIndexLookup.size() - 1]].weightCount;
-            const auto surfaceIsRigid = maxWeightCount <= 1;
+            const auto surfaceIsRigid = IsRigidSurface(xmodelToCommonVertexIndexLookup, common);
 
 #if defined(FEATURE_IW3) || defined(FEATURE_IW4) || defined(FEATURE_T4)
             surface.deformed = !surfaceIsRigid;
@@ -1593,9 +1606,6 @@ namespace
         }
 
 #if defined(FEATURE_IW3)
-        // The zone writer of the linker writes vertices, indices and blend
-        // data once for all surfaces that have the same, so we share those
-        // by what they are.
         template<typename T> void ReuseData(T*& data, const size_t count, const char kind)
         {
             if (!data || count == 0)
@@ -1705,11 +1715,6 @@ namespace
                 auto& surface = xmodel.surfs[surfIndex];
                 ReuseData(surface.verts0, surface.vertCount, 'v');
                 ReuseData(surface.triIndices, surface.triCount, 'i');
-
-                const auto& vertCount = surface.vertInfo.vertCount;
-                ReuseData(surface.vertInfo.vertsBlend,
-                          static_cast<size_t>(vertCount[0] + 3 * vertCount[1] + 5 * vertCount[2] + 7 * vertCount[3]),
-                          'w');
             }
 
             auto memUsage = xmodel_mem_usage::ModelMemUsage(xmodel.numBones);
