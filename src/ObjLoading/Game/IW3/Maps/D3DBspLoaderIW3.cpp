@@ -2465,6 +2465,12 @@ namespace
                 return std::unexpected(std::format("missing light def \"{}\"", defName));
 
             auto* lightDef = dependency->Asset();
+            if (dependency->IsReference())
+            {
+                auto* forced = context.ForceLoadDependency<AssetLightDef>(defName);
+                lightDef = forced ? forced->Asset() : nullptr;
+            }
+
             if (!lightDef || !lightDef->attenuation.image)
                 return std::unexpected(std::format("light def \"{}\" has no attenuation image", defName));
 
