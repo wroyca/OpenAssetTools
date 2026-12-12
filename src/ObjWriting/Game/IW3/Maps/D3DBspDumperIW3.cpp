@@ -15,6 +15,7 @@
 #include <cstring>
 #include <format>
 #include <limits>
+#include <optional>
 #include <ostream>
 #include <string>
 #include <string_view>
@@ -48,9 +49,7 @@ namespace
         double saturation;
     };
 
-    constexpr auto REFLECTION_PROBE_SIZE = 64uz;
     constexpr auto REFLECTION_PROBE_PIXEL_SIZE = 4uz;
-    constexpr auto REFLECTION_PROBE_MIP_COUNT = 7uz;
     constexpr auto REFLECTION_PROBE_RAW_DATA_SIZE = 0x1FFF8uz;
     constexpr auto REFLECTION_PROBE_NAME_SIZE = 64uz;
     constexpr auto LIGHTMAP_PRIMARY_RAW_PAGE_SIZE = 0x100000uz;
@@ -1271,83 +1270,86 @@ namespace
         return PackRgba(source[0], source[1], source[2], 0u);
     }
 
+    class ReflectionProbeColorInverse
+    {
+    public:
+        ReflectionProbeColorInverse()
+            : m_targets(SOURCE_COLOR_COUNT),
+              m_sources_by_target(SOURCE_COLOR_COUNT)
+        {
+            for (auto source = 0u; source < SOURCE_COLOR_COUNT; source++)
+            {
+                m_targets[source] = TransformReflectionProbeColor(
+                    static_cast<uint8_t>(source & 0xFFu), static_cast<uint8_t>((source >> 8u) & 0xFFu), static_cast<uint8_t>((source >> 16u) & 0xFFu));
+                m_sources_by_target[source] = source;
+            }
+
+            std::stable_sort(m_sources_by_target.begin(),
+                             m_sources_by_target.end(),
+                             [this](const uint32_t left, const uint32_t right)
+                             {
+                                 return m_targets[left] < m_targets[right];
+                             });
+        }
+
+        [[nodiscard]] std::optional<uint32_t> Find(const uint32_t targetColor) const
+        {
+            const auto found = std::lower_bound(m_sources_by_target.begin(),
+                                                m_sources_by_target.end(),
+                                                targetColor,
+                                                [this](const uint32_t source, const uint32_t target)
+                                                {
+                                                    return m_targets[source] < target;
+                                                });
+            if (found == m_sources_by_target.end() || m_targets[*found] != targetColor)
+                return std::nullopt;
+
+            return *found;
+        }
+
+    private:
+        static constexpr auto SOURCE_COLOR_COUNT = 1u << 24u;
+
+        std::vector<uint32_t> m_targets;
+        std::vector<uint32_t> m_sources_by_target;
+    };
+
     [[nodiscard]] uint32_t InvertReflectionProbeColor(const uint32_t targetColor, std::unordered_map<uint32_t, uint32_t>& cache)
     {
         const auto cached = cache.find(targetColor);
         if (cached != cache.end())
             return cached->second;
 
+        static const ReflectionProbeColorInverse inverse;
+        if (const auto source = inverse.Find(targetColor))
+        {
+            cache.emplace(targetColor, *source);
+            return *source;
+        }
+
+        // Some transformed colors have no source color under the default
+        // correction. The estimate transforms into a color that has one, so the
+        // next dump of the linked result does not change it again.
         const auto alpha = static_cast<double>((targetColor >> 24u) & 0xFFu);
         const auto minScale = alpha / 63.75;
         const auto maxScale = (alpha + 1.0) / 63.75;
         const auto estimated = EstimateReflectionProbeSourceColor(targetColor, (minScale + maxScale) * 0.5);
-
-        const int base[3]{
-            static_cast<int>(estimated & 0xFFu),
-            static_cast<int>((estimated >> 8u) & 0xFFu),
-            static_cast<int>((estimated >> 16u) & 0xFFu),
-        };
-
-        constexpr auto SEARCH_RADIUS = 5;
-        for (auto r = std::max(0, base[0] - SEARCH_RADIUS); r <= std::min(255, base[0] + SEARCH_RADIUS); r++)
-        {
-            for (auto g = std::max(0, base[1] - SEARCH_RADIUS); g <= std::min(255, base[1] + SEARCH_RADIUS); g++)
-            {
-                for (auto b = std::max(0, base[2] - SEARCH_RADIUS); b <= std::min(255, base[2] + SEARCH_RADIUS); b++)
-                {
-                    if (TransformReflectionProbeColor(static_cast<uint8_t>(r), static_cast<uint8_t>(g), static_cast<uint8_t>(b)) == targetColor)
-                    {
-                        const auto sourceColor = PackRgba(static_cast<uint8_t>(r), static_cast<uint8_t>(g), static_cast<uint8_t>(b), 0u);
-                        cache.emplace(targetColor, sourceColor);
-                        return sourceColor;
-                    }
-                }
-            }
-        }
-
-        // Some transformed colors may not have an exact source-byte preimage under the default correction.
         cache.emplace(targetColor, estimated);
         return estimated;
     }
 
-    [[nodiscard]] size_t ReflectionProbeMipSize(const size_t mipLevel)
-    {
-        const auto size = REFLECTION_PROBE_SIZE >> mipLevel;
-        return size * size * REFLECTION_PROBE_PIXEL_SIZE;
-    }
-
-    [[nodiscard]] size_t ReflectionProbeTextureOffset(const size_t face, const size_t mipLevel)
-    {
-        auto offset = 0uz;
-        for (auto currentMip = 0uz; currentMip < mipLevel; currentMip++)
-            offset += ReflectionProbeMipSize(currentMip) * 6uz;
-
-        return offset + ReflectionProbeMipSize(mipLevel) * face;
-    }
-
+    // The raw probe data has the layout of the runtime image, which the
+    // loader copies pixel by pixel, so the inverted pixels are written in the
+    // same order.
     void AppendInvertedReflectionProbePixels(std::vector<std::byte>& out, const char* imageData, std::unordered_map<uint32_t, uint32_t>& colorCache)
     {
         const auto* bytes = reinterpret_cast<const uint8_t*>(imageData);
-        const auto appendFaceMip = [&out, bytes, &colorCache](const size_t face, const size_t mipLevel)
+        const auto pixelCount = REFLECTION_PROBE_RAW_DATA_SIZE / REFLECTION_PROBE_PIXEL_SIZE;
+        for (auto pixelIndex = 0uz; pixelIndex < pixelCount; pixelIndex++)
         {
-            const auto sourceOffset = ReflectionProbeTextureOffset(face, mipLevel);
-            const auto pixelCount = ReflectionProbeMipSize(mipLevel) / REFLECTION_PROBE_PIXEL_SIZE;
-            for (auto pixelIndex = 0uz; pixelIndex < pixelCount; pixelIndex++)
-            {
-                const auto pixelOffset = sourceOffset + pixelIndex * REFLECTION_PROBE_PIXEL_SIZE;
-                const auto targetColor = PackRgba(bytes[pixelOffset], bytes[pixelOffset + 1uz], bytes[pixelOffset + 2uz], bytes[pixelOffset + 3uz]);
-                const auto sourceColor = InvertReflectionProbeColor(targetColor, colorCache);
-                Append(out, sourceColor);
-            }
-        };
-
-        for (auto face = 0uz; face < 6uz; face++)
-            appendFaceMip(face, 0uz);
-
-        for (auto face = 0uz; face < 6uz; face++)
-        {
-            for (auto mipLevel = 1uz; mipLevel < REFLECTION_PROBE_MIP_COUNT; mipLevel++)
-                appendFaceMip(face, mipLevel);
+            const auto pixelOffset = pixelIndex * REFLECTION_PROBE_PIXEL_SIZE;
+            const auto targetColor = PackRgba(bytes[pixelOffset], bytes[pixelOffset + 1uz], bytes[pixelOffset + 2uz], bytes[pixelOffset + 3uz]);
+            Append(out, InvertReflectionProbeColor(targetColor, colorCache));
         }
     }
 
