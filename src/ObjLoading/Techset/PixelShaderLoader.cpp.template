@@ -65,8 +65,16 @@ namespace
 
         AssetCreationResult OVERRIDDEN_CREATOR_METHOD(const std::string& assetName, AssetCreationContext& context) override
         {
-            const auto fileName = shader::GetFileNameForPixelShaderAssetName(assetName);
-            const auto file = m_search_path.Open(fileName);
+            std::string shaderName = assetName;
+            unsigned versionMajor = 0;
+            unsigned versionMinor = 0;
+            auto file = SearchPathOpenFile{};
+            if (shader::SplitVersionedShaderAssetName(assetName, shaderName, versionMajor, versionMinor))
+                file = m_search_path.Open(shader::GetFileNameForPixelShaderAssetName(shaderName, versionMajor, versionMinor));
+
+            if (!file.IsOpen())
+                file = m_search_path.Open(shader::GetFileNameForPixelShaderAssetName(shaderName));
+
             if (!file.IsOpen())
                 return AssetCreationResult::NoAction();
 
@@ -79,7 +87,7 @@ namespace
 #endif
 
             auto* pixelShader = m_memory.Alloc<MaterialPixelShader>();
-            pixelShader->name = m_memory.Dup(assetName.c_str());
+            pixelShader->name = m_memory.Dup(shaderName.c_str());
             pixelShader->prog.loadDef.programSize = static_cast<decltype(GfxPixelShaderLoadDef::programSize)>(
 #if defined(IS_DX9)
                 file.m_length / sizeof(std::remove_pointer_t<decltype(GfxPixelShaderLoadDef::program)>)

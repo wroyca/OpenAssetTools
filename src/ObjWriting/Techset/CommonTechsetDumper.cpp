@@ -66,7 +66,10 @@ namespace
 
             IncIndent();
             Indent();
-            m_stream << value << ";\n";
+            if (value.find('/') != std::string::npos)
+                m_stream << '"' << value << "\";\n";
+            else
+                m_stream << value << ";\n";
             DecIndent();
         }
 

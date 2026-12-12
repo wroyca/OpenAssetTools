@@ -3,7 +3,11 @@
 #include "Parsing/Simple/Matcher/SimpleMatcherFactory.h"
 
 #include <cassert>
+#include <cstdio>
+#include <format>
+#include <optional>
 #include <sstream>
+#include <utility>
 
 using namespace techset;
 
@@ -104,7 +108,23 @@ namespace techset
     protected:
         void ProcessMatch(TechniqueParserState* state, SequenceResult<SimpleParserValue>& result) const override
         {
-            // Don't care about shader version since it's stated in the shader bin anyway
+            std::optional<std::pair<unsigned, unsigned>> version;
+            if (result.HasNextCapture(CAPTURE_VERSION_MAJOR))
+            {
+                const auto major = result.NextCapture(CAPTURE_VERSION_MAJOR).IntegerValue();
+                const auto minor = result.NextCapture(CAPTURE_VERSION_MINOR).IntegerValue();
+                version.emplace(static_cast<unsigned>(major), static_cast<unsigned>(minor));
+            }
+            else if (result.HasNextCapture(CAPTURE_VERSION))
+            {
+                const auto& versionToken = result.NextCapture(CAPTURE_VERSION);
+                const auto text = versionToken.m_type == SimpleParserValueType::FLOATING_POINT ? std::format("{:.1f}", versionToken.FloatingPointValue())
+                                                                                               : versionToken.StringValue();
+                unsigned major = 0;
+                unsigned minor = 0;
+                if (std::sscanf(text.c_str(), "%u.%u", &major, &minor) == 2)
+                    version.emplace(major, minor);
+            }
 
             const auto& shaderNameToken = result.NextCapture(CAPTURE_SHADER_NAME);
 
@@ -117,8 +137,9 @@ namespace techset
                 state->m_current_shader_type = CommonTechniqueShaderType::PIXEL;
 
             state->m_current_shader = CommonTechniqueShader(state->m_current_shader_type, shaderNameToken.StringValue());
+            state->m_current_shader->m_version = version;
 
-            auto enterResult = state->m_shader_arg_creator.EnterShader(state->m_current_shader->m_type, state->m_current_shader->m_name);
+            auto enterResult = state->m_shader_arg_creator.EnterShader(*state->m_current_shader);
             if (!enterResult.has_value())
                 throw ParsingException(result.NextCapture(CAPTURE_FIRST_TOKEN).GetPos(), enterResult.error());
         }

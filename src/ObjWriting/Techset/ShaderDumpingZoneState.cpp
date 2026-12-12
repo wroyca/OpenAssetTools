@@ -1,5 +1,7 @@
 #include "ShaderDumpingZoneState.h"
 
+#include <utility>
+
 namespace techset
 {
     bool ShaderDumpingZoneState::ShouldDumpTechnique(const void* technique)
@@ -27,5 +29,40 @@ namespace techset
 
         m_dumped_pixel_shaders.emplace(pixelShader);
         return true;
+    }
+
+    namespace
+    {
+        ShaderDumpingZoneState::ShaderFile ClaimShaderName(std::unordered_map<std::string, ShaderDumpingZoneState::ShaderFile>& names,
+                                                           const std::string& name,
+                                                           ShaderDumpingZoneState::ShaderFile file,
+                                                           bool& plain)
+        {
+            const auto [it, inserted] = names.try_emplace(name, file);
+            if (inserted || it->second.m_version == file.m_version)
+            {
+                plain = true;
+                return {};
+            }
+
+            if (file.m_version < it->second.m_version)
+            {
+                plain = false;
+                return file;
+            }
+
+            plain = true;
+            return std::exchange(it->second, std::move(file));
+        }
+    } // namespace
+
+    ShaderDumpingZoneState::ShaderFile ShaderDumpingZoneState::ClaimVertexShaderName(const std::string& name, ShaderFile file, bool& plain)
+    {
+        return ClaimShaderName(m_vertex_shader_names, name, std::move(file), plain);
+    }
+
+    ShaderDumpingZoneState::ShaderFile ShaderDumpingZoneState::ClaimPixelShaderName(const std::string& name, ShaderFile file, bool& plain)
+    {
+        return ClaimShaderName(m_pixel_shader_names, name, std::move(file), plain);
     }
 } // namespace techset
