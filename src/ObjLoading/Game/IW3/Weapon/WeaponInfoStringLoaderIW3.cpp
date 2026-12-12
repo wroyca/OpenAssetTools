@@ -2,6 +2,7 @@
 
 #include "Game/IW3/IW3.h"
 #include "Game/IW3/InfoString/InfoStringToStructConverter.h"
+#include "Game/IW3/InfoString/SndAliasNameStateIW3.h"
 #include "Game/IW3/Weapon/WeaponFields.h"
 #include "Game/IW3/Weapon/WeaponStrings.h"
 #include "Utils/Logging/Log.h"
@@ -70,8 +71,7 @@ namespace
             {
                 const auto currentBounceSound = value + bounceSoundSuffixes[i];
 
-                (*bounceSound)[i].name = m_memory.Alloc<snd_alias_list_name>();
-                (*bounceSound)[i].name->soundName = m_memory.Dup(currentBounceSound.c_str());
+                (*bounceSound)[i].name = m_context.GetZoneAssetCreationState<SndAliasNameState>().Get(m_memory, currentBounceSound);
             }
 
             return true;
@@ -228,17 +228,20 @@ namespace
         }
     };
 
+    // Set the string fields of a new weapon to empty strings, as linker_pc
+    // does before it parses the weapon file. The animations are left out:
+    // they only get a name from the file, and the root animation, which the
+    // file doesn't name, stays null.
+    //
     void InitWeaponDef(WeaponDef& weapon)
     {
         for (const auto& field : weapon_fields)
         {
-            if (field.iFieldType != CSPFT_STRING && field.iFieldType != WFT_ANIM_NAME)
+            if (field.iFieldType != CSPFT_STRING)
                 continue;
 
             *reinterpret_cast<const char**>(reinterpret_cast<char*>(&weapon) + field.iOffset) = "";
         }
-
-        weapon.szXAnims[WEAP_ANIM_ROOT] = "";
     }
 
     bool LoadAccuracyGraph(const std::string& graphName,

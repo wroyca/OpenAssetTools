@@ -1,5 +1,6 @@
 #include "InfoStringToStructConverter.h"
 
+#include "SndAliasNameStateIW3.h"
 #include "Utils/Logging/Log.h"
 
 #include <cassert>
@@ -124,8 +125,7 @@ bool InfoStringToStructConverter::ConvertBaseField(const cspField_t& field, cons
             return true;
         }
 
-        auto* name = m_memory.Alloc<snd_alias_list_name>();
-        name->soundName = m_memory.Dup(value.c_str());
+        auto* name = m_context.GetZoneAssetCreationState<SndAliasNameState>().Get(m_memory, value);
 
         reinterpret_cast<SndAliasCustom*>(reinterpret_cast<uintptr_t>(m_structure) + field.iOffset)->name = name;
 
