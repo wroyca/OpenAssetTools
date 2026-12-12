@@ -93,6 +93,25 @@ namespace
             image->streamedPartCount = 1;
 #endif
 
+            switch (texture->GetTextureType())
+            {
+            case TextureType::T_2D:
+                image->mapType = MAPTYPE_2D;
+                break;
+
+            case TextureType::T_3D:
+                image->mapType = MAPTYPE_3D;
+                break;
+
+            case TextureType::T_CUBE:
+                image->mapType = MAPTYPE_CUBE;
+                break;
+
+            default:
+                image->mapType = MAPTYPE_NONE;
+                break;
+            }
+
             image->texture.loadDef = m_memory.Alloc<GfxImageLoadDef>();
 
             return AssetCreationResult::Success(context.AddAsset<AssetImage>(assetName, image));
