@@ -13,6 +13,7 @@ set count brushEdges numBrushEdges;
 set count nodes numNodes;
 set count leafs numLeafs;
 set count leafbrushNodes leafbrushNodesCount;
+set reusable leafbrushes;
 set count leafbrushes numLeafBrushes;
 set count leafsurfaces numLeafSurfaces;
 set count verts vertCount;
