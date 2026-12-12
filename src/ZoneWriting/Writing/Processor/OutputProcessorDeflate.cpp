@@ -10,7 +10,7 @@
 class OutputProcessorDeflate::Impl
 {
 public:
-    Impl(OutputProcessorDeflate* baseClass, const size_t bufferSize)
+    Impl(OutputProcessorDeflate* baseClass, const size_t bufferSize, const int level)
         : m_buffer(std::make_unique<uint8_t[]>(bufferSize)),
           m_buffer_size(bufferSize)
     {
@@ -24,7 +24,7 @@ public:
         m_stream.next_out = m_buffer.get();
         m_stream.avail_out = static_cast<unsigned>(m_buffer_size);
 
-        const int ret = deflateInit(&m_stream, Z_DEFAULT_COMPRESSION);
+        const int ret = deflateInit(&m_stream, level);
 
         if (ret != Z_OK)
         {
@@ -107,12 +107,17 @@ private:
 };
 
 OutputProcessorDeflate::OutputProcessorDeflate()
-    : m_impl(new Impl(this, DEFAULT_BUFFER_SIZE))
+    : m_impl(new Impl(this, DEFAULT_BUFFER_SIZE, Z_DEFAULT_COMPRESSION))
 {
 }
 
 OutputProcessorDeflate::OutputProcessorDeflate(const size_t bufferSize)
-    : m_impl(new Impl(this, bufferSize))
+    : m_impl(new Impl(this, bufferSize, Z_DEFAULT_COMPRESSION))
+{
+}
+
+OutputProcessorDeflate::OutputProcessorDeflate(const size_t bufferSize, const int level)
+    : m_impl(new Impl(this, bufferSize, level))
 {
 }
 

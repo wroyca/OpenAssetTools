@@ -9,11 +9,13 @@ class OutputProcessorDeflate final : public OutputStreamProcessor
     class Impl;
     Impl* m_impl;
 
+public:
     static constexpr size_t DEFAULT_BUFFER_SIZE = 0x40000;
 
-public:
     OutputProcessorDeflate();
     explicit OutputProcessorDeflate(size_t bufferSize);
+
+    OutputProcessorDeflate(size_t bufferSize, int level);
     ~OutputProcessorDeflate() override;
     OutputProcessorDeflate(const OutputProcessorDeflate& other) = delete;
     OutputProcessorDeflate(OutputProcessorDeflate&& other) noexcept = default;
