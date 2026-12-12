@@ -2,6 +2,7 @@
 
 #include "Game/IW3/CommonIW3.h"
 #include "Game/IW3/Maps/D3DBspCommonIW3.h"
+#include "Game/IW3/Maps/D3DBspLeafBrushIW3.h"
 #include "Game/IW3/Maps/D3DBspMathIW3.h"
 #include "Utils/StreamUtils.h"
 
@@ -667,16 +668,238 @@ namespace
         return out;
     }
 
+    bool CollectLeafBrushSubtree_r(const clipMap_t& clipMap, const size_t nodeIndex, std::vector<LeafBrush>& out, const size_t depth = 0uz)
+    {
+        if (nodeIndex >= clipMap.leafbrushNodesCount || depth > clipMap.leafbrushNodesCount)
+            return false;
+
+        const auto& node = clipMap.leafbrushNodes[nodeIndex];
+        if (node.leafBrushCount > 0)
+        {
+            if (!node.data.leaf.brushes)
+                return false;
+
+            out.insert(out.end(), node.data.leaf.brushes, node.data.leaf.brushes + node.leafBrushCount);
+            return true;
+        }
+
+        if (node.leafBrushCount < 0 && !CollectLeafBrushSubtree_r(clipMap, nodeIndex + 1uz, out, depth + 1uz))
+            return false;
+
+        for (const auto childOffset : node.data.children.childOffset)
+        {
+            if (childOffset == 0u || !CollectLeafBrushSubtree_r(clipMap, nodeIndex + childOffset, out, depth + 1uz))
+                return false;
+        }
+
+        return true;
+    }
+
+    [[nodiscard]] std::optional<LeafBrush> SplitGeneratorBrush(const clipMap_t& clipMap, const cLeafBrushNode_s& node, const std::vector<LeafBrush>& brushes)
+    {
+        const auto axis = static_cast<size_t>(node.axis);
+        for (const auto brushIndex : brushes)
+        {
+            const auto& brush = clipMap.brushes[brushIndex];
+            if (brush.mins[axis] == node.data.children.dist || brush.maxs[axis] == node.data.children.dist)
+                return brushIndex;
+        }
+
+        return std::nullopt;
+    }
+
+    bool AppendGeneratorFirstOrder_r(
+        const clipMap_t& clipMap, const size_t nodeIndex, std::vector<LeafBrush>& out, std::vector<bool>& used, const size_t depth = 0uz)
+    {
+        if (nodeIndex >= clipMap.leafbrushNodesCount || depth > clipMap.leafbrushNodesCount)
+            return false;
+
+        const auto& node = clipMap.leafbrushNodes[nodeIndex];
+        const auto append = [&out, &used](const LeafBrush brushIndex)
+        {
+            if (!used[brushIndex])
+            {
+                used[brushIndex] = true;
+                out.emplace_back(brushIndex);
+            }
+        };
+
+        if (node.leafBrushCount > 0)
+        {
+            for (auto i = 0; i < node.leafBrushCount; i++)
+                append(node.data.leaf.brushes[i]);
+
+            return true;
+        }
+
+        std::vector<LeafBrush> subtree;
+        if (!CollectLeafBrushSubtree_r(clipMap, nodeIndex, subtree, depth))
+            return false;
+
+        if (const auto generator = SplitGeneratorBrush(clipMap, node, subtree))
+            append(*generator);
+
+        if (node.leafBrushCount < 0 && !AppendGeneratorFirstOrder_r(clipMap, nodeIndex + 1uz, out, used, depth + 1uz))
+            return false;
+
+        for (const auto childOffset : node.data.children.childOffset)
+        {
+            if (childOffset == 0u || !AppendGeneratorFirstOrder_r(clipMap, nodeIndex + childOffset, out, used, depth + 1uz))
+                return false;
+        }
+
+        return true;
+    }
+
+    [[nodiscard]] bool
+        LeafBrushOrderRebuildsTree(const clipMap_t& clipMap, const size_t rootNode, const size_t firstLeafBrush, const std::vector<LeafBrush>& rawOrder)
+    {
+        float mins[3]{std::numeric_limits<float>::max(), std::numeric_limits<float>::max(), std::numeric_limits<float>::max()};
+        float maxs[3]{-std::numeric_limits<float>::max(), -std::numeric_limits<float>::max(), -std::numeric_limits<float>::max()};
+        for (const auto brushIndex : rawOrder)
+        {
+            const auto& brush = clipMap.brushes[brushIndex];
+            for (auto axis = 0uz; axis < 3uz; axis++)
+            {
+                mins[axis] = std::min(mins[axis], brush.mins[axis]);
+                maxs[axis] = std::max(maxs[axis], brush.maxs[axis]);
+            }
+        }
+
+        auto brushes = rawOrder;
+        std::vector<cLeafBrushNode_s> nodes;
+        const auto built = d3dbsp::PartitionLeafBrushes_r(clipMap, nodes, brushes.data(), static_cast<int>(brushes.size()), mins, maxs);
+        if (!built || *built != 0uz || rootNode + nodes.size() > clipMap.leafbrushNodesCount)
+            return false;
+
+        if (!std::equal(brushes.begin(), brushes.end(), clipMap.leafbrushes + firstLeafBrush))
+            return false;
+
+        for (auto i = 0uz; i < nodes.size(); i++)
+        {
+            const auto& expected = clipMap.leafbrushNodes[rootNode + i];
+            const auto& actual = nodes[i];
+            if (expected.axis != actual.axis || expected.leafBrushCount != actual.leafBrushCount || expected.contents != actual.contents)
+                return false;
+
+            if (actual.leafBrushCount > 0)
+            {
+                const auto expectedOffset = expected.data.leaf.brushes - (clipMap.leafbrushes + firstLeafBrush);
+                const auto actualOffset = actual.data.leaf.brushes - brushes.data();
+                if (expectedOffset != actualOffset)
+                    return false;
+            }
+            else if (expected.data.children.dist != actual.data.children.dist || expected.data.children.range != actual.data.children.range
+                     || expected.data.children.childOffset[0] != actual.data.children.childOffset[0]
+                     || expected.data.children.childOffset[1] != actual.data.children.childOffset[1])
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    // linker_pc partitions each leaf's raw brush range in place, and which
+    // split wins a tie depends on the raw order. Writing the partitioned
+    // runtime order back can therefore build a different tree on the next
+    // link. Choose a raw order that builds the same tree and order again.
+    [[nodiscard]] std::vector<LeafBrush> RawLeafBrushOrder(const clipMap_t& clipMap, const size_t rootNode, const size_t firstLeafBrush, const size_t count)
+    {
+        std::vector<LeafBrush> runtimeOrder(clipMap.leafbrushes + firstLeafBrush, clipMap.leafbrushes + firstLeafBrush + count);
+        if (LeafBrushOrderRebuildsTree(clipMap, rootNode, firstLeafBrush, runtimeOrder))
+            return runtimeOrder;
+
+        std::vector<bool> used(clipMap.numBrushes);
+        std::vector<LeafBrush> generatorFirst;
+        if (AppendGeneratorFirstOrder_r(clipMap, rootNode, generatorFirst, used) && generatorFirst.size() == count
+            && LeafBrushOrderRebuildsTree(clipMap, rootNode, firstLeafBrush, generatorFirst))
+            return generatorFirst;
+
+        std::vector<LeafBrush> preorder;
+        std::fill(used.begin(), used.end(), false);
+        std::vector<size_t> stack{rootNode};
+        while (!stack.empty())
+        {
+            const auto nodeIndex = stack.back();
+            stack.pop_back();
+            if (nodeIndex >= clipMap.leafbrushNodesCount)
+                break;
+
+            const auto& node = clipMap.leafbrushNodes[nodeIndex];
+            if (node.leafBrushCount > 0)
+                continue;
+
+            std::vector<LeafBrush> subtree;
+            if (CollectLeafBrushSubtree_r(clipMap, nodeIndex, subtree))
+            {
+                if (const auto generator = SplitGeneratorBrush(clipMap, node, subtree); generator && !used[*generator])
+                {
+                    used[*generator] = true;
+                    preorder.emplace_back(*generator);
+                }
+            }
+
+            for (auto side = 2; side-- > 0;)
+            {
+                if (node.data.children.childOffset[side] != 0u)
+                    stack.emplace_back(nodeIndex + node.data.children.childOffset[side]);
+            }
+
+            if (node.leafBrushCount < 0)
+                stack.emplace_back(nodeIndex + 1uz);
+        }
+
+        for (const auto brushIndex : runtimeOrder)
+        {
+            if (!used[brushIndex])
+            {
+                used[brushIndex] = true;
+                preorder.emplace_back(brushIndex);
+            }
+        }
+
+        if (preorder.size() == count && LeafBrushOrderRebuildsTree(clipMap, rootNode, firstLeafBrush, preorder))
+            return preorder;
+
+        auto ascending = runtimeOrder;
+        std::sort(ascending.begin(), ascending.end());
+        return ascending;
+    }
+
     [[nodiscard]] std::vector<std::byte> BuildLeafBrushes(const clipMap_t& clipMap)
     {
-        std::vector<std::byte> out;
-        out.reserve(static_cast<size_t>(clipMap.numLeafBrushes) * sizeof(uint32_t));
+        std::vector<LeafBrush> leafBrushes(clipMap.leafbrushes, clipMap.leafbrushes + clipMap.numLeafBrushes);
 
-        for (auto i = 0uz; i < clipMap.numLeafBrushes; i++)
+        std::vector<bool> rewritten(leafBrushes.size());
+        for (auto leafIndex = 0uz; leafIndex < clipMap.numLeafs; leafIndex++)
         {
-            const auto value = static_cast<uint32_t>(clipMap.leafbrushes[i]);
-            Append(out, value);
+            const auto& leaf = clipMap.leafs[leafIndex];
+            if (leaf.leafBrushNode < 0 || static_cast<unsigned>(leaf.leafBrushNode) >= clipMap.leafbrushNodesCount)
+                continue;
+
+            auto range = LeafBrushRange{};
+            if (!CollectLeafBrushRange_r(clipMap, static_cast<size_t>(leaf.leafBrushNode), range) || !range.valid || range.end <= range.first
+                || range.end > leafBrushes.size())
+                continue;
+
+            if (std::any_of(rewritten.begin() + static_cast<ptrdiff_t>(range.first),
+                            rewritten.begin() + static_cast<ptrdiff_t>(range.end),
+                            [](const bool value)
+                            {
+                                return value;
+                            }))
+                continue;
+
+            const auto rawOrder = RawLeafBrushOrder(clipMap, static_cast<size_t>(leaf.leafBrushNode), range.first, range.end - range.first);
+            std::copy(rawOrder.begin(), rawOrder.end(), leafBrushes.begin() + static_cast<ptrdiff_t>(range.first));
+            std::fill(rewritten.begin() + static_cast<ptrdiff_t>(range.first), rewritten.begin() + static_cast<ptrdiff_t>(range.end), true);
         }
+
+        std::vector<std::byte> out;
+        out.reserve(leafBrushes.size() * sizeof(uint32_t));
+        for (const auto brushIndex : leafBrushes)
+            Append(out, static_cast<uint32_t>(brushIndex));
 
         return out;
     }
