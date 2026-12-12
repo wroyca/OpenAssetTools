@@ -1,5 +1,6 @@
 #include "ObjWriterIW3.h"
 
+#include "Fx/FxEffectDefDumperIW3.h"
 #include "Game/IW3/Font/FontDumperIW3.h"
 #include "Game/IW3/Image/ImageDumperIW3.h"
 #include "Game/IW3/Maps/MapEntsDumperIW3.h"
@@ -52,7 +53,7 @@ void ObjWriter::RegisterAssetDumpers(AssetDumpingContext& context)
     RegisterAssetDumper(std::make_unique<localize::DumperIW3>());
     RegisterAssetDumper(std::make_unique<weapon::DumperIW3>());
     // REGISTER_DUMPER(AssetDumperSndDriverGlobals)
-    // REGISTER_DUMPER(AssetDumperFxEffectDef)
+    RegisterAssetDumper(std::make_unique<fx::EffectDefDumperIW3>());
     // REGISTER_DUMPER(AssetDumperFxImpactTable)
     RegisterAssetDumper(std::make_unique<raw_file::DumperIW3>());
     RegisterAssetDumper(std::make_unique<string_table::DumperIW3>());

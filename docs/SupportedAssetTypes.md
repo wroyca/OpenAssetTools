@@ -32,7 +32,7 @@ are supported to be dumped to disk (using `Unlinker`) and loaded from disk (usin
 | menuDef_t            | ✅              | ✅              | See menulist.                                                                |
 | LocalizeEntry        | ✅              | ✅              |                                                                              |
 | WeaponDef            | ✅              | ✅              |                                                                              |
-| FxEffectDef          | ❌              | ❌              |                                                                              |
+| FxEffectDef          | ✅              | ✅              | Dumped to and loaded from `fx/<name>.json`, not the `.efx` editor format.    |
 | FxImpactTable        | ❌              | ❌              |                                                                              |
 | RawFile              | ✅              | ✅              |                                                                              |
 | StringTable          | ✅              | ✅              |                                                                              |
