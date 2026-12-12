@@ -6462,8 +6462,426 @@ namespace
         }
     }
 
-    [[nodiscard]] BspLoadResult PopulateWorldOutdoorData(
-        GfxWorld& world, const IW3::d3dbsp::File& bsp, AssetCreationContext& context, AssetRegistration<AssetGfxWorld>& registration, MemoryManager& memory)
+    // The $outdoor image is a height map of the world seen from above: each
+    // texel holds the height at which a vertical point trace through the
+    // collision map first hits something solid. This is how linker_pc's
+    // CM_BoxTrace treats a point trace, reduced to what a vertical one needs,
+    // and with the stores to float where the game has them, since the image
+    // only matches if the rounding does.
+    //
+    constexpr auto OUTDOOR_TRACE_CONTENTS = 0x2001;
+    constexpr auto OUTDOOR_TRACE_EPSILON = 0.125f;
+
+    struct OutdoorTrace
+    {
+        float start[3];
+        float end[3];
+        float invDelta[3];
+        float delta[3];
+    };
+
+    // Return the fraction at which the trace enters the brush if it does so
+    // before the current fraction, 0 if it starts and ends inside it, and
+    // nothing otherwise.
+    //
+    [[nodiscard]] std::optional<float> TraceOutdoorBrush(const OutdoorTrace& trace, const cbrush_t& brush, const float fraction)
+    {
+        auto enterFrac = 0.0f;
+        auto leaveFrac = fraction;
+        auto hasLeadSide = false;
+        auto allSolid = true;
+
+        const float* bounds[2]{brush.mins, brush.maxs};
+        for (auto side = 0uz; side < 2uz; side++)
+        {
+            const auto sign = side == 0uz ? -1.0f : 1.0f;
+            for (auto axis = 0uz; axis < 3uz; axis++)
+            {
+                const auto d1 = static_cast<float>((static_cast<double>(trace.start[axis]) - bounds[side][axis]) * sign);
+                const auto d2 = static_cast<float>((static_cast<double>(trace.end[axis]) - bounds[side][axis]) * sign);
+                if (d1 <= 0.0f)
+                {
+                    if (d2 > 0.0f)
+                    {
+                        const auto f = static_cast<float>(static_cast<double>(d1) * trace.invDelta[axis] * sign);
+                        if (enterFrac >= f)
+                            return std::nullopt;
+
+                        allSolid = false;
+                        if (f - leaveFrac < 0.0f)
+                            leaveFrac = f;
+                    }
+
+                    continue;
+                }
+
+                if (std::min(d1, OUTDOOR_TRACE_EPSILON) <= d2)
+                    return std::nullopt;
+
+                const auto f = static_cast<float>((static_cast<double>(d1) - OUTDOOR_TRACE_EPSILON) * trace.invDelta[axis] * sign);
+                if (leaveFrac <= f)
+                    return std::nullopt;
+
+                if (d2 > 0.0f)
+                    allSolid = false;
+
+                if (enterFrac >= f)
+                {
+                    if (hasLeadSide)
+                        continue;
+                }
+                else
+                    enterFrac = f;
+
+                hasLeadSide = true;
+            }
+        }
+
+        for (auto sideIndex = 0u; sideIndex < brush.numsides; sideIndex++)
+        {
+            const auto& plane = *brush.sides[sideIndex].plane;
+            const auto dist = plane.dist;
+            const auto startDot =
+                static_cast<float>(static_cast<double>(plane.normal[0]) * trace.start[0] + static_cast<double>(plane.normal[1]) * trace.start[1]
+                                   + static_cast<double>(plane.normal[2]) * trace.start[2]);
+            const auto endDot = static_cast<float>(static_cast<double>(trace.end[0]) * plane.normal[0] + static_cast<double>(plane.normal[1]) * trace.end[1]
+                                                   + static_cast<double>(plane.normal[2]) * trace.end[2]);
+            const auto d1 = startDot - dist;
+            const auto d2 = endDot - dist;
+            if (d1 <= 0.0f)
+            {
+                if (d2 > 0.0f)
+                {
+                    const auto delta = d1 - d2;
+                    if (static_cast<double>(delta) * leaveFrac < d1)
+                    {
+                        leaveFrac = d1 / delta;
+                        if (leaveFrac <= enterFrac)
+                            return std::nullopt;
+                    }
+
+                    allSolid = false;
+                }
+
+                continue;
+            }
+
+            if (std::min(d1, OUTDOOR_TRACE_EPSILON) <= d2)
+                return std::nullopt;
+
+            if (d2 > 0.0f)
+                allSolid = false;
+
+            const auto delta = d1 - d2;
+            const auto offset = d1 - OUTDOOR_TRACE_EPSILON;
+            if (static_cast<double>(delta) * enterFrac < offset)
+            {
+                enterFrac = offset / delta;
+                if (leaveFrac <= enterFrac)
+                    return std::nullopt;
+            }
+
+            hasLeadSide = true;
+        }
+
+        if (hasLeadSide)
+            return enterFrac;
+
+        if (allSolid)
+            return 0.0f;
+
+        return std::nullopt;
+    }
+
+    void CrossOutdoor(const float* a, const float* b, float* out)
+    {
+        out[0] = static_cast<float>(static_cast<double>(a[1]) * b[2] - static_cast<double>(a[2]) * b[1]);
+        out[1] = static_cast<float>(static_cast<double>(a[2]) * b[0] - static_cast<double>(b[2]) * a[0]);
+        out[2] = static_cast<float>(static_cast<double>(b[1]) * a[0] - static_cast<double>(a[1]) * b[0]);
+    }
+
+    [[nodiscard]] float DotOutdoor(const float* a, const float* b)
+    {
+        return static_cast<float>(static_cast<double>(a[1]) * b[1] + static_cast<double>(a[0]) * b[0] + static_cast<double>(a[2]) * b[2]);
+    }
+
+    // Return the fraction at which the trace hits the front of the triangle
+    // if it does so before the current fraction. Note that unlike brushes
+    // there is no epsilon here.
+    //
+    [[nodiscard]] std::optional<float> TraceOutdoorTriangle(const OutdoorTrace& trace, const float* v0, const float* v1, const float* v2, const float fraction)
+    {
+        const float e1[3]{v0[0] - v1[0], v0[1] - v1[1], v0[2] - v1[2]};
+        const float e2[3]{v0[0] - v2[0], v0[1] - v2[1], v0[2] - v2[2]};
+        float normal[3];
+        CrossOutdoor(e2, e1, normal);
+
+        const auto facing = static_cast<float>(static_cast<double>(trace.delta[2]) * normal[2] + static_cast<double>(trace.delta[0]) * normal[0]
+                                               + static_cast<double>(trace.delta[1]) * normal[1]);
+        if (facing >= 0.0f)
+            return std::nullopt;
+
+        const float toStart[3]{v0[0] - trace.start[0], v0[1] - trace.start[1], v0[2] - trace.start[2]};
+        const auto dist = static_cast<float>(static_cast<double>(normal[2]) * toStart[2] + static_cast<double>(normal[0]) * toStart[0]
+                                             + static_cast<double>(normal[1]) * toStart[1]);
+        if (dist > 0.0f || static_cast<double>(facing) * fraction >= dist)
+            return std::nullopt;
+
+        float side[3];
+        CrossOutdoor(trace.delta, toStart, side);
+        const auto along1 =
+            static_cast<float>(static_cast<double>(side[1]) * e1[1] + static_cast<double>(side[0]) * e1[0] + static_cast<double>(side[2]) * e1[2]);
+        if (along1 > 0.0f || facing > along1)
+            return std::nullopt;
+
+        const auto along2 = DotOutdoor(side, e2);
+        if (along2 < 0.0f || facing > static_cast<double>(along1) - along2)
+            return std::nullopt;
+
+        return dist / facing;
+    }
+
+    void CollectOutdoorLeafBrushes(const clipMap_t& clipMap, const size_t nodeIndex, std::vector<uint8_t>& brushUsed)
+    {
+        if (nodeIndex >= clipMap.leafbrushNodesCount)
+            return;
+
+        const auto& node = clipMap.leafbrushNodes[nodeIndex];
+        if ((node.contents & OUTDOOR_TRACE_CONTENTS) == 0)
+            return;
+
+        if (node.leafBrushCount > 0)
+        {
+            for (auto i = 0; i < node.leafBrushCount; i++)
+            {
+                const auto brush = node.data.leaf.brushes[i];
+                if (brush < brushUsed.size())
+                    brushUsed[brush] = 1u;
+            }
+
+            return;
+        }
+
+        if (node.leafBrushCount < 0)
+            CollectOutdoorLeafBrushes(clipMap, nodeIndex + 1uz, brushUsed);
+
+        CollectOutdoorLeafBrushes(clipMap, nodeIndex + node.data.children.childOffset[0], brushUsed);
+        CollectOutdoorLeafBrushes(clipMap, nodeIndex + node.data.children.childOffset[1], brushUsed);
+    }
+
+    void CollectOutdoorPartitions(const clipMap_t& clipMap, const size_t treeIndex, std::vector<uint8_t>& partitionUsed)
+    {
+        if (treeIndex >= static_cast<size_t>(clipMap.aabbTreeCount))
+            return;
+
+        const auto& tree = clipMap.aabbTrees[treeIndex];
+        if (tree.childCount != 0u)
+        {
+            for (auto child = 0u; child < tree.childCount; child++)
+                CollectOutdoorPartitions(clipMap, static_cast<size_t>(tree.u.firstChildIndex) + child, partitionUsed);
+
+            return;
+        }
+
+        if (tree.u.partitionIndex >= 0 && tree.u.partitionIndex < clipMap.partitionCount)
+            partitionUsed[static_cast<size_t>(tree.u.partitionIndex)] = 1u;
+    }
+
+    void TraceOutdoorHeights(const clipMap_t& clipMap, const float (&mins)[3], const float (&maxs)[3], std::vector<std::byte>& pixels, const unsigned size)
+    {
+        // Gather what a trace from the world tree can reach: the brushes and
+        // terrain of the world leaves, but not those of the submodels.
+        //
+        // Note that the leaf array also holds the submodel leaves, which the
+        // node tree doesn't reach, so walk the tree to find the world ones.
+        //
+        std::vector<uint8_t> leafUsed(clipMap.numLeafs);
+        std::vector<size_t> nodeStack;
+        if (clipMap.numNodes > 0u)
+            nodeStack.emplace_back(0uz);
+        else if (clipMap.numLeafs > 0u)
+            leafUsed[0] = 1u;
+
+        while (!nodeStack.empty())
+        {
+            const auto nodeIndex = nodeStack.back();
+            nodeStack.pop_back();
+            for (const auto child : clipMap.nodes[nodeIndex].children)
+            {
+                if (child >= 0)
+                {
+                    if (static_cast<size_t>(child) < clipMap.numNodes)
+                        nodeStack.emplace_back(static_cast<size_t>(child));
+                }
+                else if (static_cast<size_t>(-1 - child) < leafUsed.size())
+                    leafUsed[static_cast<size_t>(-1 - child)] = 1u;
+            }
+        }
+
+        std::vector<uint8_t> brushUsed(clipMap.numBrushes);
+        std::vector<uint8_t> partitionUsed(static_cast<size_t>(std::max(clipMap.partitionCount, 0)));
+        for (auto leafIndex = 0u; leafIndex < clipMap.numLeafs; leafIndex++)
+        {
+            if (!leafUsed[leafIndex])
+                continue;
+
+            const auto& leaf = clipMap.leafs[leafIndex];
+            if ((leaf.brushContents & OUTDOOR_TRACE_CONTENTS) != 0 && leaf.leafBrushNode != 0)
+                CollectOutdoorLeafBrushes(clipMap, static_cast<size_t>(leaf.leafBrushNode), brushUsed);
+
+            if ((leaf.terrainContents & OUTDOOR_TRACE_CONTENTS) == 0)
+                continue;
+
+            for (auto i = 0u; i < leaf.collAabbCount; i++)
+            {
+                const auto treeIndex = static_cast<size_t>(leaf.firstCollAabbIndex) + i;
+                if (treeIndex >= static_cast<size_t>(clipMap.aabbTreeCount))
+                    continue;
+
+                const auto materialIndex = clipMap.aabbTrees[treeIndex].materialIndex;
+                if (materialIndex < clipMap.numMaterials && (clipMap.materials[materialIndex].contentFlags & OUTDOOR_TRACE_CONTENTS) != 0)
+                    CollectOutdoorPartitions(clipMap, treeIndex, partitionUsed);
+            }
+        }
+
+        // Work out the texel to world mapping the way R_GenerateOutdoorImage
+        // does: the texel centers span the bounds, and the trace runs from
+        // just above them to just below.
+        //
+        constexpr unsigned dims[3]{512u, 512u, 256u};
+        float scale[3];
+        float invScale[3];
+        float offset[3];
+        for (auto axis = 0uz; axis < 3uz; axis++)
+        {
+            scale[axis] = static_cast<float>(static_cast<double>(dims[axis] - 1u) / (static_cast<double>(maxs[axis]) - mins[axis]));
+            invScale[axis] = static_cast<float>(1.0 / scale[axis]);
+            offset[axis] = static_cast<float>(-static_cast<double>(mins[axis]) * scale[axis]);
+        }
+
+        const auto startZ = static_cast<float>(static_cast<double>(maxs[2]) + 1.0);
+        const auto endZ = static_cast<float>(static_cast<double>(mins[2]) - 1.0);
+
+        // Bucket the candidates on a coarse grid of texels so each trace only
+        // looks at what is near it. A bucket is a superset, the exact tests
+        // reject the rest.
+        //
+        constexpr auto GRID = 64;
+        constexpr auto TEXELS_PER_CELL = 512 / GRID;
+        const auto cellOf = [&scale, &offset](const size_t axis, const float value)
+        {
+            const auto texel = static_cast<double>(value) * scale[axis] + offset[axis];
+            return std::clamp(static_cast<int>(std::floor(texel)) / TEXELS_PER_CELL, 0, GRID - 1);
+        };
+
+        struct Candidate
+        {
+            bool triangle;
+            size_t index;
+        };
+
+        std::vector<std::vector<Candidate>> cells(static_cast<size_t>(GRID) * GRID);
+        const auto addCandidate = [&cells, &cellOf](const float* lo, const float* hi, const Candidate candidate)
+        {
+            const auto x0 = std::max(cellOf(0, lo[0]) - 1, 0);
+            const auto x1 = std::min(cellOf(0, hi[0]) + 1, GRID - 1);
+            const auto y0 = std::max(cellOf(1, lo[1]) - 1, 0);
+            const auto y1 = std::min(cellOf(1, hi[1]) + 1, GRID - 1);
+            for (auto y = y0; y <= y1; y++)
+                for (auto x = x0; x <= x1; x++)
+                    cells[static_cast<size_t>(y) * GRID + x].emplace_back(candidate);
+        };
+
+        for (auto brushIndex = 0uz; brushIndex < brushUsed.size(); brushIndex++)
+        {
+            const auto& brush = clipMap.brushes[brushIndex];
+            if (brushUsed[brushIndex] && (brush.contents & OUTDOOR_TRACE_CONTENTS) != 0)
+                addCandidate(brush.mins, brush.maxs, Candidate{.triangle = false, .index = brushIndex});
+        }
+
+        for (auto partitionIndex = 0uz; partitionIndex < partitionUsed.size(); partitionIndex++)
+        {
+            if (!partitionUsed[partitionIndex])
+                continue;
+
+            const auto& partition = clipMap.partitions[partitionIndex];
+            for (auto tri = 0u; tri < partition.triCount; tri++)
+            {
+                const auto triIndex = static_cast<size_t>(partition.firstTri) + tri;
+                if (triIndex >= static_cast<size_t>(clipMap.triCount))
+                    continue;
+
+                constexpr auto big = std::numeric_limits<float>::max();
+                float lo[3]{big, big, big};
+                float hi[3]{-big, -big, -big};
+                for (auto corner = 0uz; corner < 3uz; corner++)
+                {
+                    const auto* v = clipMap.verts[clipMap.triIndices[triIndex * 3uz + corner]].v;
+                    for (auto axis = 0uz; axis < 3uz; axis++)
+                    {
+                        lo[axis] = std::min(lo[axis], v[axis]);
+                        hi[axis] = std::max(hi[axis], v[axis]);
+                    }
+                }
+
+                addCandidate(lo, hi, Candidate{.triangle = true, .index = triIndex});
+            }
+        }
+
+        // Trace each texel and quantize the height to a byte.
+        //
+        for (auto row = 0u; row < size; row++)
+        {
+            const auto y = static_cast<float>((static_cast<double>(row) + 0.5 - offset[1]) * invScale[1]);
+            for (auto column = 0u; column < size; column++)
+            {
+                const auto x = static_cast<float>((static_cast<double>(column) + 0.5 - offset[0]) * invScale[0]);
+
+                OutdoorTrace trace{
+                    .start = {x, y, startZ},
+                    .end = {x, y, endZ  },
+                };
+                for (auto axis = 0uz; axis < 3uz; axis++)
+                {
+                    const auto delta = trace.start[axis] - trace.end[axis];
+                    trace.invDelta[axis] = delta == 0.0f ? 0.0f : static_cast<float>(1.0 / delta);
+                    trace.delta[axis] = trace.end[axis] - trace.start[axis];
+                }
+
+                auto fraction = 1.0f;
+                const auto& cell = cells[static_cast<size_t>(cellOf(1, y)) * GRID + static_cast<size_t>(cellOf(0, x))];
+                for (const auto& candidate : cell)
+                {
+                    std::optional<float> hit;
+                    if (candidate.triangle)
+                    {
+                        const auto* indices = &clipMap.triIndices[candidate.index * 3uz];
+                        hit = TraceOutdoorTriangle(trace, clipMap.verts[indices[0]].v, clipMap.verts[indices[1]].v, clipMap.verts[indices[2]].v, fraction);
+                    }
+                    else
+                        hit = TraceOutdoorBrush(trace, clipMap.brushes[candidate.index], fraction);
+
+                    if (hit && *hit < fraction)
+                        fraction = *hit;
+                }
+
+                const auto height = static_cast<float>((static_cast<double>(endZ) - startZ) * fraction + startZ);
+                const auto texel = static_cast<float>(static_cast<double>(scale[2]) * height + offset[2]);
+                // The game rounds to nearest here, which with the offset makes
+                // this a floor.
+                //
+                const auto value = std::clamp(static_cast<int>(std::nearbyint(static_cast<double>(texel) - 0.4999999990686774)), 0, 255);
+                pixels[static_cast<size_t>(row) * size + column] = static_cast<std::byte>(value);
+            }
+        }
+    }
+
+    [[nodiscard]] BspLoadResult PopulateWorldOutdoorData(GfxWorld& world,
+                                                         const clipMap_t* clipMap,
+                                                         const IW3::d3dbsp::File& bsp,
+                                                         AssetCreationContext& context,
+                                                         AssetRegistration<AssetGfxWorld>& registration,
+                                                         MemoryManager& memory)
     {
         const auto* materials = bsp.GetLump(LUMP_MATERIALS);
         const auto* surfaces = SelectWorldLumpForTrisType(bsp, LUMP_LAYERED_TRI_SOUPS, LUMP_SIMPLE_TRI_SOUPS);
@@ -6526,11 +6944,9 @@ namespace
         constexpr auto OUTDOOR_IMAGE_SIZE = 512u;
         constexpr auto OUTDOOR_IMAGE_DATA_SIZE = static_cast<size_t>(OUTDOOR_IMAGE_SIZE) * OUTDOOR_IMAGE_SIZE;
         std::vector<std::byte> pixels(OUTDOOR_IMAGE_DATA_SIZE);
+        if (clipMap)
+            TraceOutdoorHeights(*clipMap, outdoorMins, outdoorMaxs, pixels, OUTDOOR_IMAGE_SIZE);
 
-        // linker_pc generates this image by tracing height through the loaded
-        // clipmap. Keep the serialized image shape/name identical for now; the
-        // exact texel-generation pass can be added once the collision trace
-        // path is complete.
         auto* image = CreateGeneratedImage(memory,
                                            OUTDOOR_IMAGE_NAME,
                                            MAPTYPE_2D,
@@ -6745,7 +7161,7 @@ namespace
                 con::error("Could not create GfxWorld \"{}\" from {}: {}", assetName, bsp->m_file_name, result.error());
                 return AssetCreationResult::Failure();
             }
-            if (auto result = PopulateWorldOutdoorData(*world, *bsp, context, registration, m_memory); !result)
+            if (auto result = PopulateWorldOutdoorData(*world, clipMap, *bsp, context, registration, m_memory); !result)
             {
                 con::error("Could not create GfxWorld \"{}\" from {}: {}", assetName, bsp->m_file_name, result.error());
                 return AssetCreationResult::Failure();
