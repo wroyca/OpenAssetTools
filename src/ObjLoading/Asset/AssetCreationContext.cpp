@@ -253,7 +253,7 @@ XAssetInfoGeneric* AssetCreationContext::ForceLoadDependencyGeneric(const asset_
         result = m_creators->CreateAsset(assetType, assetName, *this);
 
         assert(m_forced_load_depth > 0);
-        m_forced_load_depth = std::min(m_forced_load_depth - 1u, 0u);
+        --m_forced_load_depth;
     }
     else
         result = m_creators->CreateAsset(assetType, assetName, *this);
