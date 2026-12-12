@@ -4,6 +4,8 @@
 #include "Game/IW3/Maps/D3DBspCommonIW3.h"
 #include "Game/IW3/Maps/D3DBspLeafBrushIW3.h"
 #include "Game/IW3/Maps/D3DBspMathIW3.h"
+#include "Game/IW3/Maps/SunIW3.h"
+#include "Utils/Logging/Log.h"
 #include "Utils/StreamUtils.h"
 
 #include <algorithm>
@@ -500,8 +502,67 @@ namespace
         return out;
     }
 
-    [[nodiscard]] std::vector<std::byte> BuildClipLeafs(const clipMap_t& clipMap)
+    void AssignSubtreeLeafCells_r(const clipMap_t& clipMap, const int child, const int32_t cellIndex, std::vector<int32_t>& cells, const size_t depth)
     {
+        if (child < 0)
+        {
+            const auto leafIndex = static_cast<size_t>(-1 - child);
+            if (leafIndex < cells.size())
+                cells[leafIndex] = cellIndex;
+            return;
+        }
+
+        if (static_cast<size_t>(child) >= PositiveCount(clipMap.numNodes) || depth > PositiveCount(clipMap.numNodes))
+            return;
+
+        const auto& node = clipMap.nodes[child];
+        AssignSubtreeLeafCells_r(clipMap, node.children[0], cellIndex, cells, depth + 1uz);
+        AssignSubtreeLeafCells_r(clipMap, node.children[1], cellIndex, cells, depth + 1uz);
+    }
+
+    void AssignLeafCells_r(
+        const clipMap_t& clipMap, const GfxWorld& world, const int child, const size_t streamIndex, std::vector<int32_t>& cells, const size_t depth)
+    {
+        if (streamIndex >= PositiveCount(world.nodeCount) || depth > PositiveCount(clipMap.numNodes))
+            return;
+
+        const auto value = static_cast<int>(world.dpvsPlanes.nodes[streamIndex]);
+        if (value <= world.dpvsPlanes.cellCount)
+        {
+            AssignSubtreeLeafCells_r(clipMap, child, value - 1, cells, 0uz);
+            return;
+        }
+
+        if (child < 0 || static_cast<size_t>(child) >= PositiveCount(clipMap.numNodes) || streamIndex + 1uz >= PositiveCount(world.nodeCount))
+            return;
+
+        const auto& node = clipMap.nodes[child];
+        AssignLeafCells_r(clipMap, world, node.children[0], streamIndex + 2uz, cells, depth + 1uz);
+        AssignLeafCells_r(clipMap, world, node.children[1], streamIndex + world.dpvsPlanes.nodes[streamIndex + 1uz], cells, depth + 1uz);
+    }
+
+    [[nodiscard]] std::vector<std::optional<int32_t>> LeafCellIndices(const clipMap_t& clipMap, const GfxWorld* world)
+    {
+        std::vector<std::optional<int32_t>> result(clipMap.numLeafs);
+        if (!world || !world->dpvsPlanes.nodes || world->nodeCount <= 0 || clipMap.numNodes <= 0)
+            return result;
+
+        constexpr auto UNKNOWN = std::numeric_limits<int32_t>::min();
+        std::vector<int32_t> cells(clipMap.numLeafs, UNKNOWN);
+        AssignLeafCells_r(clipMap, *world, 0, 0uz, cells, 0uz);
+        for (auto leafIndex = 0uz; leafIndex < cells.size(); leafIndex++)
+        {
+            if (cells[leafIndex] != UNKNOWN)
+                result[leafIndex] = cells[leafIndex];
+        }
+
+        return result;
+    }
+
+    [[nodiscard]] std::vector<std::byte> BuildClipLeafs(const clipMap_t& clipMap, const GfxWorld* world)
+    {
+        const auto leafCells = LeafCellIndices(clipMap, world);
+
         std::vector<std::byte> out;
         out.reserve(static_cast<size_t>(clipMap.numLeafs) * 24uz);
 
@@ -552,7 +613,7 @@ namespace
             // leaves that also reference brushes. Recomputing this from brush
             // count makes valid source leaves look solid to Radiant.
             const auto cluster = static_cast<int32_t>(leaf.cluster);
-            const auto cellIndex = cluster >= 0 ? 0 : -1;
+            const auto cellIndex = leafCells[leafIndex].value_or(cluster >= 0 ? 0 : -1);
 
             Append(out, cluster);
             Append(out, static_cast<int32_t>(leaf.firstCollAabbIndex));
@@ -1518,15 +1579,39 @@ namespace
         return remaps;
     }
 
+    [[nodiscard]] std::vector<size_t> BspSurfaceOrder(const GfxWorld& world)
+    {
+        const auto surfaceCount = PositiveCount(world.surfaceCount);
+        std::vector<size_t> result(surfaceCount);
+        for (auto surfaceIndex = 0uz; surfaceIndex < surfaceCount; surfaceIndex++)
+            result[surfaceIndex] = surfaceIndex;
+
+        const auto sortedCount = std::min(static_cast<size_t>(world.dpvs.staticSurfaceCount), surfaceCount);
+        if (!world.dpvs.sortedSurfIndex || sortedCount == 0uz)
+            return result;
+
+        std::vector<bool> seen(sortedCount);
+        for (auto surfaceIndex = 0uz; surfaceIndex < sortedCount; surfaceIndex++)
+        {
+            const auto runtimeIndex = static_cast<size_t>(world.dpvs.sortedSurfIndex[surfaceIndex]);
+            if (runtimeIndex >= sortedCount || seen[runtimeIndex])
+                return result;
+
+            seen[runtimeIndex] = true;
+        }
+
+        for (auto surfaceIndex = 0uz; surfaceIndex < sortedCount; surfaceIndex++)
+            result[surfaceIndex] = world.dpvs.sortedSurfIndex[surfaceIndex];
+
+        return result;
+    }
+
     [[nodiscard]] std::vector<std::byte> BuildSurfaces(const clipMap_t* clipMap, const GfxWorld& world, const std::vector<SurfaceLightmapRemap>& lightmapRemaps)
     {
         std::vector<std::byte> out;
         out.reserve(PositiveCount(world.surfaceCount) * 24uz);
 
-        // Surface order is part of the BSP's index space. Brush models and AABB
-        // ranges point into this same list, so reordering here requires remapping
-        // every dependent range as well.
-        for (auto surfaceIndex = 0uz; surfaceIndex < PositiveCount(world.surfaceCount); surfaceIndex++)
+        for (const auto surfaceIndex : BspSurfaceOrder(world))
         {
             const auto& surface = world.dpvs.surfaces[surfaceIndex];
             const auto materialIndex = SurfaceMaterialIndex(clipMap, surface);
@@ -1820,32 +1905,189 @@ namespace
         return out;
     }
 
-    [[nodiscard]] std::vector<std::byte> BuildCellHeader(const GfxWorld& world)
+    // The game's GfxAabbTree is 44 bytes, and the children offset of a node
+    // counts in those, whatever the size of our own structure.
+    constexpr auto GAME_AABB_TREE_SIZE = 44;
+
+    [[nodiscard]] const GfxAabbTree* AabbTreeChildren(const GfxCell& cell, const GfxAabbTree& tree)
     {
-        constexpr auto CELL_HEADER_SIZE = 112uz;
+        if (tree.childCount == 0u || tree.childrenOffset % GAME_AABB_TREE_SIZE != 0)
+            return nullptr;
+
+        const auto index = (&tree - cell.aabbTree) + tree.childrenOffset / GAME_AABB_TREE_SIZE;
+        if (index <= 0 || index + tree.childCount > cell.aabbTreeCount)
+            return nullptr;
+
+        return cell.aabbTree + index;
+    }
+
+    struct RawAabbTree
+    {
+        uint32_t startSurfIndex;
+        uint32_t surfaceCount;
+        uint32_t childCount;
+    };
+
+    struct RawWorldAabbTrees
+    {
+        std::vector<RawAabbTree> trees;
+        std::vector<uint16_t> cellRoots;
+    };
+
+    void LayOutRawAabbTree_r(const GfxCell& cell, const GfxAabbTree& tree, std::vector<RawAabbTree>& out, const size_t index, const size_t depth)
+    {
+        std::vector<const GfxAabbTree*> children;
+        if (const auto* runtimeChildren = AabbTreeChildren(cell, tree); runtimeChildren && depth < static_cast<size_t>(cell.aabbTreeCount))
+        {
+            for (auto childIndex = 0u; childIndex < tree.childCount; childIndex++)
+            {
+                if (runtimeChildren[childIndex].surfaceCount != 0u)
+                    children.emplace_back(&runtimeChildren[childIndex]);
+            }
+
+            if (children.size() == 1uz && children[0]->childCount == 0u && children[0]->startSurfIndex == tree.startSurfIndex
+                && children[0]->surfaceCount == tree.surfaceCount)
+                children.clear();
+        }
+
+        out[index] = RawAabbTree{
+            .startSurfIndex = tree.startSurfIndex,
+            .surfaceCount = tree.surfaceCount,
+            .childCount = static_cast<uint32_t>(children.size()),
+        };
+
+        const auto firstChild = out.size();
+        out.resize(firstChild + children.size());
+        for (auto childIndex = 0uz; childIndex < children.size(); childIndex++)
+            LayOutRawAabbTree_r(cell, *children[childIndex], out, firstChild + childIndex, depth + 1uz);
+    }
+
+    [[nodiscard]] RawWorldAabbTrees BuildRawWorldAabbTrees(const GfxWorld& world)
+    {
+        RawWorldAabbTrees result;
+        for (auto cellIndex = 0; cellIndex < world.dpvsPlanes.cellCount && world.cells; cellIndex++)
+        {
+            const auto& cell = world.cells[cellIndex];
+            const auto root = result.trees.size();
+            result.cellRoots.emplace_back(static_cast<uint16_t>(root));
+            result.trees.emplace_back();
+            if (cell.aabbTree && cell.aabbTreeCount > 0)
+                LayOutRawAabbTree_r(cell, cell.aabbTree[0], result.trees, root, 0uz);
+        }
+
+        return result;
+    }
+
+    [[nodiscard]] std::vector<std::byte> BuildAabbTrees(const RawWorldAabbTrees& trees)
+    {
+        std::vector<std::byte> out;
+        out.reserve(trees.trees.size() * 12uz);
+        for (const auto& tree : trees.trees)
+        {
+            Append(out, tree.startSurfIndex);
+            Append(out, tree.surfaceCount);
+            Append(out, tree.childCount);
+        }
+
+        return out;
+    }
+
+    [[nodiscard]] std::vector<std::byte> BuildCells(const GfxWorld& world, const RawWorldAabbTrees& trees)
+    {
+        constexpr auto CELL_SIZE = 112uz;
         constexpr auto REFLECTION_PROBE_LIST_OFFSET = 44uz;
-        constexpr auto REFLECTION_PROBE_LIST_CAPACITY = CELL_HEADER_SIZE - REFLECTION_PROBE_LIST_OFFSET - 1uz;
+        constexpr auto REFLECTION_PROBE_LIST_CAPACITY = CELL_SIZE - REFLECTION_PROBE_LIST_OFFSET - 1uz;
 
         std::vector<std::byte> out;
-        out.reserve(CELL_HEADER_SIZE);
-
         if (world.dpvsPlanes.cellCount <= 0 || !world.cells)
         {
-            out.resize(CELL_HEADER_SIZE, std::byte{});
+            out.resize(CELL_SIZE, std::byte{});
             return out;
         }
 
-        const auto& cell = world.cells[0];
-        AppendBytes(out, cell.mins, sizeof(cell.mins));
-        AppendBytes(out, cell.maxs, sizeof(cell.maxs));
+        out.reserve(static_cast<size_t>(world.dpvsPlanes.cellCount) * CELL_SIZE);
 
-        // The fixed-size cell header stores the cell's reflection probe list at byte 44.
-        PadToSize(out, REFLECTION_PROBE_LIST_OFFSET);
-        out.emplace_back(static_cast<std::byte>(cell.reflectionProbeCount));
-        for (auto i = 0uz; i < static_cast<unsigned char>(cell.reflectionProbeCount) && i < REFLECTION_PROBE_LIST_CAPACITY; i++)
-            out.emplace_back(static_cast<std::byte>(cell.reflectionProbes[i]));
+        auto firstPortal = 0u;
+        for (auto cellIndex = 0; cellIndex < world.dpvsPlanes.cellCount; cellIndex++)
+        {
+            const auto& cell = world.cells[cellIndex];
+            const auto recordStart = out.size();
+            AppendBytes(out, cell.mins, sizeof(cell.mins));
+            AppendBytes(out, cell.maxs, sizeof(cell.maxs));
 
-        PadToSize(out, CELL_HEADER_SIZE);
+            const auto root = trees.cellRoots[static_cast<size_t>(cellIndex)];
+            Append(out, root);
+            Append(out, root);
+
+            const auto portalCount = static_cast<uint32_t>(std::max(cell.portalCount, 0));
+            Append(out, firstPortal);
+            Append(out, portalCount);
+            firstPortal += portalCount;
+
+            PadToSize(out, recordStart + REFLECTION_PROBE_LIST_OFFSET);
+            out.emplace_back(static_cast<std::byte>(cell.reflectionProbeCount));
+            for (auto i = 0uz; i < static_cast<unsigned char>(cell.reflectionProbeCount) && i < REFLECTION_PROBE_LIST_CAPACITY; i++)
+                out.emplace_back(static_cast<std::byte>(cell.reflectionProbes[i]));
+
+            PadToSize(out, recordStart + CELL_SIZE);
+        }
+
+        return out;
+    }
+
+    [[nodiscard]] uint32_t PortalPlaneIndex(const clipMap_t* clipMap, const DpvsPlane& plane)
+    {
+        if (!clipMap)
+            return 0u;
+
+        for (auto planeIndex = 0uz; planeIndex < PositiveCount(clipMap->planeCount); planeIndex++)
+        {
+            const auto& candidate = clipMap->planes[planeIndex];
+            if (candidate.normal[0] == plane.coeffs[0] && candidate.normal[1] == plane.coeffs[1] && candidate.normal[2] == plane.coeffs[2]
+                && candidate.dist == -plane.coeffs[3])
+                return static_cast<uint32_t>(planeIndex);
+        }
+
+        return 0u;
+    }
+
+    [[nodiscard]] std::vector<std::byte> BuildPortals(const clipMap_t* clipMap, const GfxWorld& world)
+    {
+        std::vector<std::byte> out;
+        auto firstVertex = 0u;
+        for (auto cellIndex = 0; cellIndex < world.dpvsPlanes.cellCount && world.cells; cellIndex++)
+        {
+            const auto& cell = world.cells[cellIndex];
+            for (auto portalIndex = 0; portalIndex < cell.portalCount; portalIndex++)
+            {
+                const auto& portal = cell.portals[portalIndex];
+                const auto vertexCount = static_cast<unsigned char>(portal.vertexCount);
+                Append(out, PortalPlaneIndex(clipMap, portal.plane));
+                Append(out, static_cast<uint32_t>(portal.cell ? portal.cell - world.cells : 0));
+                Append(out, firstVertex);
+                out.emplace_back(static_cast<std::byte>(vertexCount));
+                out.resize(out.size() + 3uz, std::byte{});
+                firstVertex += vertexCount;
+            }
+        }
+
+        return out;
+    }
+
+    [[nodiscard]] std::vector<std::byte> BuildPortalVerts(const GfxWorld& world)
+    {
+        std::vector<std::byte> out;
+        for (auto cellIndex = 0; cellIndex < world.dpvsPlanes.cellCount && world.cells; cellIndex++)
+        {
+            const auto& cell = world.cells[cellIndex];
+            for (auto portalIndex = 0; portalIndex < cell.portalCount; portalIndex++)
+            {
+                const auto& portal = cell.portals[portalIndex];
+                if (portal.vertices)
+                    AppendBytes(out, portal.vertices, static_cast<unsigned char>(portal.vertexCount) * sizeof(vec3_t));
+            }
+        }
+
         return out;
     }
 
@@ -1900,52 +2142,6 @@ namespace
             Append(out, collAabbCount);
             Append(out, firstBrush);
             Append(out, brushCount);
-        }
-
-        return out;
-    }
-
-    [[nodiscard]] std::vector<std::byte> BuildAabbSurfaceRanges(const GfxWorld& world)
-    {
-        std::vector<std::byte> out;
-
-        if (world.dpvs.staticSurfaceCount != world.dpvs.staticSurfaceCountNoDecal)
-        {
-            const uint32_t startSurfIndex = 0u;
-            const auto surfaceCount =
-                world.modelCount > 0 && world.models ? static_cast<uint32_t>(world.models[0].surfaceCount) : static_cast<uint32_t>(world.surfaceCount);
-            const uint32_t childCount = 0u;
-            Append(out, startSurfIndex);
-            Append(out, surfaceCount);
-            Append(out, childCount);
-
-            // The loader does not yet reconstruct the original per-cell AABB
-            // hierarchy. For decal-split maps, emit one root leaf covering
-            // model0 so Radiant's no-decal compaction sees the full surface set.
-            // Runtime cell tree counts include static-model tree fixups and are
-            // not stable between linker_pc-origin and OAT-origin fastfiles, so
-            // do not preserve their zero-padding footprint in the raw lump.
-
-            return out;
-        }
-
-        if (world.dpvsPlanes.cellCount <= 0 || !world.cells)
-            return out;
-
-        for (auto cellIndex = 0; cellIndex < world.dpvsPlanes.cellCount; cellIndex++)
-        {
-            const auto& cell = world.cells[cellIndex];
-            for (auto treeIndex = 0; treeIndex < cell.aabbTreeCount; treeIndex++)
-            {
-                const auto& tree = cell.aabbTree[treeIndex];
-                const auto startSurfIndex = static_cast<uint32_t>(tree.startSurfIndex);
-                const auto surfaceCount = static_cast<uint32_t>(tree.surfaceCount);
-                const auto childCount = static_cast<uint32_t>(tree.childCount);
-
-                Append(out, startSurfIndex);
-                Append(out, surfaceCount);
-                Append(out, childCount);
-            }
         }
 
         return out;
@@ -2022,7 +2218,7 @@ namespace
     {
         int32_t bits;
         std::memcpy(&bits, &value, sizeof(bits));
-        return bits < 0 ? static_cast<int64_t>(std::numeric_limits<int32_t>::min()) - bits : static_cast<int64_t>(bits);
+        return bits < 0 ? -static_cast<int64_t>(bits & std::numeric_limits<int32_t>::max()) - 1 : static_cast<int64_t>(bits);
     }
 
     // Sum of the ulp distances between the axis the loader would build from
@@ -2047,6 +2243,31 @@ namespace
         return error;
     }
 
+    [[nodiscard]] uint64_t
+        StaticModelPlacementError(const GfxStaticModelDrawInst* drawInst, const std::array<float, 3>& angles, const float reloadedScale, const bool wholeAxis)
+    {
+        if (!drawInst)
+            return 0u;
+
+        float axis[3][3]{};
+        d3dbsp::AnglesToAxis(angles, axis);
+
+        const auto distance = [](const float left, const float right)
+        {
+            const auto difference = OrderedFloatBits(left) - OrderedFloatBits(right);
+            return static_cast<uint64_t>(difference < 0 ? -difference : difference);
+        };
+
+        auto error = distance(reloadedScale, drawInst->placement.scale);
+        for (auto row = 0u; row < (wholeAxis ? 3u : 1u); row++)
+        {
+            for (auto column = 0u; column < 3u; column++)
+                error += distance(axis[row][column], drawInst->placement.axis[row][column]);
+        }
+
+        return error;
+    }
+
     void AddUlpCandidates(std::vector<float>& candidates, const float value, const int range)
     {
         candidates.emplace_back(value);
@@ -2064,9 +2285,9 @@ namespace
     [[nodiscard]] float StepFloat(const float value, const int64_t steps)
     {
         auto ordered = OrderedFloatBits(value) + steps;
-        ordered = std::clamp(ordered, static_cast<int64_t>(std::numeric_limits<int32_t>::min()) + 1, static_cast<int64_t>(std::numeric_limits<int32_t>::max()));
-        const auto bits =
-            ordered < 0 ? static_cast<int32_t>(static_cast<int64_t>(std::numeric_limits<int32_t>::min()) - ordered) : static_cast<int32_t>(ordered);
+        ordered =
+            std::clamp(ordered, -static_cast<int64_t>(std::numeric_limits<int32_t>::max()) - 1, static_cast<int64_t>(std::numeric_limits<int32_t>::max()));
+        const auto bits = ordered < 0 ? static_cast<int32_t>(static_cast<uint32_t>(-(ordered + 1)) | 0x80000000u) : static_cast<int32_t>(ordered);
         float result;
         std::memcpy(&result, &bits, sizeof(result));
         return result;
@@ -2152,27 +2373,27 @@ namespace
         return candidates;
     }
 
-    // Choose angles and modelscale that the loader turns back into exactly
-    // the axis stored in the zone, so that dumping and linking again does not
-    // drift. The derived values are tried first, then nearby and equivalent
-    // ones. The first axis row only depends on pitch and yaw, so roll is only
-    // searched for pitch and yaw pairs that already match it.
-    [[nodiscard]] StaticModelEntityValues FindStaticModelEntityValues(const cStaticModel_s& staticModel)
+    [[nodiscard]] StaticModelEntityValues FindStaticModelEntityValues(const cStaticModel_s& staticModel, const GfxStaticModelDrawInst* drawInst)
     {
-        const StaticModelEntityValues derived{StaticModelAngles(staticModel), StaticModelScale(staticModel)};
+        const auto error = [&staticModel, drawInst](const std::array<float, 3>& angles, const float reloadedScale, const bool wholeAxis)
+        {
+            return StaticModelAxisError(staticModel, angles, reloadedScale, 0u, wholeAxis ? 2u : 0u)
+                   + StaticModelPlacementError(drawInst, angles, reloadedScale, wholeAxis);
+        };
+
+        const StaticModelEntityValues derived{StaticModelAngles(staticModel), drawInst ? drawInst->placement.scale : StaticModelScale(staticModel)};
         auto best = derived;
-        auto bestError = StaticModelAxisError(staticModel, derived.angles, ReloadedScale(derived.scale), 0u, 2u);
+        auto bestError = error(derived.angles, ReloadedScale(derived.scale), true);
         if (bestError == 0u)
             return best;
 
         std::array<float, 4> refined{derived.angles[0], derived.angles[1], derived.angles[2], derived.scale};
-        const auto refinedError =
-            RefineFloats(refined,
-                         bestError,
-                         [&staticModel](const std::array<float, 4>& values)
-                         {
-                             return StaticModelAxisError(staticModel, {values[0], values[1], values[2]}, ReloadedScale(values[3]), 0u, 2u);
-                         });
+        const auto refinedError = RefineFloats(refined,
+                                               bestError,
+                                               [&error](const std::array<float, 4>& values)
+                                               {
+                                                   return error({values[0], values[1], values[2]}, ReloadedScale(values[3]), true);
+                                               });
         if (refinedError == 0u)
             return {
                 {refined[0], refined[1], refined[2]},
@@ -2192,20 +2413,20 @@ namespace
             {
                 for (const auto yaw : yaws)
                 {
-                    if (StaticModelAxisError(staticModel, {pitch, yaw, derived.angles[2]}, reloadedScale, 0u, 0u) != 0u)
+                    if (error({pitch, yaw, derived.angles[2]}, reloadedScale, false) != 0u)
                         continue;
 
                     for (const auto roll : rolls)
                     {
-                        const auto error = StaticModelAxisError(staticModel, {pitch, yaw, roll}, reloadedScale, 0u, 2u);
-                        if (error < bestError)
+                        const auto candidateError = error({pitch, yaw, roll}, reloadedScale, true);
+                        if (candidateError < bestError)
                         {
-                            bestError = error;
+                            bestError = candidateError;
                             best = {
                                 {pitch, yaw, roll},
                                 scale
                             };
-                            if (error == 0u)
+                            if (candidateError == 0u)
                                 return best;
                         }
                     }
@@ -2495,7 +2716,10 @@ namespace
         if (!modelName || !*modelName)
             return;
 
-        const auto [angles, scale] = FindStaticModelEntityValues(staticModel);
+        const auto* drawInst = world && world->dpvs.smodelDrawInsts && staticModelIndex < PositiveCount(world->dpvs.smodelCount)
+                                   ? &world->dpvs.smodelDrawInsts[staticModelIndex]
+                                   : nullptr;
+        const auto [angles, scale] = FindStaticModelEntityValues(staticModel, drawInst);
         out += "{\n";
         out += std::format("\"modelscale\" \"{}\"\n", FormatFloat(scale));
         out += std::format(
@@ -2839,6 +3063,177 @@ namespace
 
 namespace map_d3dbsp
 {
+    template<typename Matches> std::vector<std::string> FindSunDvarTexts(const double center, const Matches& matches, const size_t limit)
+    {
+        std::vector<std::string> result;
+        if (center == 0.0 && matches(0.0f))
+            result.emplace_back("0");
+
+        const auto exponent = static_cast<int>(std::floor(std::log10(std::abs(center != 0.0 ? center : 1.0))));
+        for (auto precision = 1; precision <= 9 && result.size() < limit; precision++)
+        {
+            const auto decimals = std::max(0, precision - 1 - exponent);
+            const auto unit = std::pow(10.0, exponent - precision + 1);
+            const auto rounded = std::round(center / unit);
+            for (auto step = 0; step <= 40 && result.size() < limit; step++)
+            {
+                for (const auto direction : {1, -1})
+                {
+                    if (step == 0 && direction < 0)
+                        continue;
+
+                    auto text = std::format("{:.{}f}", (rounded + direction * step) * unit, decimals);
+                    if (matches(sun::ParseFloat(text)) && std::ranges::find(result, text) == result.end())
+                        result.emplace_back(std::move(text));
+                }
+            }
+        }
+
+        return result;
+    }
+
+    template<typename Matches> std::string FindSunDvarText(const double center, const Matches& matches)
+    {
+        if (center == 0.0 && matches(0.0f))
+            return "0";
+
+        const auto exponent = static_cast<int>(std::floor(std::log10(std::abs(center != 0.0 ? center : 1.0))));
+        for (auto precision = 1; precision <= 9; precision++)
+        {
+            const auto decimals = std::max(0, precision - 1 - exponent);
+            const auto unit = std::pow(10.0, exponent - precision + 1);
+            const auto rounded = std::round(center / unit);
+            for (auto step = 0; step <= 40; step++)
+            {
+                for (const auto direction : {1, -1})
+                {
+                    if (step == 0 && direction < 0)
+                        continue;
+
+                    auto text = std::format("{:.{}f}", (rounded + direction * step) * unit, decimals);
+                    if (matches(sun::ParseFloat(text)))
+                        return text;
+                }
+            }
+        }
+
+        return std::format("{:.9g}", center);
+    }
+
+    std::string AssetName(const char* name)
+    {
+        return name && name[0] == ',' ? std::string(&name[1]) : std::string(name ? name : "");
+    }
+
+    void DumpSunFile(AssetDumpingContext& context, const GfxWorld& world)
+    {
+        const auto& flare = world.sun;
+        if (!flare.hasValidData)
+            return;
+
+        const auto assetFile = context.OpenAssetFile(sun::GetFileNameForWorld(world.name));
+        if (!assetFile)
+            return;
+
+        auto& stream = *assetFile;
+        const auto writeDvar = [&stream](const char* name, const std::string& value)
+        {
+            stream << name << " \"" << value << "\"\n";
+        };
+        const auto writeValue = [&writeDvar](const char* name, const float value)
+        {
+            writeDvar(name,
+                      FindSunDvarText(value,
+                                      [value](const float parsed)
+                                      {
+                                          return parsed == value;
+                                      }));
+        };
+        const auto writeSize = [&writeDvar](const char* name, const float halfSize)
+        {
+            writeDvar(name,
+                      FindSunDvarText(static_cast<double>(halfSize) * 2.0,
+                                      [halfSize](const float parsed)
+                                      {
+                                          return sun::HalfSize(parsed) == halfSize;
+                                      }));
+        };
+        const auto writeAngle = [&writeDvar](const char* name, const float dot)
+        {
+            writeDvar(name,
+                      FindSunDvarText(std::acos(std::clamp(static_cast<double>(dot), -1.0, 1.0)) / 0.01745329238474369,
+                                      [dot](const float parsed)
+                                      {
+                                          return sun::AngleToDot(parsed) == dot;
+                                      }));
+        };
+        const auto writeTime = [&writeDvar](const char* name, const int milliseconds)
+        {
+            writeDvar(name,
+                      FindSunDvarText(static_cast<double>(milliseconds) / 1000.0,
+                                      [milliseconds](const float parsed)
+                                      {
+                                          return sun::SecondsToMilliseconds(parsed) == milliseconds;
+                                      }));
+        };
+
+        writeDvar(sun::DVAR_SPRITE_SHADER, flare.spriteMaterial ? AssetName(flare.spriteMaterial->info.name) : "");
+        writeValue(sun::DVAR_SPRITE_SIZE, flare.spriteSize);
+        writeDvar(sun::DVAR_FLARE_SHADER, flare.flareMaterial ? AssetName(flare.flareMaterial->info.name) : "");
+        writeSize(sun::DVAR_FLARE_MIN_SIZE, flare.flareMinSize);
+        writeAngle(sun::DVAR_FLARE_MIN_ANGLE, flare.flareMinDot);
+        writeSize(sun::DVAR_FLARE_MAX_SIZE, flare.flareMaxSize);
+        writeAngle(sun::DVAR_FLARE_MAX_ANGLE, flare.flareMaxDot);
+        writeValue(sun::DVAR_FLARE_MAX_ALPHA, flare.flareMaxAlpha);
+        writeTime(sun::DVAR_FLARE_FADE_IN, flare.flareFadeInTime);
+        writeTime(sun::DVAR_FLARE_FADE_OUT, flare.flareFadeOutTime);
+        writeAngle(sun::DVAR_BLIND_MIN_ANGLE, flare.blindMinDot);
+        writeAngle(sun::DVAR_BLIND_MAX_ANGLE, flare.blindMaxDot);
+        writeValue(sun::DVAR_BLIND_MAX_DARKEN, flare.blindMaxDarken);
+        writeTime(sun::DVAR_BLIND_FADE_IN, flare.blindFadeInTime);
+        writeTime(sun::DVAR_BLIND_FADE_OUT, flare.blindFadeOutTime);
+        writeAngle(sun::DVAR_GLARE_MIN_ANGLE, flare.glareMinDot);
+        writeAngle(sun::DVAR_GLARE_MAX_ANGLE, flare.glareMaxDot);
+        writeValue(sun::DVAR_GLARE_MAX_LIGHTEN, flare.glareMaxLighten);
+        writeTime(sun::DVAR_GLARE_FADE_IN, flare.glareFadeInTime);
+        writeTime(sun::DVAR_GLARE_FADE_OUT, flare.glareFadeOutTime);
+
+        // The flare has the direction of the sun effect, so we look for a
+        // pitch that gives its height, and then a yaw that gives the rest.
+        const auto& forward = flare.sunFxPosition;
+        const auto pitches = FindSunDvarTexts(
+            -std::asin(std::clamp(static_cast<double>(forward[2]), -1.0, 1.0)) / 0.01745329238474369,
+            [&forward](const float pitch)
+            {
+                return sun::AnglesToForward(pitch, 0.0f)[2] == forward[2];
+            },
+            32u);
+        const auto yawCenter = std::atan2(static_cast<double>(forward[1]), static_cast<double>(forward[0])) / 0.01745329238474369;
+        std::string position;
+        for (const auto& pitchText : pitches)
+        {
+            const auto pitch = sun::ParseFloat(pitchText);
+            const auto yaws = FindSunDvarTexts(
+                yawCenter,
+                [pitch, &forward](const float yaw)
+                {
+                    const auto candidate = sun::AnglesToForward(pitch, yaw);
+                    return candidate[0] == forward[0] && candidate[1] == forward[1];
+                },
+                1u);
+            if (!yaws.empty())
+            {
+                position = std::format("{} {} 0", pitchText, yaws.front());
+                break;
+            }
+        }
+
+        if (position.empty())
+            con::warn("Could not find the angles of the sun effect of \"{}\"", world.name);
+        else
+            writeDvar(sun::DVAR_FX_POSITION, position);
+    }
+
     void DumperIW3::DumpAsset(AssetDumpingContext& context, const XAssetInfo<GfxWorld>& asset)
     {
         const auto* world = asset.Asset();
@@ -2850,7 +3245,6 @@ namespace map_d3dbsp
         const auto* comWorld = comWorldInfo ? comWorldInfo->Asset() : nullptr;
         const auto* mapEnts = mapEntsInfo ? mapEntsInfo->Asset() : nullptr;
         const auto* gameWorldSp = gameWorldSpInfo ? gameWorldSpInfo->Asset() : nullptr;
-
         // A raw d3dbsp is reconstructed from several loaded map assets. GfxWorld
         // alone does not contain enough data.
         assert(world);
@@ -2877,7 +3271,7 @@ namespace map_d3dbsp
         AddLump(lumps, LUMP_BRUSHEDGES, BuildBrushEdges(*clipMap));
         AddLump(lumps, LUMP_BRUSHES, BuildBrushHeaders(*clipMap));
         AddLump(lumps, LUMP_NODES, BuildClipNodes(*clipMap, *world));
-        AddLump(lumps, LUMP_LEAFS, BuildClipLeafs(*clipMap));
+        AddLump(lumps, LUMP_LEAFS, BuildClipLeafs(*clipMap, world));
         AddLump(lumps, LUMP_LEAFBRUSHES, BuildLeafBrushes(*clipMap));
         AddLump(lumps, LUMP_COLLISIONVERTS, BuildCollisionVerts(*clipMap));
         AddLump(lumps, LUMP_COLLISIONTRIS, BuildCollisionTriIndices(*clipMap));
@@ -2894,15 +3288,29 @@ namespace map_d3dbsp
         AddLump(lumps, LUMP_LAYERED_TRI_SOUPS, BuildSurfaces(clipMap, *world, surfaceLightmapRemaps));
         AddLump(lumps, LUMP_LAYERED_VERTS, BuildVertices(*world, vertexLightmapRemaps));
         AddLump(lumps, LUMP_LAYERED_INDICES, BuildIndices(*world));
+        const auto rawAabbTrees = BuildRawWorldAabbTrees(*world);
         if (CanReuseAabbSurfaceRangesForLegacyLump(*world))
-            AddLump(lumps, LUMP_LAYERED_AABBTREES, BuildAabbSurfaceRanges(*world));
-        AddLump(lumps, LUMP_CELLS, BuildCellHeader(*world));
+            AddLump(lumps, LUMP_LAYERED_AABBTREES, BuildAabbTrees(rawAabbTrees));
+        AddLump(lumps, LUMP_CELLS, BuildCells(*world, rawAabbTrees));
+        AddLump(lumps, LUMP_PORTALS, BuildPortals(clipMap, *world));
+        AddLump(lumps, LUMP_PORTALVERTS, BuildPortalVerts(*world));
         AddLump(lumps, LUMP_MODELS, BuildBrushModels(clipMap, *world));
         AddLump(lumps, LUMP_SIMPLE_TRI_SOUPS, BuildSurfaces(clipMap, *world, surfaceLightmapRemaps));
         AddLump(lumps, LUMP_SIMPLE_VERTS, BuildVertices(*world, vertexLightmapRemaps));
         AddLump(lumps, LUMP_SIMPLE_INDICES, BuildIndices(*world));
-        AddLump(lumps, LUMP_SIMPLE_AABBTREES, BuildAabbSurfaceRanges(*world));
+        AddLump(lumps, LUMP_SIMPLE_AABBTREES, BuildAabbTrees(rawAabbTrees));
         AddLump(lumps, LUMP_REFLECTION_PROBES, BuildReflectionProbeRecords(*world));
+
+        // Keep the vertex layer data even when it's only the 4 bytes linker_pc
+        // puts there for the unlayered geometry. It copies them from a stack
+        // variable it never sets, so they're whatever was left there, and
+        // the loader can only reproduce them from here.
+        //
+        if (world->vld.data && world->vertexLayerDataSize > 0u)
+        {
+            const auto* data = reinterpret_cast<const std::byte*>(world->vld.data);
+            AddLump(lumps, LUMP_VERTEX_LAYER_DATA, std::vector(data, data + world->vertexLayerDataSize));
+        }
 
         AddLump(lumps, LUMP_ENTITIES, BuildEntities(*mapEnts, clipMap, world));
         AddLump(lumps, LUMP_PRIMARY_LIGHTS, BuildPrimaryLights(*comWorld));
@@ -2917,5 +3325,7 @@ namespace map_d3dbsp
         const auto assetFile = context.OpenAssetFile(asset.m_name);
         if (assetFile)
             WriteBsp(*assetFile, std::move(lumps));
+
+        DumpSunFile(context, *world);
     }
 } // namespace map_d3dbsp
