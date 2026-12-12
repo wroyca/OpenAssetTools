@@ -223,6 +223,17 @@ namespace
             }
             m_registration.AddDependency(imageAsset);
 
+#ifdef FEATURE_IW3
+            // The game's zones give each image the semantic of the materials
+            // using it, and only load the pixels of 2D images up front.
+            if (!imageAsset->IsReference())
+            {
+                auto* image = imageAsset->Asset();
+                image->semantic = static_cast<char>(jTexture.semantic);
+                image->delayLoadPixels = jTexture.semantic != TS_2D;
+            }
+#endif
+
 #ifdef HAS_WATER
             if (jTexture.water)
             {

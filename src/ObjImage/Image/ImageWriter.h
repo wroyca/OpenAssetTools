@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Image/IwiTypes.h"
 #include "Image/Texture.h"
 
 #include <ostream>
@@ -20,5 +21,10 @@ namespace image
         virtual bool SupportsImageFormat(const ImageFormat* imageFormat) = 0;
         virtual std::string GetFileExtension() = 0;
         virtual void DumpImage(std::ostream& stream, const Texture* texture) = 0;
+
+        virtual void DumpImage(std::ostream& stream, const Texture* texture, const CommonIwiMetaData& meta)
+        {
+            DumpImage(stream, texture);
+        }
     };
 } // namespace image

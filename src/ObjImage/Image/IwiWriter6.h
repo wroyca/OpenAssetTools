@@ -26,5 +26,6 @@ namespace image::iwi6
         bool SupportsImageFormat(const ImageFormat* imageFormat) override;
         std::string GetFileExtension() override;
         void DumpImage(std::ostream& stream, const Texture* texture) override;
+        void DumpImage(std::ostream& stream, const Texture* texture, const CommonIwiMetaData& meta) override;
     };
 } // namespace image::iwi6
