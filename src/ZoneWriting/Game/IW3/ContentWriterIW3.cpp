@@ -312,12 +312,20 @@ void ContentWriter::WriteContent(ZoneOutputStream& stream)
     varScriptStringListWritten = varXAssetListWritten.AtOffset(0);
     WriteScriptStringList(false);
 
-    // The linker keeps the strings of the assets in a pool, which makes
-    // equal strings the same string, and so writes each of them once. The
-    // script strings aren't part of that pool: an asset string equal to one
-    // of them is still written again.
-    //
     m_stream->ShareStringsByValue();
+
+    const auto allowPointersPastEnd = [this](const clipMap_t& clipMap)
+    {
+        if (clipMap.borders)
+            m_stream->AllowPointerPastEnd(clipMap.borders);
+        if (clipMap.brushEdges)
+            m_stream->AllowPointerPastEnd(clipMap.brushEdges, clipMap.numBrushSides > 0u ? static_cast<const void*>(clipMap.brushsides) : clipMap.brushes);
+    };
+
+    for (const auto* clipMap : m_zone.m_pools.PoolAssets<AssetClipMap>())
+        allowPointersPastEnd(*clipMap->Asset());
+    for (const auto* clipMap : m_zone.m_pools.PoolAssets<AssetClipMapPvs>())
+        allowPointersPastEnd(*clipMap->Asset());
 
     if (varXAssetList->assets != nullptr)
     {

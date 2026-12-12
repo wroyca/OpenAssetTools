@@ -266,6 +266,28 @@ namespace
                 }
             }
 
+            if (m_past_end_arrays.empty())
+                return true;
+
+            for (const auto& entry : foundEntriesForType->second)
+            {
+                const auto pastEndArray = m_past_end_arrays.find(entry.m_start_ptr);
+                if (ptr == entry.m_end_ptr && pastEndArray != m_past_end_arrays.end())
+                {
+                    const auto entryCount = (reinterpret_cast<uintptr_t>(ptr) - reinterpret_cast<uintptr_t>(entry.m_start_ptr)) / entry.m_entry_size;
+                    auto finalZonePointer = entry.m_start_zone_ptr + entryCount * entry.m_block_size;
+                    if (const auto* following = FindEntryOfAnyType(pastEndArray->second))
+                        finalZonePointer = following->m_start_zone_ptr;
+
+                    auto* writtenPtrOffset = outputOffset.Offset();
+
+                    for (auto i = 0u; i < m_pointer_byte_count; i++)
+                        static_cast<char*>(writtenPtrOffset)[i] = reinterpret_cast<const char*>(&finalZonePointer)[i];
+
+                    return false;
+                }
+            }
+
             return true;
         }
 
@@ -297,6 +319,28 @@ namespace
         void ShareStringsByValue() override
         {
             m_share_strings_by_value = true;
+        }
+
+        void AllowPointerPastEnd(const void* arrayStart, const void* followingArrayStart) override
+        {
+            m_past_end_arrays.emplace(arrayStart, followingArrayStart);
+        }
+
+        [[nodiscard]] const ReusableEntry* FindEntryOfAnyType(const void* startPtr) const
+        {
+            if (!startPtr)
+                return nullptr;
+
+            for (const auto& [type, entries] : m_reusable_entries)
+            {
+                for (const auto& entry : entries)
+                {
+                    if (entry.m_start_ptr == startPtr)
+                        return &entry;
+                }
+            }
+
+            return nullptr;
         }
 
         bool ReusableShouldWriteString(const char* str, const ZoneOutputOffset outputOffset) override
@@ -420,6 +464,7 @@ namespace
         void* m_pending_pointer_location = nullptr;
 
         std::unordered_map<std::type_index, std::vector<ReusableEntry>> m_reusable_entries;
+        std::unordered_map<const void*, const void*> m_past_end_arrays;
     };
 } // namespace
 
