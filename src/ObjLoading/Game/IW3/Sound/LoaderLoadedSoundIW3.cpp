@@ -48,14 +48,21 @@ namespace
 
             auto& info = loadedSound->sound.info;
             info.format = static_cast<int>(format.wFormatTag);
-            info.data_ptr = nullptr;
+            info.data_ptr = 0u;
             info.data_len = static_cast<unsigned>(wav->m_data.size());
             info.rate = format.nSamplesPerSec;
             info.bits = format.wBitsPerSample;
             info.channels = format.nChannels;
             info.samples = info.data_len / (format.wBitsPerSample / 8u);
             info.block_size = format.nChannels * (format.wBitsPerSample / 8u);
-            info.initial_ptr = nullptr;
+            info.initial_ptr = 0u;
+
+            if (const auto zoneChunk = wav->m_other_chunks.find(WAV_CHUNK_ID_ZONE);
+                zoneChunk != wav->m_other_chunks.end() && zoneChunk->second.size() >= sizeof(info.data_ptr) + sizeof(info.initial_ptr))
+            {
+                std::memcpy(&info.data_ptr, zoneChunk->second.data(), sizeof(info.data_ptr));
+                std::memcpy(&info.initial_ptr, zoneChunk->second.data() + sizeof(info.data_ptr), sizeof(info.initial_ptr));
+            }
 
             loadedSound->sound.data = m_memory.Alloc<char>(wav->m_data.size());
             std::memcpy(loadedSound->sound.data, wav->m_data.data(), wav->m_data.size());

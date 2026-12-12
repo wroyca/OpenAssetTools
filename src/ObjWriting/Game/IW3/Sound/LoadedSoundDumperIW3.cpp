@@ -4,7 +4,10 @@
 #include "Sound/WavWriter.h"
 #include "Utils/Logging/Log.h"
 
+#include <cstring>
 #include <format>
+#include <utility>
+#include <vector>
 
 using namespace IW3;
 
@@ -18,7 +21,17 @@ namespace
                                    .samplesPerSec = static_cast<unsigned>(asset->sound.info.rate),
                                    .bitsPerSample = static_cast<unsigned>(asset->sound.info.bits)};
 
-        writer.WritePcmHeader(metaData, asset->sound.info.data_len);
+        std::vector<std::pair<uint32_t, std::vector<uint8_t>>> extraChunks;
+        const auto& info = asset->sound.info;
+        if (info.data_ptr || info.initial_ptr)
+        {
+            std::vector<uint8_t> zoneData(sizeof(info.data_ptr) + sizeof(info.initial_ptr));
+            std::memcpy(zoneData.data(), &info.data_ptr, sizeof(info.data_ptr));
+            std::memcpy(zoneData.data() + sizeof(info.data_ptr), &info.initial_ptr, sizeof(info.initial_ptr));
+            extraChunks.emplace_back(WAV_CHUNK_ID_ZONE, std::move(zoneData));
+        }
+
+        writer.WritePcmHeader(metaData, asset->sound.info.data_len, extraChunks);
         writer.WritePcmData(asset->sound.data, asset->sound.info.data_len);
     }
 } // namespace

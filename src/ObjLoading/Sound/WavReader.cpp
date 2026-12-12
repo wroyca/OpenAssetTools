@@ -63,8 +63,11 @@ namespace wav
             }
             else
             {
-                // Chunks are padded to an even size.
-                stream.ignore(chunk.chunkSize + (chunk.chunkSize & 1u));
+                auto& data = sound.m_other_chunks[chunk.chunkID];
+                data.resize(chunk.chunkSize);
+                stream.read(reinterpret_cast<char*>(data.data()), chunk.chunkSize);
+
+                stream.ignore(chunk.chunkSize & 1u);
             }
         }
 

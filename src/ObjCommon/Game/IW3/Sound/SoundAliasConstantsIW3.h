@@ -54,6 +54,8 @@ namespace IW3
         "envelop_max",
         "envelop percentage",
         "conversion",
+        "slave percentage",
+        "own file",
     };
 
     inline constexpr const char* SPEAKER_MAP_SOURCE_NAMES[]{

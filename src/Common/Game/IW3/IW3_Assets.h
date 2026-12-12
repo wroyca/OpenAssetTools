@@ -1625,14 +1625,14 @@ namespace IW3
     struct AILSOUNDINFO
     {
         int format;
-        const void* data_ptr;
+        unsigned int data_ptr;
         unsigned int data_len;
         unsigned int rate;
         int bits;
         int channels;
         unsigned int samples;
         unsigned int block_size;
-        const void* initial_ptr;
+        unsigned int initial_ptr;
     };
 
     struct MssSound

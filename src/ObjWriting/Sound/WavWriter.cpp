@@ -5,10 +5,16 @@ WavWriter::WavWriter(std::ostream& stream)
 {
 }
 
-void WavWriter::WritePcmHeader(const WavMetaData& metaData, const size_t dataLen) const
+void WavWriter::WritePcmHeader(const WavMetaData& metaData,
+                               const size_t dataLen,
+                               const std::vector<std::pair<uint32_t, std::vector<uint8_t>>>& extraChunks) const
 {
-    const auto riffMasterChunkSize =
-        static_cast<uint32_t>(sizeof(WAV_WAVE_ID) + sizeof(WavChunkHeader) + sizeof(WavFormatChunkPcm) + sizeof(WavChunkHeader) + dataLen + (dataLen & 1u));
+    auto extraChunksSize = 0uz;
+    for (const auto& [chunkId, chunkData] : extraChunks)
+        extraChunksSize += sizeof(WavChunkHeader) + chunkData.size() + (chunkData.size() & 1u);
+
+    const auto riffMasterChunkSize = static_cast<uint32_t>(sizeof(WAV_WAVE_ID) + sizeof(WavChunkHeader) + sizeof(WavFormatChunkPcm) + extraChunksSize
+                                                           + sizeof(WavChunkHeader) + dataLen + (dataLen & 1u));
 
     m_stream.write(reinterpret_cast<const char*>(&WAV_CHUNK_ID_RIFF), sizeof(WAV_CHUNK_ID_RIFF));
     m_stream.write(reinterpret_cast<const char*>(&riffMasterChunkSize), sizeof(riffMasterChunkSize));
@@ -26,6 +32,15 @@ void WavWriter::WritePcmHeader(const WavMetaData& metaData, const size_t dataLen
         .wBitsPerSample = static_cast<uint16_t>(metaData.bitsPerSample),
     };
     m_stream.write(reinterpret_cast<const char*>(&formatChunk), sizeof(formatChunk));
+
+    for (const auto& [chunkId, chunkData] : extraChunks)
+    {
+        const WavChunkHeader chunkHeader{.chunkID = chunkId, .chunkSize = static_cast<uint32_t>(chunkData.size())};
+        m_stream.write(reinterpret_cast<const char*>(&chunkHeader), sizeof(chunkHeader));
+        m_stream.write(reinterpret_cast<const char*>(chunkData.data()), static_cast<std::streamsize>(chunkData.size()));
+        if (chunkData.size() & 1u)
+            m_stream.put('\0');
+    }
 
     const WavChunkHeader dataChunkHeader{.chunkID = WAV_CHUNK_ID_DATA, .chunkSize = static_cast<uint32_t>(dataLen)};
     m_stream.write(reinterpret_cast<const char*>(&dataChunkHeader), sizeof(dataChunkHeader));
