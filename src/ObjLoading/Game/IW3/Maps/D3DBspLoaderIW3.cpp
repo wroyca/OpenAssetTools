@@ -873,7 +873,7 @@ namespace
                                                  const size_t dataSize)
     {
         auto* loadDef = static_cast<GfxImageLoadDef*>(memory.AllocRaw(offsetof(GfxImageLoadDef, data) + dataSize));
-        loadDef->levelCount = (flags & image::iwi6::IMG_FLAG_CUBEMAP) != 0 ? static_cast<char>(REFLECTION_PROBE_MIP_COUNT) : 1;
+        loadDef->levelCount = (flags & image::iwi6::IMG_FLAG_NOMIPMAPS) != 0 ? 1 : 0;
         loadDef->flags = flags;
         loadDef->dimensions[0] = width;
         loadDef->dimensions[1] = height;
@@ -902,13 +902,13 @@ namespace
         auto* image = AllocZeroed<GfxImage>(memory);
         image->name = memory.Dup(name.c_str());
         image->mapType = mapType;
-        image->noPicmip = true;
         image->semantic = static_cast<char>(semantic);
         image->category = static_cast<char>(category);
         image->width = width;
         image->height = height;
         image->depth = depth;
         image->delayLoadPixels = true;
+        image->cardMemory.platform[1] = static_cast<int>(dataSize);
         image->texture.loadDef = CreateLoadDef(memory, width, height, depth, format, loadFlags, data, dataSize);
         return image;
     }
@@ -3634,7 +3634,7 @@ namespace
         auto* image = CreateGeneratedImage(memory,
                                            "*reflection_probe0",
                                            MAPTYPE_CUBE,
-                                           TS_COLOR_MAP,
+                                           TS_FUNCTION,
                                            IMG_CATEGORY_AUTO_GENERATED,
                                            REFLECTION_PROBE_SIZE,
                                            REFLECTION_PROBE_SIZE,
@@ -3698,7 +3698,7 @@ namespace
             auto* image = CreateGeneratedImage(memory,
                                                imageName,
                                                MAPTYPE_CUBE,
-                                               TS_COLOR_MAP,
+                                               TS_FUNCTION,
                                                IMG_CATEGORY_AUTO_GENERATED,
                                                REFLECTION_PROBE_SIZE,
                                                REFLECTION_PROBE_SIZE,

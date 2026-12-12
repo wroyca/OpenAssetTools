@@ -51,6 +51,13 @@ namespace
 
             lightDef->attenuation.image = imageDependency->Asset();
 
+            // The game's zones give attenuation images the function semantic.
+            if (!imageDependency->IsReference())
+            {
+                lightDef->attenuation.image->semantic = TS_FUNCTION;
+                lightDef->attenuation.image->delayLoadPixels = true;
+            }
+
             context.GetZoneAssetCreationState<LightDefAssetCreationState>().SetLightDefLookupStart(lightDef, context);
 
             return AssetCreationResult::Success(context.AddAsset(std::move(registration)));

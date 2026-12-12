@@ -42,7 +42,9 @@
 
 #set COMMON_HEADER "\"Game/" + GAME + "/Common" + GAME + ".h\""
 #include COMMON_HEADER
+#include "Image/ImageFormat.h"
 #include "Image/ImageLoaderCommon.h"
+#include "Image/IwiTypes.h"
 #include "Utils/Logging/Log.h"
 
 #include <cstring>
@@ -113,6 +115,38 @@ namespace
             }
 
             image->texture.loadDef = m_memory.Alloc<GfxImageLoadDef>();
+
+#ifdef FEATURE_IW3
+            // The pixels stay in the file, but the game's zones describe them
+            // anyway: the format the game uploads them in, which for 24-bit
+            // images is 32-bit, and the memory that takes.
+            const auto* cardFormat = texture->GetFormat()->GetId() == ImageFormatId::B8_G8_R8 ? &format::B8_G8_R8_X8 : texture->GetFormat();
+            const auto mipCount = texture->HasMipMaps() ? texture->GetMipMapCount() : 1;
+            auto cardSize = 0uz;
+            for (auto mipLevel = 0; mipLevel < mipCount; mipLevel++)
+            {
+                cardSize += cardFormat->GetSizeOfMipLevel(static_cast<unsigned>(mipLevel), texture->GetWidth(), texture->GetHeight(), texture->GetDepth())
+                            * texture->GetFaceCount();
+            }
+
+            image->category = IMG_CATEGORY_LOAD_FROM_FILE;
+            image->cardMemory.platform[0] = 0;
+            image->cardMemory.platform[1] = static_cast<int>(cardSize);
+
+            auto* loadDef = image->texture.loadDef;
+            loadDef->format = static_cast<int>(cardFormat->GetD3DFormat());
+            loadDef->dimensions[0] = image->width;
+            loadDef->dimensions[1] = image->height;
+            loadDef->dimensions[2] = image->depth;
+            loadDef->levelCount = texture->HasMipMaps() ? 0 : 1;
+            loadDef->flags = 0;
+            if (!texture->HasMipMaps())
+                loadDef->flags |= iwi6::IMG_FLAG_NOMIPMAPS;
+            if (texture->GetTextureType() == TextureType::T_CUBE)
+                loadDef->flags |= iwi6::IMG_FLAG_CUBEMAP;
+            if (texture->GetTextureType() == TextureType::T_3D)
+                loadDef->flags |= iwi6::IMG_FLAG_VOLMAP;
+#endif
 
             return AssetCreationResult::Success(context.AddAsset<AssetImage>(assetName, image));
         }

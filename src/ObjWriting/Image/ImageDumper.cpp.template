@@ -135,6 +135,8 @@ namespace image
             return;
 
         auto& stream = *assetFile;
-        m_writer->DumpImage(stream, texture.get());
+        CommonIwiMetaData meta{};
+        meta.m_no_picmip = image->noPicmip;
+        m_writer->DumpImage(stream, texture.get(), meta);
     }
 } // namespace image
