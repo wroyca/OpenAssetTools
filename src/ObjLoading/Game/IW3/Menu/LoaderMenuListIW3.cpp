@@ -8,6 +8,9 @@
 #include "Utils/Logging/Log.h"
 
 #include <deque>
+#include <filesystem>
+
+namespace fs = std::filesystem;
 
 using namespace IW3;
 
@@ -97,7 +100,7 @@ namespace
                                    AssetRegistration<AssetMenuList>& registration) const
         {
             const auto alreadyLoadedMenuFile = conversionState.m_menus_by_filename.find(menuFilePath);
-            if (alreadyLoadedMenuFile != conversionState.m_menus_by_filename.end())
+            if (alreadyLoadedMenuFile != conversionState.m_menus_by_filename.end() && !alreadyLoadedMenuFile->second.empty())
             {
                 con::debug("Already loaded \"{}\", skipping", menuFilePath);
                 for (auto* menu : alreadyLoadedMenuFile->second)
@@ -108,11 +111,20 @@ namespace
                 return true;
             }
 
-            const auto file = m_search_path.Open(menuFilePath);
+            const auto file = alreadyLoadedMenuFile == conversionState.m_menus_by_filename.end() ? m_search_path.Open(menuFilePath) : SearchPathOpenFile();
             if (!file.IsOpen())
             {
-                con::error("Could not open menu file \"{}\"", menuFilePath);
-                return false;
+                const auto menuName = fs::path(menuFilePath).stem().string();
+                auto* menu = context.LoadDependency<AssetMenu>(menuName);
+                if (!menu)
+                {
+                    con::error("Could not open menu file \"{}\"", menuFilePath);
+                    return false;
+                }
+
+                menus.emplace_back(menu->Asset());
+                registration.AddDependency(menu);
+                return true;
             }
 
             const auto menuFileResult = ParseMenuFile(*file.m_stream, menuFilePath, zoneState);
