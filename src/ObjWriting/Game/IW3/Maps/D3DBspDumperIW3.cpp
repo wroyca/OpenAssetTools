@@ -18,6 +18,7 @@
 #include <limits>
 #include <optional>
 #include <ostream>
+#include <set>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -800,15 +801,229 @@ namespace
         return true;
     }
 
-    // linker_pc partitions each leaf's raw brush range in place, and which
-    // split wins a tie depends on the raw order. Writing the partitioned
-    // runtime order back can therefore build a different tree on the next
-    // link. Choose a raw order that builds the same tree and order again.
+    bool CollectLeafBrushOrderConstraints_r(const clipMap_t& clipMap,
+                                            const size_t nodeIndex,
+                                            const float (&mins)[3],
+                                            const float (&maxs)[3],
+                                            std::vector<std::vector<LeafBrush>>& chains,
+                                            std::vector<std::pair<std::vector<LeafBrush>, std::vector<LeafBrush>>>& splits,
+                                            const size_t depth = 0uz)
+    {
+        if (nodeIndex >= clipMap.leafbrushNodesCount || depth > clipMap.leafbrushNodesCount)
+            return false;
+
+        const auto& node = clipMap.leafbrushNodes[nodeIndex];
+        if (node.leafBrushCount > 0)
+        {
+            chains.emplace_back(node.data.leaf.brushes, node.data.leaf.brushes + node.leafBrushCount);
+            return true;
+        }
+
+        std::vector<LeafBrush> subtree;
+        if (!CollectLeafBrushSubtree_r(clipMap, nodeIndex, subtree, depth))
+            return false;
+
+        const auto count = static_cast<int>(subtree.size());
+        auto bestScore = 0.0f;
+        auto bestAxis = -1;
+        for (auto axis = 0; axis < 3; axis++)
+        {
+            for (const auto brushIndex : subtree)
+            {
+                for (const auto bound : {clipMap.brushes[brushIndex].mins[axis], clipMap.brushes[brushIndex].maxs[axis]})
+                {
+                    auto dist = bound;
+                    const auto score = d3dbsp::LeafBrushPartitionScore(clipMap, subtree.data(), count, axis, mins, maxs, dist);
+                    if (bestScore < score)
+                    {
+                        bestScore = score;
+                        bestAxis = axis;
+                    }
+                }
+            }
+        }
+
+        if (bestAxis != static_cast<int>(node.axis))
+            return false;
+
+        std::vector<LeafBrush> good;
+        std::vector<LeafBrush> bad;
+        for (const auto brushIndex : subtree)
+        {
+            for (const auto bound : {clipMap.brushes[brushIndex].mins[bestAxis], clipMap.brushes[brushIndex].maxs[bestAxis]})
+            {
+                auto dist = bound;
+                if (d3dbsp::LeafBrushPartitionScore(clipMap, subtree.data(), count, bestAxis, mins, maxs, dist) != bestScore)
+                    continue;
+
+                (dist == node.data.children.dist ? good : bad).emplace_back(brushIndex);
+                break;
+            }
+        }
+
+        if (good.empty())
+            return false;
+
+        if (!bad.empty())
+            splits.emplace_back(std::move(good), std::move(bad));
+
+        const auto dist = node.data.children.dist;
+        auto range = std::numeric_limits<float>::max();
+        for (const auto brushIndex : subtree)
+        {
+            const auto& brush = clipMap.brushes[brushIndex];
+            if (dist <= brush.mins[bestAxis])
+                range = std::min(range, brush.mins[bestAxis] - dist);
+        }
+
+        if (node.leafBrushCount < 0 && !CollectLeafBrushOrderConstraints_r(clipMap, nodeIndex + 1uz, mins, maxs, chains, splits, depth + 1uz))
+            return false;
+
+        for (auto side = 0uz; side < 2uz; side++)
+        {
+            float childMins[3]{mins[0], mins[1], mins[2]};
+            float childMaxs[3]{maxs[0], maxs[1], maxs[2]};
+            if (side != 0uz)
+                childMaxs[bestAxis] = dist - node.data.children.range;
+            else
+                childMins[bestAxis] = dist + range;
+
+            const auto childOffset = node.data.children.childOffset[side];
+            if (childOffset == 0u || !CollectLeafBrushOrderConstraints_r(clipMap, nodeIndex + childOffset, childMins, childMaxs, chains, splits, depth + 1uz))
+                return false;
+        }
+
+        return true;
+    }
+
+    [[nodiscard]] std::optional<std::vector<LeafBrush>>
+        ConstrainedLeafBrushOrder(const clipMap_t& clipMap, const size_t rootNode, const std::vector<LeafBrush>& runtimeOrder)
+    {
+        float mins[3]{std::numeric_limits<float>::max(), std::numeric_limits<float>::max(), std::numeric_limits<float>::max()};
+        float maxs[3]{-std::numeric_limits<float>::max(), -std::numeric_limits<float>::max(), -std::numeric_limits<float>::max()};
+        for (const auto brushIndex : runtimeOrder)
+        {
+            const auto& brush = clipMap.brushes[brushIndex];
+            for (auto axis = 0uz; axis < 3uz; axis++)
+            {
+                mins[axis] = std::min(mins[axis], brush.mins[axis]);
+                maxs[axis] = std::max(maxs[axis], brush.maxs[axis]);
+            }
+        }
+
+        std::vector<std::vector<LeafBrush>> chains;
+        std::vector<std::pair<std::vector<LeafBrush>, std::vector<LeafBrush>>> splits;
+        if (!CollectLeafBrushOrderConstraints_r(clipMap, rootNode, mins, maxs, chains, splits))
+            return std::nullopt;
+
+        std::unordered_map<LeafBrush, size_t> position;
+        for (auto i = 0uz; i < runtimeOrder.size(); i++)
+            position.emplace(runtimeOrder[i], i);
+
+        std::unordered_map<LeafBrush, std::vector<size_t>> goodFor;
+        std::unordered_map<LeafBrush, std::vector<size_t>> badFor;
+        for (auto split = 0uz; split < splits.size(); split++)
+        {
+            for (const auto brushIndex : splits[split].first)
+                goodFor[brushIndex].emplace_back(split);
+
+            for (const auto brushIndex : splits[split].second)
+                badFor[brushIndex].emplace_back(split);
+        }
+
+        std::vector<size_t> heads(chains.size());
+        std::vector<size_t> satisfiedBy(splits.size(), std::numeric_limits<size_t>::max());
+        std::vector<LeafBrush> order;
+        order.reserve(runtimeOrder.size());
+        auto budget = 100000;
+
+        const auto place = [&](const auto& self) -> bool
+        {
+            if (order.size() == runtimeOrder.size())
+                return true;
+
+            if (--budget < 0)
+                return false;
+
+            std::vector<std::pair<std::pair<bool, size_t>, size_t>> candidates;
+            for (auto chain = 0uz; chain < chains.size(); chain++)
+            {
+                if (heads[chain] >= chains[chain].size())
+                    continue;
+
+                const auto brushIndex = chains[chain][heads[chain]];
+                auto blocked = false;
+                if (const auto it = badFor.find(brushIndex); it != badFor.end())
+                {
+                    for (const auto split : it->second)
+                        blocked = blocked || satisfiedBy[split] == std::numeric_limits<size_t>::max();
+                }
+
+                if (blocked)
+                    continue;
+
+                auto helps = false;
+                if (const auto it = goodFor.find(brushIndex); it != goodFor.end())
+                {
+                    for (const auto split : it->second)
+                        helps = helps || satisfiedBy[split] == std::numeric_limits<size_t>::max();
+                }
+
+                candidates.emplace_back(std::pair{!helps, position.at(brushIndex)}, chain);
+            }
+
+            std::ranges::sort(candidates);
+            for (const auto& [rank, chain] : candidates)
+            {
+                const auto brushIndex = chains[chain][heads[chain]];
+                const auto depth = order.size();
+                order.emplace_back(brushIndex);
+                heads[chain]++;
+                if (const auto it = goodFor.find(brushIndex); it != goodFor.end())
+                {
+                    for (const auto split : it->second)
+                    {
+                        if (satisfiedBy[split] == std::numeric_limits<size_t>::max())
+                            satisfiedBy[split] = depth;
+                    }
+                }
+
+                if (self(self))
+                    return true;
+
+                if (const auto it = goodFor.find(brushIndex); it != goodFor.end())
+                {
+                    for (const auto split : it->second)
+                    {
+                        if (satisfiedBy[split] == depth)
+                            satisfiedBy[split] = std::numeric_limits<size_t>::max();
+                    }
+                }
+
+                heads[chain]--;
+                order.pop_back();
+                if (budget < 0)
+                    return false;
+            }
+
+            return false;
+        };
+
+        if (!place(place))
+            return std::nullopt;
+
+        return order;
+    }
+
     [[nodiscard]] std::vector<LeafBrush> RawLeafBrushOrder(const clipMap_t& clipMap, const size_t rootNode, const size_t firstLeafBrush, const size_t count)
     {
         std::vector<LeafBrush> runtimeOrder(clipMap.leafbrushes + firstLeafBrush, clipMap.leafbrushes + firstLeafBrush + count);
         if (LeafBrushOrderRebuildsTree(clipMap, rootNode, firstLeafBrush, runtimeOrder))
             return runtimeOrder;
+
+        if (const auto constrained = ConstrainedLeafBrushOrder(clipMap, rootNode, runtimeOrder);
+            constrained && LeafBrushOrderRebuildsTree(clipMap, rootNode, firstLeafBrush, *constrained))
+            return *constrained;
 
         std::vector<bool> used(clipMap.numBrushes);
         std::vector<LeafBrush> generatorFirst;
