@@ -33,22 +33,24 @@ namespace IW3::d3dbsp
         const auto sr = LinkerTrig(roll, false);
         const auto cr = LinkerTrig(roll, true);
 
-        axis[0][0] = LinkerFloat(static_cast<double>(cp) * cy);
-        axis[0][1] = LinkerFloat(static_cast<double>(cp) * sy);
+        // linker_pc keeps the products on the x87 stack, in extended
+        // precision, until it stores the matrix. long double is that on x86;
+        // rounding them early changes a few static-model axes.
+        //
+        using Extended = long double;
+        axis[0][0] = static_cast<float>(static_cast<Extended>(cp) * cy);
+        axis[0][1] = static_cast<float>(static_cast<Extended>(cp) * sy);
         axis[0][2] = -sp;
 
-        // linker_pc keeps these products as FPU intermediates until the final
-        // matrix store; rounding them early changes a few static-model scales
-        // when the raw entity text is reconstructed from clipMap.staticModelList.
-        const auto srSp = static_cast<double>(sr) * sp;
-        axis[1][0] = LinkerFloat(static_cast<double>(cy) * srSp - static_cast<double>(cr) * sy);
-        axis[1][1] = LinkerFloat(static_cast<double>(srSp) * sy + static_cast<double>(cr) * cy);
-        axis[1][2] = LinkerFloat(static_cast<double>(sr) * cp);
+        const auto srSp = static_cast<Extended>(sr) * sp;
+        axis[1][0] = static_cast<float>(static_cast<Extended>(cy) * srSp - static_cast<Extended>(cr) * sy);
+        axis[1][1] = static_cast<float>(srSp * sy + static_cast<Extended>(cr) * cy);
+        axis[1][2] = static_cast<float>(static_cast<Extended>(sr) * cp);
 
-        const auto crSp = static_cast<double>(cr) * sp;
-        axis[2][0] = LinkerFloat(static_cast<double>(cy) * crSp + static_cast<double>(sy) * sr);
-        axis[2][1] = LinkerFloat(static_cast<double>(sy) * crSp - static_cast<double>(cy) * sr);
-        axis[2][2] = LinkerFloat(static_cast<double>(cr) * cp);
+        const auto crSp = static_cast<Extended>(cr) * sp;
+        axis[2][0] = static_cast<float>(static_cast<Extended>(cy) * crSp - -static_cast<Extended>(sy) * sr);
+        axis[2][1] = static_cast<float>(static_cast<Extended>(sy) * crSp - static_cast<Extended>(cy) * sr);
+        axis[2][2] = static_cast<float>(static_cast<Extended>(cr) * cp);
     }
 
     [[nodiscard]] inline float LinkerQuatSizeSq(const float (&candidate)[4], const size_t candidateIndex)
