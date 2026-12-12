@@ -4,6 +4,7 @@
 #include "D3DBspAssetCreationStateIW3.h"
 #include "Game/IW3/CommonIW3.h"
 #include "Game/IW3/Maps/D3DBspCommonIW3.h"
+#include "Game/IW3/Maps/D3DBspMathIW3.h"
 #include "Image/D3DFormat.h"
 #include "Image/ImageCommon.h"
 #include "Image/IwiLoader.h"
@@ -36,6 +37,12 @@ using namespace IW3;
 
 namespace
 {
+    using d3dbsp::AnglesToAxis;
+    using d3dbsp::AxisToQuat;
+    using d3dbsp::DEG_TO_RAD;
+    using d3dbsp::LinkerFloat;
+    using d3dbsp::LinkerTrig;
+
     using enum IW3::d3dbsp::LumpType;
     using enum IW3::d3dbsp::TrisType;
 
@@ -105,7 +112,6 @@ namespace
     constexpr auto PATHCONNECTIONS_VERSION = 8u;
     // linker_pc uses this exact float literal when converting entity angles to
     // radians. It is pi / 180, but the decompiled value avoids tiny ULP drift.
-    constexpr auto DEG_TO_RAD = 0.01745329238474369f;
 
     [[nodiscard]] const IW3::d3dbsp::File* GetBspForAsset(const std::string& assetName, ISearchPath& searchPath, AssetCreationContext& context)
     {
@@ -148,20 +154,6 @@ namespace
         return value >= static_cast<int>(std::numeric_limits<int16_t>::min()) && value <= static_cast<int>(std::numeric_limits<int16_t>::max());
     }
 
-    [[nodiscard]] float LinkerTrig(const float radians, const bool cosine)
-    {
-        // The stock x86 linker calls the double sin/cos functions and then
-        // stores the result into float locals before building the axis.
-        return static_cast<float>(cosine ? std::cos(static_cast<double>(radians)) : std::sin(static_cast<double>(radians)));
-    }
-
-    [[nodiscard]] float LinkerFloat(const double value)
-    {
-        // Make linker-style float spill points explicit. This keeps generated
-        // quaternions closer to the 32-bit stock tool than pure float math.
-        return static_cast<float>(value);
-    }
-
     [[nodiscard]] unsigned HashAssetName(const char* name)
     {
         auto hash = 0u;
@@ -201,30 +193,6 @@ namespace
         } while (hashIndex != beginHashIndex);
 
         return std::nullopt;
-    }
-
-    [[nodiscard]] float LinkerQuatSizeSq(const float (&candidate)[4], const size_t candidateIndex)
-    {
-        // Match the stock MatrixToQuat accumulation order for each candidate
-        // before the testSizeSq float is compared against 1.0f.
-        switch (candidateIndex)
-        {
-        case 0:
-            return LinkerFloat(static_cast<double>(candidate[3]) * candidate[3] + static_cast<double>(candidate[1]) * candidate[1]
-                               + static_cast<double>(candidate[0]) * candidate[0] + static_cast<double>(candidate[2]) * candidate[2]);
-
-        case 1:
-            return LinkerFloat(static_cast<double>(candidate[3]) * candidate[3] + static_cast<double>(candidate[2]) * candidate[2]
-                               + static_cast<double>(candidate[0]) * candidate[0] + static_cast<double>(candidate[1]) * candidate[1]);
-
-        case 2:
-            return LinkerFloat(static_cast<double>(candidate[3]) * candidate[3] + static_cast<double>(candidate[2]) * candidate[2]
-                               + static_cast<double>(candidate[0]) * candidate[0] + static_cast<double>(candidate[1]) * candidate[1]);
-
-        default:
-            return LinkerFloat(static_cast<double>(candidate[0]) * candidate[0] + static_cast<double>(candidate[1]) * candidate[1]
-                               + static_cast<double>(candidate[2]) * candidate[2] + static_cast<double>(candidate[3]) * candidate[3]);
-        }
     }
 
     [[nodiscard]] size_t NonSunPrimaryLightCount(const GfxWorld& world)
@@ -1390,83 +1358,6 @@ namespace
         return parsedScale;
     }
 
-    void AnglesToAxis(const std::array<float, 3>& angles, float (&axis)[3][3])
-    {
-        const auto pitch = angles[0] * DEG_TO_RAD;
-        const auto yaw = angles[1] * DEG_TO_RAD;
-        const auto roll = angles[2] * DEG_TO_RAD;
-
-        const auto sp = LinkerTrig(pitch, false);
-        const auto cp = LinkerTrig(pitch, true);
-        const auto sy = LinkerTrig(yaw, false);
-        const auto cy = LinkerTrig(yaw, true);
-        const auto sr = LinkerTrig(roll, false);
-        const auto cr = LinkerTrig(roll, true);
-
-        axis[0][0] = LinkerFloat(static_cast<double>(cp) * cy);
-        axis[0][1] = LinkerFloat(static_cast<double>(cp) * sy);
-        axis[0][2] = -sp;
-
-        // linker_pc keeps these products as FPU intermediates until the final
-        // matrix store; rounding them early changes a few static-model scales
-        // when the raw entity text is reconstructed from clipMap.staticModelList.
-        const auto srSp = static_cast<double>(sr) * sp;
-        axis[1][0] = LinkerFloat(static_cast<double>(cy) * srSp - static_cast<double>(cr) * sy);
-        axis[1][1] = LinkerFloat(static_cast<double>(srSp) * sy + static_cast<double>(cr) * cy);
-        axis[1][2] = LinkerFloat(static_cast<double>(sr) * cp);
-
-        const auto crSp = static_cast<double>(cr) * sp;
-        axis[2][0] = LinkerFloat(static_cast<double>(cy) * crSp + static_cast<double>(sy) * sr);
-        axis[2][1] = LinkerFloat(static_cast<double>(sy) * crSp - static_cast<double>(cy) * sr);
-        axis[2][2] = LinkerFloat(static_cast<double>(cr) * cp);
-    }
-
-    void AxisToQuat(const float (&axis)[3][3], float (&quat)[4])
-    {
-        // Match linker_pc's Com_Math MatrixToQuat path. It tests quaternion
-        // candidates in this fixed order, normalizes the first candidate with
-        // sizeSq >= 1, and intentionally preserves the resulting sign.
-        float candidates[4][4]{};
-        candidates[0][0] = LinkerFloat(static_cast<double>(axis[1][2]) - axis[2][1]);
-        candidates[0][1] = LinkerFloat(static_cast<double>(axis[2][0]) - axis[0][2]);
-        candidates[0][2] = LinkerFloat(static_cast<double>(axis[0][1]) - axis[1][0]);
-        candidates[0][3] = LinkerFloat(static_cast<double>(axis[1][1]) + axis[0][0] + axis[2][2] + 1.0);
-
-        candidates[1][0] = LinkerFloat(static_cast<double>(axis[2][0]) + axis[0][2]);
-        candidates[1][1] = LinkerFloat(static_cast<double>(axis[2][1]) + axis[1][2]);
-        candidates[1][2] = LinkerFloat(static_cast<double>(axis[2][2]) - axis[1][1] - axis[0][0] + 1.0);
-        candidates[1][3] = candidates[0][2];
-
-        candidates[2][0] = LinkerFloat(static_cast<double>(axis[0][0]) - axis[1][1] - axis[2][2] + 1.0);
-        candidates[2][1] = LinkerFloat(static_cast<double>(axis[1][0]) + axis[0][1]);
-        candidates[2][2] = candidates[1][0];
-        candidates[2][3] = candidates[0][0];
-
-        candidates[3][0] = candidates[2][1];
-        candidates[3][1] = LinkerFloat(static_cast<double>(axis[1][1]) - axis[0][0] - axis[2][2] + 1.0);
-        candidates[3][2] = candidates[1][1];
-        candidates[3][3] = candidates[0][1];
-
-        auto selectedCandidate = 3uz;
-        auto selectedSizeSq = 0.0f;
-
-        for (auto candidateIndex = 0uz; candidateIndex < 4uz; candidateIndex++)
-        {
-            const auto sizeSq = LinkerQuatSizeSq(candidates[candidateIndex], candidateIndex);
-
-            selectedCandidate = candidateIndex;
-            selectedSizeSq = sizeSq;
-
-            if (sizeSq >= 1.0f)
-                break;
-        }
-
-        const auto sqrtSize = LinkerFloat(std::sqrt(static_cast<double>(selectedSizeSq)));
-        const auto scale = LinkerFloat(1.0 / sqrtSize);
-        for (auto component = 0uz; component < 4uz; component++)
-            quat[component] = LinkerFloat(static_cast<double>(candidates[selectedCandidate][component]) * scale);
-    }
-
     void TransformStaticModelPoint(
         const float (&axis)[3][3], const std::array<float, 3>& origin, const float scale, const float x, const float y, const float z, float (&out)[3])
     {
@@ -1635,15 +1526,9 @@ namespace
             staticModel.xmodel = model;
             std::copy(origin.begin(), origin.end(), staticModel.origin);
 
-            // Runtime cStaticModel_s stores the transpose of the model axis divided
-            // by scale. The raw BSP stores editor angles/modelscale, so this is the
-            // inverse of D3DBspDumperIW3::StaticModelAxis/StaticModelScale.
-            const auto invScale = LinkerFloat(1.0 / scale);
-            for (auto row = 0uz; row < 3uz; row++)
-            {
-                for (auto column = 0uz; column < 3uz; column++)
-                    staticModel.invScaledAxis[column][row] = LinkerFloat(static_cast<double>(axis[row][column]) * invScale);
-            }
+            // The raw BSP stores editor angles/modelscale, so this is the inverse
+            // of D3DBspDumperIW3::StaticModelAxis/StaticModelScale.
+            d3dbsp::StaticModelInvScaledAxis(angles, scale, staticModel.invScaledAxis);
 
             BuildStaticModelBounds(*model, axis, origin, scale, staticModel);
         }

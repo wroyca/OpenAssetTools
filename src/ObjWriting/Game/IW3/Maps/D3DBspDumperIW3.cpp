@@ -2,6 +2,7 @@
 
 #include "Game/IW3/CommonIW3.h"
 #include "Game/IW3/Maps/D3DBspCommonIW3.h"
+#include "Game/IW3/Maps/D3DBspMathIW3.h"
 #include "Utils/StreamUtils.h"
 
 #include <algorithm>
@@ -10,6 +11,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <format>
 #include <limits>
@@ -1565,6 +1567,192 @@ namespace
         return AxisToAngles(axis);
     }
 
+    struct StaticModelEntityValues
+    {
+        std::array<float, 3> angles;
+        float scale;
+    };
+
+    [[nodiscard]] float ReloadedScale(const float scale)
+    {
+        return static_cast<float>(std::atof(FormatFloat(scale).c_str()));
+    }
+
+    [[nodiscard]] int64_t OrderedFloatBits(const float value)
+    {
+        int32_t bits;
+        std::memcpy(&bits, &value, sizeof(bits));
+        return bits < 0 ? static_cast<int64_t>(std::numeric_limits<int32_t>::min()) - bits : static_cast<int64_t>(bits);
+    }
+
+    // Sum of the ulp distances between the axis the loader would build from
+    // these values and the one stored in the zone, over the specified rows of
+    // the model axis. 0 means an exact match.
+    [[nodiscard]] uint64_t StaticModelAxisError(
+        const cStaticModel_s& staticModel, const std::array<float, 3>& angles, const float reloadedScale, const unsigned firstRow, const unsigned lastRow)
+    {
+        float invScaledAxis[3][3]{};
+        d3dbsp::StaticModelInvScaledAxis(angles, reloadedScale, invScaledAxis);
+
+        uint64_t error = 0u;
+        for (auto row = firstRow; row <= lastRow; row++)
+        {
+            for (auto column = 0u; column < 3u; column++)
+            {
+                const auto difference = OrderedFloatBits(invScaledAxis[column][row]) - OrderedFloatBits(staticModel.invScaledAxis[column][row]);
+                error += static_cast<uint64_t>(difference < 0 ? -difference : difference);
+            }
+        }
+
+        return error;
+    }
+
+    void AddUlpCandidates(std::vector<float>& candidates, const float value, const int range)
+    {
+        candidates.emplace_back(value);
+        auto down = value;
+        auto up = value;
+        for (auto i = 0; i < range; i++)
+        {
+            down = std::nextafter(down, -std::numeric_limits<float>::infinity());
+            up = std::nextafter(up, std::numeric_limits<float>::infinity());
+            candidates.emplace_back(down);
+            candidates.emplace_back(up);
+        }
+    }
+
+    [[nodiscard]] float StepFloat(const float value, const int64_t steps)
+    {
+        auto ordered = OrderedFloatBits(value) + steps;
+        ordered = std::clamp(ordered, static_cast<int64_t>(std::numeric_limits<int32_t>::min()) + 1, static_cast<int64_t>(std::numeric_limits<int32_t>::max()));
+        const auto bits =
+            ordered < 0 ? static_cast<int32_t>(static_cast<int64_t>(std::numeric_limits<int32_t>::min()) - ordered) : static_cast<int32_t>(ordered);
+        float result;
+        std::memcpy(&result, &bits, sizeof(result));
+        return result;
+    }
+
+    template<size_t Count, typename ErrorFunction> uint64_t RefineFloats(std::array<float, Count>& values, uint64_t error, const ErrorFunction& errorFunction)
+    {
+        for (auto round = 0; round < 8 && error != 0u; round++)
+        {
+            const auto previousError = error;
+            for (auto shift = 30; shift >= 0 && error != 0u; shift--)
+            {
+                for (auto index = 0uz; index < Count && error != 0u; index++)
+                {
+                    for (const auto direction : {int64_t{1}, int64_t{-1}})
+                    {
+                        auto candidate = values;
+                        candidate[index] = StepFloat(values[index], direction * (int64_t{1} << shift));
+                        if (!std::isfinite(candidate[index]))
+                            continue;
+
+                        const auto candidateError = errorFunction(candidate);
+                        if (candidateError < error)
+                        {
+                            error = candidateError;
+                            values = candidate;
+                            break;
+                        }
+                    }
+                }
+            }
+
+            if (error == previousError)
+                break;
+        }
+
+        return error;
+    }
+
+    [[nodiscard]] std::vector<float> AngleCandidates(const float value)
+    {
+        std::vector<float> candidates;
+        AddUlpCandidates(candidates, value, 3);
+
+        for (const auto sign : {1.0, -1.0})
+        {
+            for (const auto turn : {0.0, 180.0, -180.0, 360.0, -360.0})
+            {
+                const auto base = sign * value + turn;
+                for (auto digits = 0; digits <= 5; digits++)
+                {
+                    const auto factor = std::pow(10.0, digits);
+                    candidates.emplace_back(static_cast<float>(std::round(base * factor) / factor));
+                }
+            }
+        }
+
+        std::sort(candidates.begin(), candidates.end());
+        candidates.erase(std::unique(candidates.begin(), candidates.end()), candidates.end());
+        return candidates;
+    }
+
+    // Choose angles and modelscale that the loader turns back into exactly
+    // the axis stored in the zone, so that dumping and linking again does not
+    // drift. The derived values are tried first, then nearby and equivalent
+    // ones. The first axis row only depends on pitch and yaw, so roll is only
+    // searched for pitch and yaw pairs that already match it.
+    [[nodiscard]] StaticModelEntityValues FindStaticModelEntityValues(const cStaticModel_s& staticModel)
+    {
+        const StaticModelEntityValues derived{StaticModelAngles(staticModel), StaticModelScale(staticModel)};
+        auto best = derived;
+        auto bestError = StaticModelAxisError(staticModel, derived.angles, ReloadedScale(derived.scale), 0u, 2u);
+        if (bestError == 0u)
+            return best;
+
+        std::array<float, 4> refined{derived.angles[0], derived.angles[1], derived.angles[2], derived.scale};
+        const auto refinedError =
+            RefineFloats(refined,
+                         bestError,
+                         [&staticModel](const std::array<float, 4>& values)
+                         {
+                             return StaticModelAxisError(staticModel, {values[0], values[1], values[2]}, ReloadedScale(values[3]), 0u, 2u);
+                         });
+        if (refinedError == 0u)
+            return {
+                {refined[0], refined[1], refined[2]},
+                refined[3]
+            };
+
+        std::vector<float> scales;
+        AddUlpCandidates(scales, derived.scale, 3);
+        const auto pitches = AngleCandidates(derived.angles[0]);
+        const auto yaws = AngleCandidates(derived.angles[1]);
+        const auto rolls = AngleCandidates(derived.angles[2]);
+
+        for (const auto scale : scales)
+        {
+            const auto reloadedScale = ReloadedScale(scale);
+            for (const auto pitch : pitches)
+            {
+                for (const auto yaw : yaws)
+                {
+                    if (StaticModelAxisError(staticModel, {pitch, yaw, derived.angles[2]}, reloadedScale, 0u, 0u) != 0u)
+                        continue;
+
+                    for (const auto roll : rolls)
+                    {
+                        const auto error = StaticModelAxisError(staticModel, {pitch, yaw, roll}, reloadedScale, 0u, 2u);
+                        if (error < bestError)
+                        {
+                            bestError = error;
+                            best = {
+                                {pitch, yaw, roll},
+                                scale
+                            };
+                            if (error == 0u)
+                                return best;
+                        }
+                    }
+                }
+            }
+        }
+
+        return best;
+    }
+
     void QuatToAxis(const float (&quat)[4], float (&axis)[3][3])
     {
         const auto x = quat[0];
@@ -1602,6 +1790,103 @@ namespace
         float axis[3][3]{};
         QuatToAxis(dynEnt.pose.quat, axis);
         return AxisToAngles(axis);
+    }
+
+    [[nodiscard]] uint64_t DynEntityQuatError(const DynEntityDef& dynEnt, const std::array<float, 3>& angles)
+    {
+        float axis[3][3]{};
+        float quat[4]{};
+        d3dbsp::AnglesToAxis(angles, axis);
+        d3dbsp::AxisToQuat(axis, quat);
+
+        uint64_t error = 0u;
+        for (auto component = 0u; component < 4u; component++)
+        {
+            const auto difference = OrderedFloatBits(quat[component]) - OrderedFloatBits(dynEnt.pose.quat[component]);
+            error += static_cast<uint64_t>(difference < 0 ? -difference : difference);
+        }
+
+        return error;
+    }
+
+    [[nodiscard]] std::array<float, 3> DynEntityAnglesWithoutRoll(const DynEntityDef& dynEnt)
+    {
+        float axis[3][3]{};
+        QuatToAxis(dynEnt.pose.quat, axis);
+
+        return {
+            static_cast<float>(std::atan2(-axis[0][2], axis[2][2]) * 180.0 / PI), static_cast<float>(std::atan2(-axis[1][0], axis[1][1]) * 180.0 / PI), 0.0f};
+    }
+
+    [[nodiscard]] std::array<float, 3> FindDynEntityAngles(const DynEntityDef& dynEnt)
+    {
+        const auto derived = DynEntityAngles(dynEnt);
+        const auto withoutRoll = DynEntityAnglesWithoutRoll(dynEnt);
+        auto best = derived;
+        auto bestError = DynEntityQuatError(dynEnt, derived);
+        if (bestError == 0u)
+            return best;
+
+        const auto search = [&](const std::vector<float>& pitches, const std::vector<float>& yaws, const std::vector<float>& rolls)
+        {
+            for (const auto pitch : pitches)
+            {
+                for (const auto yaw : yaws)
+                {
+                    for (const auto roll : rolls)
+                    {
+                        const auto error = DynEntityQuatError(dynEnt, {pitch, yaw, roll});
+                        if (error < bestError)
+                        {
+                            bestError = error;
+                            best = {pitch, yaw, roll};
+                            if (error == 0u)
+                                return true;
+                        }
+                    }
+                }
+            }
+
+            return false;
+        };
+
+        const auto steep = std::abs(derived[0]) > 60.0f;
+        const auto nearSearch = [&](const std::array<float, 3>& angles)
+        {
+            std::vector<float> pitches;
+            std::vector<float> yaws;
+            std::vector<float> rolls;
+            AddUlpCandidates(pitches, angles[0], 3);
+            AddUlpCandidates(yaws, angles[1], steep ? 48 : 3);
+            AddUlpCandidates(rolls, angles[2], steep ? 48 : 3);
+            return search(pitches, yaws, rolls);
+        };
+
+        if (nearSearch(derived) || nearSearch(withoutRoll))
+            return best;
+
+        for (const auto& start : {derived, withoutRoll})
+        {
+            auto refined = start;
+            const auto refinedError = RefineFloats(refined,
+                                                   DynEntityQuatError(dynEnt, start),
+                                                   [&dynEnt](const std::array<float, 3>& values)
+                                                   {
+                                                       return DynEntityQuatError(dynEnt, values);
+                                                   });
+            if (refinedError == 0u)
+                return refined;
+        }
+
+        if (search(AngleCandidates(derived[0]), AngleCandidates(derived[1]), AngleCandidates(derived[2])))
+            return best;
+
+        // Without an exact match write deterministic angles that the next
+        // dump derives again, rather than the closest candidate.
+        if (std::abs(std::abs(derived[0]) - 90.0f) < 0.001f)
+            return withoutRoll;
+
+        return derived;
     }
 
     [[nodiscard]] std::string_view DynEntityTypeName(const DynEntityType type)
@@ -1713,9 +1998,9 @@ namespace
         if (!modelName || !*modelName)
             return;
 
-        const auto angles = StaticModelAngles(staticModel);
+        const auto [angles, scale] = FindStaticModelEntityValues(staticModel);
         out += "{\n";
-        out += std::format("\"modelscale\" \"{}\"\n", FormatFloat(StaticModelScale(staticModel)));
+        out += std::format("\"modelscale\" \"{}\"\n", FormatFloat(scale));
         out += std::format(
             "\"origin\" \"{} {} {}\"\n", FormatFloat(staticModel.origin[0]), FormatFloat(staticModel.origin[1]), FormatFloat(staticModel.origin[2]));
         out += std::format("\"angles\" \"{} {} {}\"\n", FormatFloat(angles[0]), FormatFloat(angles[1]), FormatFloat(angles[2]));
@@ -1779,7 +2064,7 @@ namespace
         if (!modelName || !*modelName || typeName.empty())
             return;
 
-        const auto angles = DynEntityAngles(dynEnt);
+        const auto angles = FindDynEntityAngles(dynEnt);
         out += "{\n";
         AppendDynModelPhysPreset(out, dynEnt);
         AppendFloat3Field(out, "origin", dynEnt.pose.origin);
