@@ -26,6 +26,7 @@
 #pragma once
 
 #include "Json/JsonCommon.h"
+#include <array>
 #include <memory>
 #include <optional>
 #include <string>
@@ -38,9 +39,22 @@ namespace GAME
     public:
         std::string file;
         float distance;
+#if defined(FEATURE_IW3)
+        std::optional<std::string> sharedSurfs;
+
+        std::optional<std::vector<int>> tileModes;
+#endif
     };
 
-    NLOHMANN_DEFINE_TYPE_EXTENSION(JsonXModelLod, file, distance);
+    NLOHMANN_DEFINE_TYPE_EXTENSION(JsonXModelLod,
+                                   file,
+                                   distance
+#if defined(FEATURE_IW3)
+                                   ,
+                                   sharedSurfs,
+                                   tileModes
+#endif
+    );
 
     enum class JsonXModelType
     {
@@ -55,6 +69,103 @@ namespace GAME
         {JsonXModelType::VIEWHANDS, "viewhands" }
     });
 
+#if defined(FEATURE_IW3)
+    class JsonXModelCollTri
+    {
+    public:
+        std::array<float, 4> plane;
+        std::array<float, 4> svec;
+        std::array<float, 4> tvec;
+    };
+
+    NLOHMANN_DEFINE_TYPE_EXTENSION(JsonXModelCollTri, plane, svec, tvec);
+
+    class JsonXModelCollSurf
+    {
+    public:
+        std::vector<JsonXModelCollTri> tris;
+        std::array<float, 3> mins;
+        std::array<float, 3> maxs;
+        int boneIdx;
+        int contents;
+        int surfFlags;
+    };
+
+    NLOHMANN_DEFINE_TYPE_EXTENSION(JsonXModelCollSurf, tris, mins, maxs, boneIdx, contents, surfFlags);
+
+    class JsonXModelPhysPlane
+    {
+    public:
+        std::array<float, 3> normal;
+        float dist;
+        int type;
+        int signbits;
+    };
+
+    NLOHMANN_DEFINE_TYPE_EXTENSION(JsonXModelPhysPlane, normal, dist, type, signbits);
+
+    class JsonXModelPhysBrushSide
+    {
+    public:
+        JsonXModelPhysPlane plane;
+        unsigned materialNum;
+        int firstAdjacentSideOffset;
+        int edgeCount;
+    };
+
+    NLOHMANN_DEFINE_TYPE_EXTENSION(JsonXModelPhysBrushSide, plane, materialNum, firstAdjacentSideOffset, edgeCount);
+
+    class JsonXModelPhysBrush
+    {
+    public:
+        std::array<float, 3> mins;
+        std::array<float, 3> maxs;
+        int contents;
+        std::vector<JsonXModelPhysBrushSide> sides;
+        std::array<std::array<int, 3>, 2> axialMaterialNum;
+        std::array<std::array<int, 3>, 2> firstAdjacentSideOffsets;
+        std::array<std::array<int, 3>, 2> edgeCount;
+        std::vector<int> baseAdjacentSide;
+    };
+
+    NLOHMANN_DEFINE_TYPE_EXTENSION(
+        JsonXModelPhysBrush, mins, maxs, contents, sides, axialMaterialNum, firstAdjacentSideOffsets, edgeCount, baseAdjacentSide);
+
+    class JsonXModelPhysGeom
+    {
+    public:
+        int type;
+        std::array<std::array<float, 3>, 3> orientation;
+        std::array<float, 3> offset;
+        std::array<float, 3> halfLengths;
+        std::optional<JsonXModelPhysBrush> brush;
+    };
+
+    NLOHMANN_DEFINE_TYPE_EXTENSION(JsonXModelPhysGeom, type, orientation, offset, halfLengths, brush);
+
+    class JsonXModelPhysGeoms
+    {
+    public:
+        std::vector<JsonXModelPhysGeom> geoms;
+        std::array<float, 3> centerOfMass;
+        std::array<float, 3> momentsOfInertia;
+        std::array<float, 3> productsOfInertia;
+    };
+
+    NLOHMANN_DEFINE_TYPE_EXTENSION(JsonXModelPhysGeoms, geoms, centerOfMass, momentsOfInertia, productsOfInertia);
+#endif
+
+#if defined(FEATURE_IW3)
+    class JsonXModelBoneBounds
+    {
+    public:
+        std::array<float, 3> mins;
+        std::array<float, 3> maxs;
+    };
+
+    NLOHMANN_DEFINE_TYPE_EXTENSION(JsonXModelBoneBounds, mins, maxs);
+#endif
+
     class JsonXModel
     {
     public:
@@ -63,6 +174,27 @@ namespace GAME
         std::optional<std::string> rootBoneName;
         std::optional<int> collLod;
         std::optional<std::string> physPreset;
+#if defined(FEATURE_IW3)
+        std::optional<std::vector<JsonXModelCollSurf>> collSurfs;
+        std::optional<std::string> sharedParts;
+        std::optional<float> radius;
+        std::optional<JsonXModelPhysGeoms> physGeoms;
+        // The bone bounds as the exporter had them, from which the linker derives the bone info. They differ slightly from the vertex bounds.
+        std::optional<std::vector<JsonXModelBoneBounds>> boneBounds;
+        // The hit location of each bone as the exporter classified it. Which
+        // part classification it used (the multiplayer one for multiplayer
+        // characters) is up to whoever exported the model, so we keep its
+        // result.
+        //
+        std::optional<std::vector<unsigned>> partClassification;
+        // The surfaces whose collision trees the linker left as one node
+        // although they have enough leafs to split. When it looks for a split
+        // plane along an axis without flat leafs, it reads the first entry of
+        // a buffer it hasn't written to; that it sometimes finds a NaN there,
+        // which stops it from considering the axis, is our best guess.
+        //
+        std::optional<std::vector<unsigned>> unsplitCollisionTrees;
+#endif
 #if defined(FEATURE_IW4) || defined(FEATURE_IW5)
         std::optional<std::string> physCollmap;
 #elif defined(FEATURE_QOS) || defined(FEATURE_T4) || defined(FEATURE_T5) || defined(FEATURE_T6)
@@ -82,6 +214,15 @@ namespace GAME
         rootBoneName,
         collLod,
         physPreset,
+#if defined(FEATURE_IW3)
+        collSurfs,
+        sharedParts,
+        radius,
+        physGeoms,
+        boneBounds,
+        partClassification,
+        unsplitCollisionTrees,
+#endif
 #if defined(FEATURE_IW4) || defined(FEATURE_IW5)
         physCollmap,
 #elif defined(FEATURE_QOS) || defined(FEATURE_T4) || defined(FEATURE_T5) || defined(FEATURE_T6)

@@ -2,6 +2,7 @@
 
 #include "Utils/DistinctMapper.h"
 
+#include <array>
 #include <optional>
 #include <string>
 #include <vector>
@@ -111,6 +112,10 @@ struct XModelCommon
     std::vector<XModelVertex> m_vertices;
     std::vector<XModelVertexBoneWeights> m_vertex_bone_weights;
     XModelVertexBoneWeightCollection m_bone_weight_data;
+
+    std::vector<std::array<float, 4>> m_tangents;
+
+    bool m_exact_bone_locals = false;
 
     void CalculateBoneLocalsFromGlobals();
 };

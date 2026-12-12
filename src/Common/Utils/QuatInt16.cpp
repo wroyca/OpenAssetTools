@@ -1,8 +1,12 @@
 #include "QuatInt16.h"
 
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+
 quat_int_16 QuatInt16::ToInt16(const float quat)
 {
-    return static_cast<quat_int_16>(quat * INT16_MAX);
+    return static_cast<quat_int_16>(std::clamp(std::lround(quat * INT16_MAX), static_cast<long>(INT16_MIN), static_cast<long>(INT16_MAX)));
 }
 
 float QuatInt16::ToFloat(const quat_int_16 quat)

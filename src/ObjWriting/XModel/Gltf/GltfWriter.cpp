@@ -31,6 +31,11 @@ namespace
         float color[4];
     };
 
+    struct GltfVertexTangentData
+    {
+        float tangent[4];
+    };
+
     void LhcToRhcCoordinates(float (&coords)[3])
     {
         const float two[3]{coords[0], coords[1], coords[2]};
@@ -213,6 +218,8 @@ namespace
 
                 primitives.attributes.POSITION = m_position_accessor;
                 primitives.attributes.NORMAL = m_normal_accessor;
+                if (!xmodel.m_tangents.empty())
+                    primitives.attributes.TANGENT = m_tangent_accessor;
                 if (hasNonDefaultColorData)
                     primitives.attributes.COLOR_0 = m_color_accessor;
                 primitives.attributes.TEXCOORD_0 = m_uv_accessor;
@@ -317,7 +324,12 @@ namespace
                 LhcToRhcQuaternion(globalRotationData);
                 Eigen::Quaternionf rotation(globalRotationData[3], globalRotationData[0], globalRotationData[1], globalRotationData[2]);
 
-                if (bone.parentIndex)
+                if (bone.parentIndex && common.m_exact_bone_locals)
+                {
+                    translation = Eigen::Vector3f(bone.localOffset[0], bone.localOffset[1], bone.localOffset[2]);
+                    rotation = Eigen::Quaternionf(bone.localRotation.w, bone.localRotation.x, bone.localRotation.y, bone.localRotation.z);
+                }
+                else if (bone.parentIndex)
                 {
                     const auto& parentBone = common.m_bones[*bone.parentIndex];
 
@@ -338,7 +350,9 @@ namespace
                 }
                 else
                     m_root_bone_nodes.emplace_back(m_first_bone_node + boneIndex);
-                rotation.normalize();
+
+                if (!bone.parentIndex || !common.m_exact_bone_locals)
+                    rotation.normalize();
 
                 boneNode.name = bone.name;
 
@@ -428,6 +442,19 @@ namespace
                 gltf.bufferViews->emplace_back(colorBufferView);
             }
 
+            if (!xmodel.m_tangents.empty())
+            {
+                JsonBufferView tangentBufferView;
+                tangentBufferView.buffer = 0u;
+                tangentBufferView.byteOffset = bufferOffset;
+                tangentBufferView.byteLength = static_cast<unsigned>(sizeof(GltfVertexTangentData) * xmodel.m_vertices.size());
+                tangentBufferView.target = JsonBufferViewTarget::ARRAY_BUFFER;
+                bufferOffset += tangentBufferView.byteLength;
+
+                m_tangent_buffer_view = static_cast<unsigned>(gltf.bufferViews->size());
+                gltf.bufferViews->emplace_back(tangentBufferView);
+            }
+
             if (!xmodel.m_bone_weight_data.weights.empty())
             {
                 JsonBufferView jointsBufferView;
@@ -506,6 +533,17 @@ namespace
                 colorAccessor.type = JsonAccessorType::VEC4;
                 m_color_accessor = static_cast<unsigned>(gltf.accessors->size());
                 gltf.accessors->emplace_back(colorAccessor);
+            }
+
+            if (!xmodel.m_tangents.empty())
+            {
+                JsonAccessor tangentAccessor;
+                tangentAccessor.bufferView = m_tangent_buffer_view;
+                tangentAccessor.componentType = JsonAccessorComponentType::FLOAT;
+                tangentAccessor.count = static_cast<unsigned>(xmodel.m_vertices.size());
+                tangentAccessor.type = JsonAccessorType::VEC4;
+                m_tangent_accessor = static_cast<unsigned>(gltf.accessors->size());
+                gltf.accessors->emplace_back(tangentAccessor);
             }
 
             JsonAccessor uvAccessor;
@@ -624,6 +662,25 @@ namespace
                 }
             }
 
+            if (!xmodel.m_tangents.empty())
+            {
+                assert(xmodel.m_tangents.size() == xmodel.m_vertices.size());
+
+                for (const auto& commonTangent : xmodel.m_tangents)
+                {
+                    auto* tangentData = reinterpret_cast<GltfVertexTangentData*>(&bufferData[currentBufferOffset]);
+
+                    float tangent[3]{commonTangent[0], commonTangent[1], commonTangent[2]};
+                    LhcToRhcCoordinates(tangent);
+                    tangentData->tangent[0] = tangent[0];
+                    tangentData->tangent[1] = tangent[1];
+                    tangentData->tangent[2] = tangent[2];
+                    tangentData->tangent[3] = commonTangent[3];
+
+                    currentBufferOffset += sizeof(GltfVertexTangentData);
+                }
+            }
+
             if (!xmodel.m_bone_weight_data.weights.empty())
             {
                 assert(xmodel.m_vertex_bone_weights.size() == xmodel.m_vertices.size());
@@ -715,6 +772,9 @@ namespace
             if (hasNonDefaultColorData)
                 result += xmodel.m_vertices.size() * sizeof(GltfVertexColorData);
 
+            if (!xmodel.m_tangents.empty())
+                result += xmodel.m_vertices.size() * sizeof(GltfVertexTangentData);
+
             if (!xmodel.m_bone_weight_data.weights.empty())
             {
                 // Joints and weights
@@ -753,12 +813,14 @@ namespace
         unsigned m_position_accessor = 0u;
         unsigned m_normal_accessor = 0u;
         unsigned m_color_accessor = 0u;
+        unsigned m_tangent_accessor = 0u;
         unsigned m_uv_accessor = 0u;
         unsigned m_joints_accessor = 0u;
         unsigned m_weights_accessor = 0u;
         unsigned m_inverse_bind_matrices_accessor = 0u;
         unsigned m_vertex_buffer_view = 0u;
         unsigned m_color_buffer_view = 0u;
+        unsigned m_tangent_buffer_view = 0u;
         unsigned m_joints_buffer_view = 0u;
         unsigned m_weights_buffer_view = 0u;
         unsigned m_inverse_bind_matrices_buffer_view = 0u;

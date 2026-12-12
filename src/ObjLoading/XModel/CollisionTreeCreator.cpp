@@ -4,15 +4,25 @@
 
 #include <algorithm>
 #include <cassert>
+#include <cmath>
+#include <cstdint>
+#include <limits>
 
 namespace
 {
+    constexpr auto EMPTY_BOUNDS = 131072.0f;
+
+    float StoreFloat(const double value)
+    {
+        return static_cast<float>(value);
+    }
+
     class Bounds
     {
     public:
         Bounds()
-            : m_mins(std::numeric_limits<float>::max(), std::numeric_limits<float>::max(), std::numeric_limits<float>::max()),
-              m_maxs(-std::numeric_limits<float>::max(), -std::numeric_limits<float>::max(), -std::numeric_limits<float>::max())
+            : m_mins(EMPTY_BOUNDS, EMPTY_BOUNDS, EMPTY_BOUNDS),
+              m_maxs(-EMPTY_BOUNDS, -EMPTY_BOUNDS, -EMPTY_BOUNDS)
         {
         }
 
@@ -44,9 +54,20 @@ namespace
             return m_maxs - m_mins;
         }
 
-        [[nodiscard]] float GetVolume() const
+        [[nodiscard]] float GetLeafVolume() const
         {
-            return GetDelta().prod();
+            const double dx = StoreFloat(static_cast<double>(m_maxs.x()) - m_mins.x());
+            const double dy = StoreFloat(static_cast<double>(m_maxs.y()) - m_mins.y());
+            const double dz = StoreFloat(static_cast<double>(m_maxs.z()) - m_mins.z());
+            return StoreFloat(dy * dx * dz);
+        }
+
+        [[nodiscard]] float GetSplitVolume() const
+        {
+            const auto dx = static_cast<double>(m_maxs.x()) - m_mins.x();
+            const auto dy = static_cast<double>(m_maxs.y()) - m_mins.y();
+            const auto dz = static_cast<double>(m_maxs.z()) - m_mins.z();
+            return StoreFloat(dy * dx * dz);
         }
 
         [[nodiscard]] float AddedVolume(const Bounds& addedBounds) const
@@ -54,7 +75,7 @@ namespace
             Bounds expandedBounds(*this);
             expandedBounds.ExpandFromBounds(addedBounds);
 
-            return expandedBounds.GetVolume() - GetVolume();
+            return StoreFloat(static_cast<double>(expandedBounds.GetSplitVolume()) - GetSplitVolume());
         }
 
         Eigen::Vector3f m_mins;
@@ -75,10 +96,11 @@ namespace
     class AabbTreeBuilder
     {
     public:
-        AabbTreeBuilder(std::vector<GenericAabbTree>& nodes, std::vector<xmodel::CommonCollisionLeaf>& items, std::vector<Bounds>& itemBounds)
+        AabbTreeBuilder(std::vector<GenericAabbTree>& nodes, std::vector<xmodel::CommonCollisionLeaf>& items, std::vector<Bounds>& itemBounds, const bool split)
             : m_nodes(nodes),
               m_items(items),
-              m_item_bounds(itemBounds)
+              m_item_bounds(itemBounds),
+              m_split(split)
         {
         }
 
@@ -130,7 +152,7 @@ namespace
             m_nodes[treeIndex].childCount = 0;
 
             size_t midStart, lastStart;
-            if (m_nodes[treeIndex].itemCount > MAX_ITEMS_PER_LEAF && SplitAabbTree(m_nodes[treeIndex].itemCount, remap, &midStart, &lastStart))
+            if (m_split && m_nodes[treeIndex].itemCount > MAX_ITEMS_PER_LEAF && SplitAabbTree(m_nodes[treeIndex].itemCount, remap, &midStart, &lastStart))
             {
                 const auto subTreeStartIndex = m_nodes.size();
                 assert(m_nodes[treeIndex].firstChild == subTreeStartIndex);
@@ -273,19 +295,23 @@ namespace
             for (size_t i = 0; i < count; ++i)
                 globalBounds.ExpandFromBounds(bounds[remap[i]]);
 
-            size_t smallestAxis = globalBounds.m_maxs[0] - globalBounds.m_mins[0] > globalBounds.m_maxs[1] - globalBounds.m_mins[1];
-            if (globalBounds.m_maxs[smallestAxis] - globalBounds.m_mins[smallestAxis] > globalBounds.m_maxs[2] - globalBounds.m_mins[2])
+            const auto size = [&globalBounds](const size_t axis)
+            {
+                return static_cast<double>(globalBounds.m_maxs[axis]) - globalBounds.m_mins[axis];
+            };
+
+            size_t smallestAxis = size(0) > size(1);
+            if (size(smallestAxis) > size(2))
                 smallestAxis = 2;
 
             int axisBias[3];
             for (size_t i = 0; i < 3u; ++i)
             {
-                axisBias[i] = static_cast<int>((globalBounds.m_maxs[i] - globalBounds.m_mins[i] + 1.0f) * 10.0f
-                                                   / (globalBounds.m_maxs[smallestAxis] - globalBounds.m_mins[smallestAxis] + 1.0f)
-                                               + 0.4999999990686774);
+                const auto bias = StoreFloat((size(i) + 1.0) * 10.0 / (size(smallestAxis) + 1.0));
+                axisBias[i] = static_cast<int>(std::nearbyint(static_cast<double>(bias) + 0.4999999990686774));
             }
 
-            auto bestHeuristic = -1;
+            auto bestHeuristic = std::numeric_limits<int>::min();
             for (int axisIndex = 0; axisIndex < 3; ++axisIndex)
             {
                 size_t minMaxCount = 0;
@@ -304,9 +330,9 @@ namespace
                     }
                 }
 
-                std::sort(m_sorted_mins.data(), m_sorted_mins.data() + minMaxCount, std::greater());
-                std::sort(m_sorted_maxs.data(), m_sorted_maxs.data() + minMaxCount, std::greater());
-                std::sort(m_sorted_coplanar.data(), m_sorted_coplanar.data() + coplanarCount, std::greater());
+                std::sort(m_sorted_mins.data(), m_sorted_mins.data() + minMaxCount);
+                std::sort(m_sorted_maxs.data(), m_sorted_maxs.data() + minMaxCount);
+                std::sort(m_sorted_coplanar.data(), m_sorted_coplanar.data() + coplanarCount);
 
                 int sideFrontCount = 0;
                 int sideBackCount = static_cast<int>(count);
@@ -380,7 +406,8 @@ namespace
                             axisBias[axisIndex] + static_cast<int>(count) - std::abs(sideFrontCount - sideBackCount) - sideOnCount - 4 * sideSplitCount;
 
                         if (!sideOnCount && !sideSplitCount && !prevMinCount)
-                            heuristic += static_cast<int>(nextDist - dist);
+                            heuristic +=
+                                static_cast<int>(std::nearbyint(static_cast<double>(StoreFloat(static_cast<double>(nextDist) - dist)) + 9.313225746154785e-10));
 
                         if (heuristic > bestHeuristic)
                         {
@@ -389,13 +416,13 @@ namespace
                             if (sideOnCount || sideSplitCount || prevMinCount)
                                 chosenDist = dist;
                             else
-                                chosenDist = (dist + nextDist) * 0.5f;
+                                chosenDist = StoreFloat((static_cast<double>(dist) + nextDist) * 0.5);
                         }
                     }
                 }
             }
 
-            return bestHeuristic != -1;
+            return bestHeuristic != std::numeric_limits<int>::min();
         }
 
         void CreateAabbSubTrees(const size_t treeIndex, size_t* remap, const size_t firstIndex, const size_t count)
@@ -442,6 +469,7 @@ namespace
         std::vector<GenericAabbTree>& m_nodes;
         std::vector<xmodel::CommonCollisionLeaf>& m_items;
         std::vector<Bounds>& m_item_bounds;
+        bool m_split;
 
         // State
         std::vector<float> m_sorted_mins;
@@ -452,7 +480,7 @@ namespace
 
 namespace xmodel
 {
-    std::unique_ptr<CommonCollisionTree> CreateCollisionTree(const IRigidVertListAccessor& vertList)
+    std::unique_ptr<CommonCollisionTree> CreateCollisionTree(const IRigidVertListAccessor& vertList, const bool split)
     {
         auto tree = std::make_unique<CommonCollisionTree>();
 
@@ -475,12 +503,12 @@ namespace xmodel
             auto shouldMerge = false;
             if (lastMergeable)
             {
-                const auto prevVolume = prevBounds.GetVolume();
-                const auto thisVolume = triBounds.GetVolume();
+                const auto prevVolume = prevBounds.GetLeafVolume();
+                const auto thisVolume = triBounds.GetLeafVolume();
 
                 prevBounds.ExpandFromBounds(triBounds);
-                const auto combinedVolume = prevBounds.GetVolume();
-                if (combinedVolume <= prevVolume + thisVolume)
+                const auto combinedVolume = prevBounds.GetLeafVolume();
+                if (static_cast<double>(thisVolume) + prevVolume >= combinedVolume)
                     shouldMerge = true;
             }
 
@@ -505,11 +533,17 @@ namespace xmodel
 
         tree->trans = -globalBounds.m_mins;
         const auto globalDelta = globalBounds.GetDelta();
-        tree->scale = Eigen::Vector3f(std::numeric_limits<uint16_t>::max(), std::numeric_limits<uint16_t>::max(), std::numeric_limits<uint16_t>::max())
-                          .cwiseQuotient(globalDelta);
+        for (auto axis = 0; axis < 3; axis++)
+            tree->scale[axis] = StoreFloat(65535.0 / globalDelta[axis]);
+
+        const auto quantize = [&tree](const float value, const int axis, const double rounding)
+        {
+            const auto quantized = static_cast<int64_t>((static_cast<double>(tree->trans[axis]) + value) * tree->scale[axis] + rounding);
+            return static_cast<uint16_t>(std::clamp<int64_t>(quantized, 0, std::numeric_limits<uint16_t>::max()));
+        };
 
         std::vector<GenericAabbTree> nodes;
-        AabbTreeBuilder aabbTreeBuilder(nodes, tree->leafs, leafBounds);
+        AabbTreeBuilder aabbTreeBuilder(nodes, tree->leafs, leafBounds, split);
         aabbTreeBuilder.BuildAabbTree();
 
         const auto nodeCount = nodes.size();
@@ -525,19 +559,11 @@ namespace xmodel
             for (auto leafIndex = builtNode.firstItem; leafIndex < leafEnd; ++leafIndex)
                 nodeBounds.ExpandFromBounds(leafBounds[leafIndex]);
 
-            outNode.aabb.mins[0] = static_cast<uint16_t>(std::clamp<float>(
-                (nodeBounds.m_mins.x() + tree->trans[0]) * tree->scale[0] - 0.5f, std::numeric_limits<uint16_t>::min(), std::numeric_limits<uint16_t>::max()));
-            outNode.aabb.mins[1] = static_cast<uint16_t>(std::clamp<float>(
-                (nodeBounds.m_mins.y() + tree->trans[1]) * tree->scale[1] - 0.5f, std::numeric_limits<uint16_t>::min(), std::numeric_limits<uint16_t>::max()));
-            outNode.aabb.mins[2] = static_cast<uint16_t>(std::clamp<float>(
-                (nodeBounds.m_mins.z() + tree->trans[2]) * tree->scale[2] - 0.5f, std::numeric_limits<uint16_t>::min(), std::numeric_limits<uint16_t>::max()));
-
-            outNode.aabb.maxs[0] = static_cast<uint16_t>(std::clamp<float>(
-                (nodeBounds.m_maxs.x() + tree->trans[0]) * tree->scale[0] + 0.5f, std::numeric_limits<uint16_t>::min(), std::numeric_limits<uint16_t>::max()));
-            outNode.aabb.maxs[1] = static_cast<uint16_t>(std::clamp<float>(
-                (nodeBounds.m_maxs.y() + tree->trans[1]) * tree->scale[1] + 0.5f, std::numeric_limits<uint16_t>::min(), std::numeric_limits<uint16_t>::max()));
-            outNode.aabb.maxs[2] = static_cast<uint16_t>(std::clamp<float>(
-                (nodeBounds.m_maxs.z() + tree->trans[2]) * tree->scale[2] + 0.5f, std::numeric_limits<uint16_t>::min(), std::numeric_limits<uint16_t>::max()));
+            for (auto axis = 0; axis < 3; axis++)
+            {
+                outNode.aabb.mins[axis] = quantize(nodeBounds.m_mins[axis], axis, -0.5);
+                outNode.aabb.maxs[axis] = quantize(nodeBounds.m_maxs[axis], axis, 0.5);
+            }
 
             if (builtNode.childCount)
             {

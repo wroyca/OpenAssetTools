@@ -9,6 +9,7 @@
 #include <Eigen>
 #pragma warning(pop)
 
+#include <cstring>
 #include <deque>
 #include <exception>
 #include <format>
@@ -27,8 +28,8 @@ namespace
         friend bool operator==(const AccessorsForVertex& lhs, const AccessorsForVertex& rhs)
         {
             return lhs.m_position_accessor == rhs.m_position_accessor && lhs.m_normal_accessor == rhs.m_normal_accessor
-                   && lhs.m_color_accessor == rhs.m_color_accessor && lhs.m_uv_accessor == rhs.m_uv_accessor && lhs.m_joints_accessor == rhs.m_joints_accessor
-                   && lhs.m_weights_accessor == rhs.m_weights_accessor;
+                   && lhs.m_tangent_accessor == rhs.m_tangent_accessor && lhs.m_color_accessor == rhs.m_color_accessor && lhs.m_uv_accessor == rhs.m_uv_accessor
+                   && lhs.m_joints_accessor == rhs.m_joints_accessor && lhs.m_weights_accessor == rhs.m_weights_accessor;
         }
 
         friend bool operator!=(const AccessorsForVertex& lhs, const AccessorsForVertex& rhs)
@@ -38,6 +39,7 @@ namespace
 
         unsigned m_position_accessor;
         std::optional<unsigned> m_normal_accessor;
+        std::optional<unsigned> m_tangent_accessor;
         std::optional<unsigned> m_color_accessor;
         std::optional<unsigned> m_uv_accessor;
         std::optional<unsigned> m_joints_accessor;
@@ -92,6 +94,7 @@ template<> struct std::hash<AccessorsForVertex>
         std::size_t seed = 0x7E42C0E6;
         seed ^= (seed << 6) + (seed >> 2) + 0x47B15429 + static_cast<std::size_t>(v.m_position_accessor);
         seed ^= (seed << 6) + (seed >> 2) + 0x66847B5C + std::hash<std::optional<unsigned>>()(v.m_normal_accessor);
+        seed ^= (seed << 6) + (seed >> 2) + 0x5A1C3E27 + std::hash<std::optional<unsigned>>()(v.m_tangent_accessor);
         seed ^= (seed << 6) + (seed >> 2) + 0x77399D60 + std::hash<std::optional<unsigned>>()(v.m_color_accessor);
         seed ^= (seed << 6) + (seed >> 2) + 0x477AF9AB + std::hash<std::optional<unsigned>>()(v.m_uv_accessor);
         seed ^= (seed << 6) + (seed >> 2) + 0x4421B4D9 + std::hash<std::optional<unsigned>>()(v.m_joints_accessor);
@@ -269,6 +272,15 @@ namespace
             ).value_or(&nullAccessor);
             VerifyAccessorVertexCount("NORMAL", normalAccessor, vertexCount);
 
+            const auto* tangentAccessor = GetAccessorForIndex(
+                "TANGENT",
+                accessorsForVertex.m_tangent_accessor,
+                {JsonAccessorType::VEC4},
+                {JsonAccessorComponentType::FLOAT}
+            ).value_or(nullptr);
+            if (tangentAccessor)
+                VerifyAccessorVertexCount("TANGENT", tangentAccessor, vertexCount);
+
             const auto* uvAccessor = GetAccessorForIndex(
                 "TEXCOORD_0",
                 accessorsForVertex.m_uv_accessor,
@@ -305,6 +317,9 @@ namespace
             const auto colorUsesVec3 = colorAccessor->GetType().has_value() && colorAccessor->GetType().value() == JsonAccessorType::VEC3;
 
             const auto vertexOffset = static_cast<unsigned>(common.m_vertices.size());
+
+            if (tangentAccessor && common.m_tangents.size() < vertexOffset)
+                common.m_tangents.resize(vertexOffset, {0.0f, 0.0f, 0.0f, 1.0f});
             common.m_vertices.reserve(vertexOffset + vertexCount);
             common.m_vertex_bone_weights.reserve(vertexOffset + vertexCount);
             for (auto vertexIndex = 0u; vertexIndex < vertexCount; vertexIndex++)
@@ -345,6 +360,19 @@ namespace
                 RhcToLhcCoordinates(vertex.normal);
 
                 common.m_vertices.emplace_back(vertex);
+
+                if (tangentAccessor)
+                {
+                    float tangent[4];
+                    if (!tangentAccessor->GetFloatVec4(vertexIndex, tangent))
+                        throw GltfLoadException("Failed to load vertex tangent data from accessors");
+
+                    float tangentVector[3]{tangent[0], tangent[1], tangent[2]};
+                    RhcToLhcCoordinates(tangentVector);
+                    common.m_tangents.push_back({tangentVector[0], tangentVector[1], tangentVector[2], tangent[3]});
+                }
+                else if (!common.m_tangents.empty())
+                    common.m_tangents.push_back({0.0f, 0.0f, 0.0f, 1.0f});
 
                 XModelVertexBoneWeights vertexWeights{.weightOffset = static_cast<unsigned>(common.m_bone_weight_data.weights.size()), .weightCount = 0u};
                 for (auto i = 0u; i < std::extent_v<decltype(joints)>; i++)
@@ -387,6 +415,7 @@ namespace
             const AccessorsForVertex accessorsForVertex{
                 .m_position_accessor = *primitives.attributes.POSITION,
                 .m_normal_accessor = primitives.attributes.NORMAL,
+                .m_tangent_accessor = primitives.attributes.TANGENT,
                 .m_color_accessor = primitives.attributes.COLOR_0,
                 .m_uv_accessor = primitives.attributes.TEXCOORD_0,
                 .m_joints_accessor = primitives.attributes.JOINTS_0,
@@ -633,6 +662,22 @@ namespace
             if (!m_bad_rotation_formulas)
                 RhcToLhcQuaternion(bone.globalRotation);
 
+            if (parentIndex)
+            {
+                bone.localOffset[0] = localOffsetRhc[0];
+                bone.localOffset[1] = localOffsetRhc[1];
+                bone.localOffset[2] = localOffsetRhc[2];
+                bone.localRotation.x = localRotationRhc[0];
+                bone.localRotation.y = localRotationRhc[1];
+                bone.localRotation.z = localRotationRhc[2];
+                bone.localRotation.w = localRotationRhc[3];
+            }
+            else
+            {
+                std::memcpy(bone.localOffset, bone.globalOffset, sizeof(bone.localOffset));
+                bone.localRotation = bone.globalRotation;
+            }
+
             if (node.children)
             {
                 for (const auto childIndex : *node.children)
@@ -652,6 +697,27 @@ namespace
         {
             const auto boneCount = common.m_bones.size();
             m_gltf_to_common_joint_index_lookup.resize(boneCount);
+
+            auto rootsEnded = false;
+            auto inOrder = true;
+            for (auto boneIndex = 0u; boneIndex < boneCount && inOrder; ++boneIndex)
+            {
+                const auto& parentIndex = common.m_bones[boneIndex].parentIndex;
+                if (!parentIndex.has_value())
+                    inOrder = !rootsEnded;
+                else
+                {
+                    rootsEnded = true;
+                    inOrder = *parentIndex < boneIndex;
+                }
+            }
+
+            if (inOrder)
+            {
+                std::ranges::iota(m_gltf_to_common_joint_index_lookup, 0u);
+                return;
+            }
+
             auto reorderedBoneIndex = 0u;
 
             std::deque<unsigned> parentIndicesToTraverse;
@@ -722,7 +788,8 @@ namespace
             }
 
             ReorderBonesForXModels(common);
-            common.CalculateBoneLocalsFromGlobals();
+            if (m_bad_rotation_formulas)
+                common.CalculateBoneLocalsFromGlobals();
 
             return true;
         }
