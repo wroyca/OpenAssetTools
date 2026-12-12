@@ -295,19 +295,37 @@ namespace
 
             jStateBitsTableEntry.polygonOffset = static_cast<GfxPolygonOffset_e>(structured.polygonOffset);
 
-            if (structured.stencilFrontEnabled)
+#if defined(FEATURE_IW3)
+            const auto frontSet = structured.stencilFrontEnabled || structured.stencilFrontPass || structured.stencilFrontFail
+                                  || structured.stencilFrontZFail || structured.stencilFrontFunc;
+            const auto backSet = structured.stencilBackEnabled || structured.stencilBackPass || structured.stencilBackFail
+                                 || structured.stencilBackZFail || structured.stencilBackFunc;
+#else
+            const auto frontSet = structured.stencilFrontEnabled;
+            const auto backSet = structured.stencilBackEnabled;
+#endif
+
+            if (frontSet)
             {
                 JsonStencil jStencilFront;
                 CreateJsonStencil(
                     jStencilFront, structured.stencilFrontPass, structured.stencilFrontFail, structured.stencilFrontZFail, structured.stencilFrontFunc);
+#if defined(FEATURE_IW3)
+                if (!structured.stencilFrontEnabled)
+                    jStencilFront.enabled = false;
+#endif
                 jStateBitsTableEntry.stencilFront = jStencilFront;
             }
 
-            if (structured.stencilBackEnabled)
+            if (backSet)
             {
                 JsonStencil jStencilBack;
                 CreateJsonStencil(
                     jStencilBack, structured.stencilBackPass, structured.stencilBackFail, structured.stencilBackZFail, structured.stencilBackFunc);
+#if defined(FEATURE_IW3)
+                if (!structured.stencilBackEnabled)
+                    jStencilBack.enabled = false;
+#endif
                 jStateBitsTableEntry.stencilBack = jStencilBack;
             }
         }

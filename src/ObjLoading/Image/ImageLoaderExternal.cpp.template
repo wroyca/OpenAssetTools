@@ -119,7 +119,8 @@ namespace
 #ifdef FEATURE_IW3
             // The pixels stay in the file, but the game's zones describe them
             // anyway: the format the game uploads them in, which for 24-bit
-            // images is 32-bit, and the memory that takes.
+            // images is 32-bit, and the memory that takes, the same for both
+            // platforms.
             const auto* cardFormat = texture->GetFormat()->GetId() == ImageFormatId::B8_G8_R8 ? &format::B8_G8_R8_X8 : texture->GetFormat();
             const auto mipCount = texture->HasMipMaps() ? texture->GetMipMapCount() : 1;
             auto cardSize = 0uz;
@@ -130,7 +131,7 @@ namespace
             }
 
             image->category = IMG_CATEGORY_LOAD_FROM_FILE;
-            image->cardMemory.platform[0] = 0;
+            image->cardMemory.platform[0] = static_cast<int>(cardSize);
             image->cardMemory.platform[1] = static_cast<int>(cardSize);
 
             auto* loadDef = image->texture.loadDef;

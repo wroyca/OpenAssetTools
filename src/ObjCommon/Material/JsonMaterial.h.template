@@ -69,6 +69,9 @@ namespace GAME
         GfxStencilOp fail;
         GfxStencilOp zfail;
         GfxStencilFunc func;
+#if defined(FEATURE_IW3)
+        std::optional<bool> enabled;
+#endif
     };
 
     NLOHMANN_DEFINE_TYPE_EXTENSION(
@@ -77,6 +80,10 @@ namespace GAME
         fail,
         zfail,
         func
+#if defined(FEATURE_IW3)
+        ,
+        enabled
+#endif
     );
 
     enum class JsonAlphaTest
