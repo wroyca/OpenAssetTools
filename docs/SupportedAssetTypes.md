@@ -19,7 +19,7 @@ are supported to be dumped to disk (using `Unlinker`) and loaded from disk (usin
 | GfxImage             | ✅              | ✅              |                                                                              |
 | snd_alias_list_t     | ✅              | ✅              |                                                                              |
 | SndCurve             | ✅              | ✅              |                                                                              |
-| LoadedSound          | ✅              | ❌              |                                                                              |
+| LoadedSound          | ✅              | ✅              |                                                                              |
 | clipMap_t            | ❌              | ❌              |                                                                              |
 | ComWorld             | ❌              | ❌              |                                                                              |
 | GameWorldSp          | ❌              | ❌              |                                                                              |
