@@ -539,6 +539,13 @@ namespace
             materials.emplace_back(material);
         }
 
+        if (std::ranges::all_of(materials,
+                                [](const Material* material)
+                                {
+                                    return material->info.drawSurf.packed != 0u;
+                                }))
+            return;
+
         std::sort(materials.begin(),
                   materials.end(),
                   [](const Material* left, const Material* right)
