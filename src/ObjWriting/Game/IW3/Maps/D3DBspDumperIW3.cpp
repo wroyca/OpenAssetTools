@@ -18,6 +18,7 @@
 #include <cstring>
 #include <format>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <ostream>
 #include <set>
@@ -45,14 +46,6 @@ namespace
         int32_t maxs[3];
     };
 
-    struct ReflectionProbeColorCorrection
-    {
-        double blackLevel;
-        double whiteLevel;
-        double gamma;
-        double saturation;
-    };
-
     constexpr auto REFLECTION_PROBE_PIXEL_SIZE = 4uz;
     constexpr auto REFLECTION_PROBE_RAW_DATA_SIZE = 0x1FFF8uz;
     constexpr auto REFLECTION_PROBE_NAME_SIZE = 64uz;
@@ -67,9 +60,6 @@ namespace
     constexpr auto SKY_LIGHTMAP_INDEX = 31u;
     constexpr auto PI = 3.14159265358979323846;
     constexpr auto INVALID_STATIC_MODEL_INDEX = std::numeric_limits<size_t>::max();
-
-    // Matches the stock raw/reflections/reflections.csv "default" row.
-    constexpr auto DEFAULT_REFLECTION_PROBE_CORRECTION = ReflectionProbeColorCorrection{0.3, 0.7, 1.2, 0.5};
 
     struct LightmapPageLayout
     {
@@ -250,6 +240,14 @@ namespace
 
         // A leading comma marks a fastfile reference asset. Raw map entity text
         // needs the real xmodel name, otherwise Radiant looks for ",model".
+        return value->name[0] == ',' ? &value->name[1] : value->name;
+    }
+
+    [[nodiscard]] const char* NameOf(const FxEffectDef* value)
+    {
+        if (!value || !value->name)
+            return nullptr;
+
         return value->name[0] == ',' ? &value->name[1] : value->name;
     }
 
@@ -1211,7 +1209,9 @@ namespace
             const auto& partition = clipMap.partitions[i];
             const uint8_t padding[2]{};
             const auto firstTri = partition.firstTri;
-            const auto borderIndex = static_cast<uint32_t>(PointerIndex(clipMap.borders, PositiveCount(clipMap.borderCount), partition.borders));
+            const auto borderCount = PositiveCount(clipMap.borderCount);
+            const auto pastLast = clipMap.borders && partition.borders == clipMap.borders + borderCount;
+            const auto borderIndex = static_cast<uint32_t>(pastLast ? borderCount : PointerIndex(clipMap.borders, borderCount, partition.borders));
 
             AppendBytes(out, padding, sizeof(padding));
             Append(out, partition.triCount);
@@ -1736,39 +1736,13 @@ namespace
         return static_cast<uint32_t>(r) | (static_cast<uint32_t>(g) << 8u) | (static_cast<uint32_t>(b) << 16u) | (static_cast<uint32_t>(a) << 24u);
     }
 
-    [[nodiscard]] uint32_t TransformReflectionProbeColor(const uint8_t r, const uint8_t g, const uint8_t b)
+    [[nodiscard]] uint32_t
+        EstimateReflectionProbeSourceColor(const d3dbsp::ReflectionProbeColorCorrection& correction, const uint32_t targetColor, const double scale)
     {
         constexpr double LUMA_R = 0.1140000000596046;
         constexpr double LUMA_G = 0.5870000123977661;
         constexpr double LUMA_B = 0.2989999949932098;
 
-        const auto& correction = DEFAULT_REFLECTION_PROBE_CORRECTION;
-        const auto range = correction.whiteLevel - correction.blackLevel;
-
-        double color[3]{
-            std::pow(std::max(0.0, (static_cast<double>(r) / 255.0 - correction.blackLevel) / range), correction.gamma),
-            std::pow(std::max(0.0, (static_cast<double>(g) / 255.0 - correction.blackLevel) / range), correction.gamma),
-            std::pow(std::max(0.0, (static_cast<double>(b) / 255.0 - correction.blackLevel) / range), correction.gamma),
-        };
-
-        const auto luma = LUMA_R * color[0] + LUMA_G * color[1] + LUMA_B * color[2];
-        for (auto& channel : color)
-            channel = correction.saturation * channel + (1.0 - correction.saturation) * luma;
-
-        const auto scale = std::max({0.1, color[0], color[1], color[2]});
-        return PackRgba(ClampToByte(static_cast<int>(color[0] / scale * 255.0)),
-                        ClampToByte(static_cast<int>(color[1] / scale * 255.0)),
-                        ClampToByte(static_cast<int>(color[2] / scale * 255.0)),
-                        ClampToByte(static_cast<int>(255.0 * (scale * 0.25))));
-    }
-
-    [[nodiscard]] uint32_t EstimateReflectionProbeSourceColor(const uint32_t targetColor, const double scale)
-    {
-        constexpr double LUMA_R = 0.1140000000596046;
-        constexpr double LUMA_G = 0.5870000123977661;
-        constexpr double LUMA_B = 0.2989999949932098;
-
-        const auto& correction = DEFAULT_REFLECTION_PROBE_CORRECTION;
         const auto r = static_cast<double>(targetColor & 0xFFu);
         const auto g = static_cast<double>((targetColor >> 8u) & 0xFFu);
         const auto b = static_cast<double>((targetColor >> 16u) & 0xFFu);
@@ -1780,7 +1754,7 @@ namespace
         };
 
         const auto luma = LUMA_R * corrected[0] + LUMA_G * corrected[1] + LUMA_B * corrected[2];
-        const auto range = correction.whiteLevel - correction.blackLevel;
+        const auto range = static_cast<double>(correction.whiteLevel) - static_cast<double>(correction.blackLevel);
 
         uint8_t source[3]{};
         for (auto i = 0uz; i < 3uz; i++)
@@ -1796,14 +1770,16 @@ namespace
     class ReflectionProbeColorInverse
     {
     public:
-        ReflectionProbeColorInverse()
+        explicit ReflectionProbeColorInverse(const d3dbsp::ReflectionProbeColorCorrection& correction)
             : m_targets(SOURCE_COLOR_COUNT),
               m_sources_by_target(SOURCE_COLOR_COUNT)
         {
             for (auto source = 0u; source < SOURCE_COLOR_COUNT; source++)
             {
-                m_targets[source] = TransformReflectionProbeColor(
-                    static_cast<uint8_t>(source & 0xFFu), static_cast<uint8_t>((source >> 8u) & 0xFFu), static_cast<uint8_t>((source >> 16u) & 0xFFu));
+                m_targets[source] = d3dbsp::TransformReflectionProbeColor(correction,
+                                                                          static_cast<uint8_t>(source & 0xFFu),
+                                                                          static_cast<uint8_t>((source >> 8u) & 0xFFu),
+                                                                          static_cast<uint8_t>((source >> 16u) & 0xFFu));
                 m_sources_by_target[source] = source;
             }
 
@@ -1837,55 +1813,93 @@ namespace
         std::vector<uint32_t> m_sources_by_target;
     };
 
-    [[nodiscard]] uint32_t InvertReflectionProbeColor(const uint32_t targetColor, std::unordered_map<uint32_t, uint32_t>& cache)
+    [[nodiscard]] const ReflectionProbeColorInverse& InverseForCorrection(const size_t correctionIndex)
     {
-        const auto cached = cache.find(targetColor);
-        if (cached != cache.end())
-            return cached->second;
+        static std::vector<std::unique_ptr<ReflectionProbeColorInverse>> inverses(d3dbsp::KnownReflectionProbeColorCorrections().size());
 
-        static const ReflectionProbeColorInverse inverse;
-        if (const auto source = inverse.Find(targetColor))
+        auto& inverse = inverses[correctionIndex];
+        if (!inverse)
+            inverse = std::make_unique<ReflectionProbeColorInverse>(d3dbsp::KnownReflectionProbeColorCorrections()[correctionIndex]);
+
+        return *inverse;
+    }
+
+    [[nodiscard]] uint32_t PixelColor(const char* imageData, const size_t pixelIndex)
+    {
+        const auto* bytes = reinterpret_cast<const uint8_t*>(imageData) + pixelIndex * REFLECTION_PROBE_PIXEL_SIZE;
+        return PackRgba(bytes[0], bytes[1], bytes[2], bytes[3]);
+    }
+
+    // Return the index of the first known color correction that every pixel
+    // of the probe image has a source color under, or the default one if
+    // none does.
+    //
+    [[nodiscard]] size_t FindReflectionProbeColorCorrection(const char* imageData)
+    {
+        const auto pixelCount = REFLECTION_PROBE_RAW_DATA_SIZE / REFLECTION_PROBE_PIXEL_SIZE;
+        const auto correctionCount = d3dbsp::KnownReflectionProbeColorCorrections().size();
+        for (auto correctionIndex = 0uz; correctionIndex < correctionCount; correctionIndex++)
         {
-            cache.emplace(targetColor, *source);
-            return *source;
+            const auto& inverse = InverseForCorrection(correctionIndex);
+
+            auto invertible = true;
+            for (auto pixelIndex = 0uz; pixelIndex < pixelCount && invertible; pixelIndex++)
+                invertible = inverse.Find(PixelColor(imageData, pixelIndex)).has_value();
+
+            if (invertible)
+                return correctionIndex;
         }
 
-        // Some transformed colors have no source color under the default
-        // correction. The estimate transforms into a color that has one, so the
-        // next dump of the linked result does not change it again.
-        const auto alpha = static_cast<double>((targetColor >> 24u) & 0xFFu);
-        const auto minScale = alpha / 63.75;
-        const auto maxScale = (alpha + 1.0) / 63.75;
-        const auto estimated = EstimateReflectionProbeSourceColor(targetColor, (minScale + maxScale) * 0.5);
-        cache.emplace(targetColor, estimated);
-        return estimated;
+        return 0uz;
     }
 
     // The raw probe data has the layout of the runtime image, which the
     // loader copies pixel by pixel, so the inverted pixels are written in the
     // same order.
-    void AppendInvertedReflectionProbePixels(std::vector<std::byte>& out, const char* imageData, std::unordered_map<uint32_t, uint32_t>& colorCache)
+    //
+    // Some colors have no source color under the correction when it isn't the
+    // one the probe was made with. For those we estimate one that transforms
+    // into a color that does have one, so the next dump of the linked result
+    // doesn't change it again.
+    //
+    void AppendInvertedReflectionProbePixels(std::vector<std::byte>& out, const char* imageData, const size_t correctionIndex)
     {
-        const auto* bytes = reinterpret_cast<const uint8_t*>(imageData);
+        const auto& correction = d3dbsp::KnownReflectionProbeColorCorrections()[correctionIndex];
+        const auto& inverse = InverseForCorrection(correctionIndex);
         const auto pixelCount = REFLECTION_PROBE_RAW_DATA_SIZE / REFLECTION_PROBE_PIXEL_SIZE;
         for (auto pixelIndex = 0uz; pixelIndex < pixelCount; pixelIndex++)
         {
-            const auto pixelOffset = pixelIndex * REFLECTION_PROBE_PIXEL_SIZE;
-            const auto targetColor = PackRgba(bytes[pixelOffset], bytes[pixelOffset + 1uz], bytes[pixelOffset + 2uz], bytes[pixelOffset + 3uz]);
-            Append(out, InvertReflectionProbeColor(targetColor, colorCache));
+            const auto targetColor = PixelColor(imageData, pixelIndex);
+            if (const auto source = inverse.Find(targetColor))
+            {
+                Append(out, *source);
+                continue;
+            }
+
+            const auto alpha = static_cast<double>((targetColor >> 24u) & 0xFFu);
+            const auto minScale = alpha / 63.75;
+            const auto maxScale = (alpha + 1.0) / 63.75;
+            Append(out, EstimateReflectionProbeSourceColor(correction, targetColor, (minScale + maxScale) * 0.5));
         }
     }
 
-    [[nodiscard]] std::vector<std::byte> BuildReflectionProbeRecords(const GfxWorld& world)
+    struct ReflectionProbeRecords
     {
-        if (world.reflectionProbeCount <= 1u || !world.reflectionProbes)
-            return {};
+        std::vector<std::byte> data;
 
-        std::vector<std::byte> out;
-        std::unordered_map<uint32_t, uint32_t> colorCache;
-        // The linker discards the source color-correction name after baking the probe image.
-        // Emit a canonical empty/default record and invert pixels so relinking applies the same default transform.
-        const std::array<std::byte, REFLECTION_PROBE_NAME_SIZE> correctionName{};
+        // The indices of the known color corrections the probes name.
+        std::vector<size_t> corrections;
+    };
+
+    // The linker doesn't keep the name of the color correction a probe was
+    // made with, so we find one that makes the same image. A probe with the
+    // default correction gets no name, which the linker reads as "default".
+    //
+    [[nodiscard]] ReflectionProbeRecords BuildReflectionProbeRecords(const GfxWorld& world)
+    {
+        ReflectionProbeRecords records;
+        if (world.reflectionProbeCount <= 1u || !world.reflectionProbes)
+            return records;
 
         for (auto probeIndex = 1uz; probeIndex < world.reflectionProbeCount; probeIndex++)
         {
@@ -1897,12 +1911,51 @@ namespace
             if (!loadDef || loadDef->resourceSize != REFLECTION_PROBE_RAW_DATA_SIZE)
                 return {};
 
-            AppendBytes(out, probe.origin, sizeof(probe.origin));
-            AppendBytes(out, correctionName.data(), correctionName.size());
-            AppendInvertedReflectionProbePixels(out, loadDef->data, colorCache);
+            const auto correctionIndex = FindReflectionProbeColorCorrection(loadDef->data);
+            if (std::ranges::find(records.corrections, correctionIndex) == records.corrections.end())
+                records.corrections.emplace_back(correctionIndex);
+
+            std::array<std::byte, REFLECTION_PROBE_NAME_SIZE> correctionName{};
+            if (correctionIndex != 0uz)
+            {
+                const auto& name = d3dbsp::KnownReflectionProbeColorCorrections()[correctionIndex].name;
+                std::memcpy(correctionName.data(), name.data(), std::min(name.size(), correctionName.size() - 1uz));
+            }
+
+            AppendBytes(records.data, probe.origin, sizeof(probe.origin));
+            AppendBytes(records.data, correctionName.data(), correctionName.size());
+            AppendInvertedReflectionProbePixels(records.data, loadDef->data, correctionIndex);
         }
 
-        return out;
+        return records;
+    }
+
+    void DumpReflectionProbeColorCorrections(AssetDumpingContext& context, const std::vector<size_t>& corrections)
+    {
+        if (std::ranges::all_of(corrections,
+                                [](const size_t correctionIndex)
+                                {
+                                    return correctionIndex == 0uz;
+                                }))
+            return;
+
+        const auto assetFile = context.OpenAssetFile("reflections/reflections.csv");
+        if (!assetFile)
+            return;
+
+        auto sorted = corrections;
+        sorted.emplace_back(0uz);
+        std::ranges::sort(sorted);
+        const auto [first, last] = std::ranges::unique(sorted);
+        sorted.erase(first, last);
+
+        auto& stream = *assetFile;
+        stream << "name,black_level,white_level,gamma,saturation\n";
+        for (const auto correctionIndex : sorted)
+        {
+            const auto& correction = d3dbsp::KnownReflectionProbeColorCorrections()[correctionIndex];
+            stream << std::format("{},{},{},{},{}\n", correction.name, correction.blackLevel, correction.whiteLevel, correction.gamma, correction.saturation);
+        }
     }
 
     // The game's GfxAabbTree is 44 bytes, and the children offset of a node
@@ -2166,6 +2219,11 @@ namespace
         return result;
     }
 
+    [[nodiscard]] std::string FormatAngle(const float value)
+    {
+        return std::format("{:.9g}", value);
+    }
+
     [[nodiscard]] float StaticModelScale(const cStaticModel_s& staticModel)
     {
         const auto invScale =
@@ -2221,12 +2279,21 @@ namespace
         return bits < 0 ? -static_cast<int64_t>(bits & std::numeric_limits<int32_t>::max()) - 1 : static_cast<int64_t>(bits);
     }
 
-    // Sum of the ulp distances between the axis the loader would build from
-    // these values and the one stored in the zone, over the specified rows of
-    // the model axis. 0 means an exact match.
+    [[nodiscard]] bool LinkableAngles(const std::array<float, 3>& angles)
+    {
+        return std::ranges::all_of(angles,
+                                   [](const float angle)
+                                   {
+                                       return std::isfinite(angle) && std::abs(angle) <= 1080.0f;
+                                   });
+    }
+
     [[nodiscard]] uint64_t StaticModelAxisError(
         const cStaticModel_s& staticModel, const std::array<float, 3>& angles, const float reloadedScale, const unsigned firstRow, const unsigned lastRow)
     {
+        if (!LinkableAngles(angles))
+            return std::numeric_limits<uint64_t>::max() / 4u;
+
         float invScaledAxis[3][3]{};
         d3dbsp::StaticModelInvScaledAxis(angles, reloadedScale, invScaledAxis);
 
@@ -2268,9 +2335,23 @@ namespace
         return error;
     }
 
+    void SortUniqueCandidates(std::vector<float>& candidates)
+    {
+        std::ranges::sort(candidates, std::less{}, OrderedFloatBits);
+        const auto repeated = std::ranges::unique(candidates,
+                                                  [](const float a, const float b)
+                                                  {
+                                                      return OrderedFloatBits(a) == OrderedFloatBits(b);
+                                                  });
+        candidates.erase(repeated.begin(), repeated.end());
+    }
+
     void AddUlpCandidates(std::vector<float>& candidates, const float value, const int range)
     {
         candidates.emplace_back(value);
+        if (value == 0.0f)
+            candidates.emplace_back(-value);
+
         auto down = value;
         auto up = value;
         for (auto i = 0; i < range; i++)
@@ -2345,8 +2426,7 @@ namespace
             }
         }
 
-        std::sort(candidates.begin(), candidates.end());
-        candidates.erase(std::unique(candidates.begin(), candidates.end()), candidates.end());
+        SortUniqueCandidates(candidates);
         return candidates;
     }
 
@@ -2368,8 +2448,7 @@ namespace
                 candidates.emplace_back(std::strtof(std::format("{:.6g}", rounded + step * unit).c_str(), nullptr));
         }
 
-        std::sort(candidates.begin(), candidates.end());
-        candidates.erase(std::unique(candidates.begin(), candidates.end()), candidates.end());
+        SortUniqueCandidates(candidates);
         return candidates;
     }
 
@@ -2434,6 +2513,77 @@ namespace
             }
         }
 
+        if (std::abs(std::abs(derived.angles[0]) - 90.0f) < 0.01f)
+        {
+            const auto reloadedScale = ReloadedScale(derived.scale);
+            const auto tryAngles = [&](const std::vector<float>& pitches, const std::vector<float>& yaws, const std::vector<float>& rolls)
+            {
+                for (const auto pitchCandidate : pitches)
+                {
+                    for (const auto yawCandidate : yaws)
+                    {
+                        for (const auto rollCandidate : rolls)
+                        {
+                            const auto candidateError = error({pitchCandidate, yawCandidate, rollCandidate}, reloadedScale, true);
+                            if (candidateError < bestError)
+                            {
+                                bestError = candidateError;
+                                best = {
+                                    {pitchCandidate, yawCandidate, rollCandidate},
+                                    derived.scale
+                                };
+                                if (candidateError == 0u)
+                                    return true;
+                            }
+                        }
+                    }
+                }
+
+                return false;
+            };
+
+            if (drawInst)
+            {
+                const auto& axis = drawInst->placement.axis;
+                for (const auto sign : {1.0, -1.0})
+                {
+                    const auto yaw = std::atan2(sign * axis[0][1], sign * axis[0][0]) * 180.0 / PI;
+                    const auto roll = std::atan2(sign * axis[1][2], sign * axis[2][2]) * 180.0 / PI;
+                    if (tryAngles(RadiantAngleCandidates(derived.angles[0]), RadiantAngleCandidates(yaw), RadiantAngleCandidates(roll)))
+                        return best;
+                }
+            }
+
+            for (const auto quarters : {0, 1, -1, 2, -2, 3, -3, 4, -4})
+            {
+                const auto roll = 90.0 * quarters;
+                for (const auto direction : {1.0, -1.0})
+                {
+                    const auto yaw = derived.angles[1] + direction * (roll - derived.angles[2]);
+                    for (const auto pitchCandidate : RadiantAngleCandidates(derived.angles[0]))
+                    {
+                        for (const auto yawCandidate : RadiantAngleCandidates(yaw))
+                        {
+                            for (const auto rollCandidate : {static_cast<float>(roll), -static_cast<float>(roll)})
+                            {
+                                const auto candidateError = error({pitchCandidate, yawCandidate, rollCandidate}, reloadedScale, true);
+                                if (candidateError < bestError)
+                                {
+                                    bestError = candidateError;
+                                    best = {
+                                        {pitchCandidate, yawCandidate, rollCandidate},
+                                        derived.scale
+                                    };
+                                    if (candidateError == 0u)
+                                        return best;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         return best;
     }
 
@@ -2478,6 +2628,9 @@ namespace
 
     [[nodiscard]] uint64_t DynEntityQuatError(const DynEntityDef& dynEnt, const std::array<float, 3>& angles)
     {
+        if (!LinkableAngles(angles))
+            return std::numeric_limits<uint64_t>::max() / 4u;
+
         float axis[3][3]{};
         float quat[4]{};
         d3dbsp::AnglesToAxis(angles, axis);
@@ -2655,17 +2808,40 @@ namespace
         if (!world || !world->dpvs.smodelDrawInsts)
             return INVALID_STATIC_MODEL_INDEX;
 
+        const auto axisError = [&staticModel](const GfxStaticModelDrawInst& drawInst)
+        {
+            const auto& placement = drawInst.placement;
+            const auto invScale = 1.0 / static_cast<double>(placement.scale);
+            auto error = 0.0;
+            for (auto row = 0uz; row < 3uz; row++)
+            {
+                for (auto column = 0uz; column < 3uz; column++)
+                    error += std::abs(static_cast<double>(placement.axis[row][column]) * invScale - staticModel.invScaledAxis[column][row]);
+            }
+
+            return error;
+        };
+
+        auto best = INVALID_STATIC_MODEL_INDEX;
+        auto bestError = 0.0;
         for (auto drawIndex = 0uz; drawIndex < PositiveCount(world->dpvs.smodelCount); drawIndex++)
         {
             if (drawIndex < usedDrawInsts.size() && usedDrawInsts[drawIndex])
                 continue;
 
             const auto& drawInst = world->dpvs.smodelDrawInsts[drawIndex];
-            if (StaticModelNameMatches(staticModel, drawInst) && StaticModelOriginMatches(staticModel, drawInst))
-                return drawIndex;
+            if (!StaticModelNameMatches(staticModel, drawInst) || !StaticModelOriginMatches(staticModel, drawInst))
+                continue;
+
+            const auto error = axisError(drawInst);
+            if (best == INVALID_STATIC_MODEL_INDEX || error < bestError)
+            {
+                best = drawIndex;
+                bestError = error;
+            }
         }
 
-        return INVALID_STATIC_MODEL_INDEX;
+        return best;
     }
 
     [[nodiscard]] std::string StaticModelGroundLighting(const GfxStaticModelInst& inst, const GfxStaticModelDrawInst& drawInst)
@@ -2724,7 +2900,7 @@ namespace
         out += std::format("\"modelscale\" \"{}\"\n", FormatFloat(scale));
         out += std::format(
             "\"origin\" \"{} {} {}\"\n", FormatFloat(staticModel.origin[0]), FormatFloat(staticModel.origin[1]), FormatFloat(staticModel.origin[2]));
-        out += std::format("\"angles\" \"{} {} {}\"\n", FormatFloat(angles[0]), FormatFloat(angles[1]), FormatFloat(angles[2]));
+        out += std::format("\"angles\" \"{} {} {}\"\n", FormatAngle(angles[0]), FormatAngle(angles[1]), FormatAngle(angles[2]));
         AppendStaticModelSpawnFlags(out, world, staticModelIndex);
         AppendStaticModelGroundLighting(out, world, staticModelIndex);
         out += std::format("\"model\" \"{}\"\n", modelName);
@@ -2790,15 +2966,8 @@ namespace
         AppendDynModelPhysPreset(out, dynEnt);
         AppendFloat3Field(out, "origin", dynEnt.pose.origin);
         out += std::format("\"type\" \"{}\"\n", typeName);
-        out += std::format("\"angles\" \"{} {} {}\"\n", FormatFloat(angles[0]), FormatFloat(angles[1]), FormatFloat(angles[2]));
+        out += std::format("\"angles\" \"{} {} {}\"\n", FormatAngle(angles[0]), FormatAngle(angles[1]), FormatAngle(angles[2]));
 
-        // FindDynEntityAngles() finds the editor's angles for nearly every
-        // stock dyn model. The few it misses don't seem to come from the
-        // angles in the map at all: mp_backlot's map source has 3 of 74 whose
-        // written angles don't give the stored quaternion either, presumably
-        // edited after the zone was built. So keep those exactly. cod4map
-        // passes the key through and linker_pc ignores it.
-        //
         if (DynEntityQuatError(dynEnt, angles) != 0u)
         {
             const auto& quat = dynEnt.pose.quat;
@@ -2807,6 +2976,8 @@ namespace
 
         if (dynEnt.health != 0)
             out += std::format("\"health\" \"{}\"\n", dynEnt.health);
+        if (const auto* destroyFxName = NameOf(dynEnt.destroyFx); destroyFxName && *destroyFxName)
+            out += std::format("\"destroyEfx\" \"{}\"\n", destroyFxName);
         AppendDynEntityMassFields(out, dynEnt);
         out += std::format("\"model\" \"{}\"\n", modelName);
         out += "\"classname\" \"dyn_model\"\n";
@@ -3299,7 +3470,9 @@ namespace map_d3dbsp
         AddLump(lumps, LUMP_SIMPLE_VERTS, BuildVertices(*world, vertexLightmapRemaps));
         AddLump(lumps, LUMP_SIMPLE_INDICES, BuildIndices(*world));
         AddLump(lumps, LUMP_SIMPLE_AABBTREES, BuildAabbTrees(rawAabbTrees));
-        AddLump(lumps, LUMP_REFLECTION_PROBES, BuildReflectionProbeRecords(*world));
+        auto reflectionProbeRecords = BuildReflectionProbeRecords(*world);
+        AddLump(lumps, LUMP_REFLECTION_PROBES, std::move(reflectionProbeRecords.data));
+        DumpReflectionProbeColorCorrections(context, reflectionProbeRecords.corrections);
 
         // Keep the vertex layer data even when it's only the 4 bytes linker_pc
         // puts there for the unlayered geometry. It copies them from a stack
