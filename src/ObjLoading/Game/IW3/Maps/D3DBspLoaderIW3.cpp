@@ -811,27 +811,48 @@ namespace
         constexpr double LUMA_R = 0.1140000000596046;
         constexpr double LUMA_G = 0.5870000123977661;
         constexpr double LUMA_B = 0.2989999949932098;
-        constexpr double BLACK_LEVEL = 0.3;
-        constexpr double WHITE_LEVEL = 0.7;
-        constexpr double GAMMA = 1.2;
-        constexpr double SATURATION = 0.5;
+        constexpr float BLACK_LEVEL = 0.3f;
+        constexpr float WHITE_LEVEL = 0.7f;
+        constexpr float GAMMA = 1.2f;
+        constexpr float SATURATION = 0.5f;
+        constexpr float MAX_CHANNEL = 4.0f;
+        constexpr float MIN_SCALE = 0.1f;
 
-        const auto range = WHITE_LEVEL - BLACK_LEVEL;
-        double color[3]{
-            std::pow(std::max(0.0, (static_cast<double>(r) / 255.0 - BLACK_LEVEL) / range), GAMMA),
-            std::pow(std::max(0.0, (static_cast<double>(g) / 255.0 - BLACK_LEVEL) / range), GAMMA),
-            std::pow(std::max(0.0, (static_cast<double>(b) / 255.0 - BLACK_LEVEL) / range), GAMMA),
-        };
+        // The game computes this on the x87 but stores every intermediate
+        // value to a float, and the stored values are what we have to match:
+        // doing it all in double makes the odd byte come out one lower.
+        //
+        const auto range = static_cast<float>(static_cast<double>(WHITE_LEVEL) - static_cast<double>(BLACK_LEVEL));
+        const uint8_t in[3]{r, g, b};
+        float color[3];
+        for (auto i = 0uz; i < 3uz; i++)
+        {
+            const auto value = static_cast<float>(static_cast<double>(in[i]) / 255.0);
+            const auto level = static_cast<float>((static_cast<double>(value) - BLACK_LEVEL) / range);
+            color[i] = static_cast<float>(std::pow(static_cast<double>(std::max(level, 0.0f)), static_cast<double>(GAMMA)));
+        }
 
-        const auto luma = LUMA_R * color[0] + LUMA_G * color[1] + LUMA_B * color[2];
+        const auto luma = static_cast<float>(LUMA_G * color[1] + LUMA_R * color[0] + LUMA_B * color[2]);
         for (auto& channel : color)
-            channel = SATURATION * channel + (1.0 - SATURATION) * luma;
+            channel = static_cast<float>(SATURATION * static_cast<double>(channel) + (1.0 - SATURATION) * luma);
 
-        const auto scale = std::max({0.1, color[0], color[1], color[2]});
-        return PackRgba(ClampToByte(static_cast<int>(color[0] / scale * 255.0)),
-                        ClampToByte(static_cast<int>(color[1] / scale * 255.0)),
-                        ClampToByte(static_cast<int>(color[2] / scale * 255.0)),
-                        ClampToByte(static_cast<int>(255.0 * (scale * 0.25))));
+        auto scale = MIN_SCALE;
+        for (auto& channel : color)
+        {
+            if (static_cast<float>(static_cast<double>(MAX_CHANNEL) - channel) < 0.0f)
+                channel = MAX_CHANNEL;
+
+            scale = std::max(scale, channel);
+        }
+
+        uint8_t out[3];
+        for (auto i = 0uz; i < 3uz; i++)
+        {
+            const auto value = std::clamp(static_cast<float>(static_cast<double>(color[i]) / scale), 0.0f, 1.0f);
+            out[i] = static_cast<uint8_t>(static_cast<int>(static_cast<double>(value) * 255.0));
+        }
+
+        return PackRgba(out[0], out[1], out[2], ClampToByte(static_cast<int>(static_cast<double>(scale) * 0.25 * 255.0)));
     }
 
     [[nodiscard]] std::optional<uint8_t> ParseHexByte(const std::string_view value, const size_t offset)
