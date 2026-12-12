@@ -536,7 +536,6 @@ namespace xanim
                 boneTrack.m_trans = ReadTransTrack(stream, numLoopFrames, useByteIndices);
             }
         }
-        parts->SortBoneTracksForQuats();
 
         ReadNoteTracks(stream, *parts);
 

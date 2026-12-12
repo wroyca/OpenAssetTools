@@ -463,6 +463,10 @@ namespace
             }
             const auto commonParts = std::move(maybeCommonParts).value();
 
+            for (const auto& boneTrack : commonParts->m_bone_tracks)
+                m_script_strings.AddOrGetScriptString(boneTrack.m_name);
+            commonParts->SortBoneTracksForQuats();
+
             auto* parts = m_memory.Alloc<XAnimParts>();
             parts->name = m_memory.Dup(assetName.c_str());
 
