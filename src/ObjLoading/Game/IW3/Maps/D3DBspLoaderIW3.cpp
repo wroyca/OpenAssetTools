@@ -1601,17 +1601,15 @@ namespace
         // linker_pc sorts dynents by runtime xmodel pointer before splitting the
         // model/brush arrays. Pointer order depends on linker asset allocation,
         // not the BSP payload, so OAT writes a deterministic canonical order.
+        std::unordered_map<const XModel*, size_t> firstAppearance;
+        for (const auto& entry : validDynModels)
+            firstAppearance.try_emplace(entry.model, entry.sourceIndex);
+
         std::stable_sort(validDynModels.begin(),
                          validDynModels.end(),
-                         [](const DynModelBuildEntry& left, const DynModelBuildEntry& right)
+                         [&firstAppearance](const DynModelBuildEntry& left, const DynModelBuildEntry& right)
                          {
-                             const auto leftName = left.model && left.model->name ? left.model->name : "";
-                             const auto rightName = right.model && right.model->name ? right.model->name : "";
-                             const auto nameCompare = std::strcmp(leftName, rightName);
-                             if (nameCompare != 0)
-                                 return nameCompare < 0;
-
-                             return left.sourceIndex < right.sourceIndex;
+                             return firstAppearance.at(left.model) < firstAppearance.at(right.model);
                          });
 
         const auto count = std::min(validDynModels.size(), static_cast<size_t>(std::numeric_limits<uint16_t>::max()));
