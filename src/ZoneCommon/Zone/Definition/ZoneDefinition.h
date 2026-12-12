@@ -45,6 +45,16 @@ public:
     bool m_is_reference;
 };
 
+class ZoneDefinitionScriptStringsAsset
+{
+public:
+    ZoneDefinitionScriptStringsAsset(asset_type_t type, std::string name, size_t assetIndex);
+
+    asset_type_t m_asset_type;
+    std::string m_asset_name;
+    size_t m_asset_index;
+};
+
 class ZoneDefinitionProperties
 {
 public:
@@ -68,5 +78,6 @@ public:
     std::vector<std::string> m_targets_to_build;
     std::vector<std::string> m_gdts;
     std::vector<ZoneDefinitionAsset> m_assets;
+    std::vector<ZoneDefinitionScriptStringsAsset> m_script_strings_assets;
     std::vector<ZoneDefinitionObjContainer> m_obj_containers;
 };
