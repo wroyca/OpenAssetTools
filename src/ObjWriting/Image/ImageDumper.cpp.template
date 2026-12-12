@@ -75,9 +75,69 @@
 #include "Utils/Logging/Log.h"
 
 #include <cassert>
+#include <cstring>
+#include <memory>
 
 using namespace GAME;
 using namespace image;
+
+#ifdef FEATURE_IW3
+namespace
+{
+    std::unique_ptr<Texture> ConvertDxt5ToDxt3(const Texture& texture)
+    {
+        std::unique_ptr<Texture> result;
+        if (texture.GetTextureType() == TextureType::T_CUBE)
+            result = std::make_unique<TextureCube>(&format::BC2, texture.GetWidth(), texture.GetHeight(), texture.HasMipMaps());
+        else if (texture.GetTextureType() == TextureType::T_2D)
+            result = std::make_unique<Texture2D>(&format::BC2, texture.GetWidth(), texture.GetHeight(), texture.HasMipMaps());
+        else
+            return nullptr;
+
+        result->Allocate();
+        for (auto face = 0; face < texture.GetFaceCount(); face++)
+        {
+            for (auto mipLevel = 0; mipLevel < texture.GetMipMapCount(); mipLevel++)
+            {
+                const auto* in = texture.GetBufferForMipLevel(mipLevel, face);
+                auto* out = result->GetBufferForMipLevel(mipLevel, face);
+                for (auto offset = 0uz; offset + 16uz <= texture.GetSizeOfMipLevel(mipLevel); offset += 16uz)
+                {
+                    const auto* block = in + offset;
+
+                    unsigned alpha[8]{block[0], block[1]};
+                    for (auto i = 2u; i < 8u; i++)
+                    {
+                        if (alpha[0] > alpha[1])
+                            alpha[i] = ((8u - i) * alpha[0] + (i - 1u) * alpha[1]) / 7u;
+                        else if (i < 6u)
+                            alpha[i] = ((6u - i) * alpha[0] + (i - 1u) * alpha[1]) / 5u;
+                        else
+                            alpha[i] = i == 6u ? 0u : 255u;
+                    }
+
+                    uint64_t indices = 0u;
+                    for (auto i = 0u; i < 6u; i++)
+                        indices |= static_cast<uint64_t>(block[2u + i]) << (8u * i);
+
+                    uint64_t explicitAlpha = 0u;
+                    for (auto texel = 0u; texel < 16u; texel++)
+                    {
+                        const auto value = alpha[(indices >> (3u * texel)) & 7u];
+                        explicitAlpha |= static_cast<uint64_t>((value * 15u + 127u) / 255u) << (4u * texel);
+                    }
+
+                    for (auto i = 0u; i < 8u; i++)
+                        out[offset + i] = static_cast<uint8_t>(explicitAlpha >> (8u * i));
+                    std::memcpy(out + offset + 8u, block + 8u, 8u);
+                }
+            }
+        }
+
+        return result;
+    }
+} // namespace
+#endif
 
 #set CLASS_NAME "Dumper" + GAME
 
@@ -119,6 +179,15 @@ namespace image
             TextureConverter converter(texture.get(), &image::format::B8_G8_R8);
             texture = converter.Convert();
         }
+
+#ifdef FEATURE_IW3
+        if (image->texture.loadDef && image->texture.loadDef->format == static_cast<int>(oat::D3DFMT_DXT3)
+            && texture->GetFormat()->GetId() == ImageFormatId::BC3)
+        {
+            if (auto dxt3 = ConvertDxt5ToDxt3(*texture))
+                texture = std::move(dxt3);
+        }
+#endif
 
         if (!m_writer->SupportsImageFormat(texture->GetFormat()))
         {
