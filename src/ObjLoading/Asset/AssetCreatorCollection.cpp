@@ -109,6 +109,20 @@ AssetCreationResult AssetCreatorCollection::CreateDefaultAsset(const asset_type_
     return AssetCreationResult::NoAction();
 }
 
+void AssetCreatorCollection::AddScriptStringsOfIgnoredAsset(const asset_type_t assetType, const std::string& assetName, AssetCreationContext& context) const
+{
+    assert(assetType < m_asset_creators_by_type.size());
+
+    if (assetType < m_asset_creators_by_type.size())
+    {
+        for (const auto& creator : m_asset_creators_by_type[assetType])
+        {
+            if (creator->AddScriptStringsOfIgnoredAsset(assetName, context))
+                return;
+        }
+    }
+}
+
 void AssetCreatorCollection::FinalizeZone(AssetCreationContext& context) const
 {
     for (const auto& creator : m_sub_asset_creators)

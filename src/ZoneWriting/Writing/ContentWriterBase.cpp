@@ -28,10 +28,10 @@ void ContentWriterBase::WriteXString(const bool atStreamStart)
 
     assert(varXStringWritten.Offset() != nullptr);
 
-    if (m_stream->ReusableShouldWrite(*varXString, varXStringWritten))
+    if (m_stream->ReusableShouldWriteString(*varXString, varXStringWritten))
     {
         m_stream->Align(1);
-        m_stream->ReusableAddOffset(*varXString);
+        m_stream->ReusableAddStringOffset(*varXString);
         m_stream->WriteNullTerminated(*varXString);
 
         m_stream->MarkFollowing(varXStringWritten);

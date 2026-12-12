@@ -26,6 +26,11 @@ public:
     [[nodiscard]] virtual std::optional<asset_type_t> GetHandlingAssetType() const = 0;
     virtual AssetCreationResult CreateAsset(const std::string& assetName, AssetCreationContext& context) = 0;
 
+    virtual bool AddScriptStringsOfIgnoredAsset(const std::string& assetName, AssetCreationContext& context)
+    {
+        return false;
+    }
+
     virtual void FinalizeZone(AssetCreationContext& context) {}
 };
 

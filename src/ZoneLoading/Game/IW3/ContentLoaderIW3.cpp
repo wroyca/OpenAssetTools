@@ -45,7 +45,8 @@ void ContentLoader::LoadXAsset(const bool atStreamStart) const
     case type_index:                                                                                                                                           \
     {                                                                                                                                                          \
         Loader_##typeName loader(m_zone, m_stream);                                                                                                            \
-        loader.Load(&varXAsset->header.headerEntry);                                                                                                           \
+        if (auto* assetInfo = loader.Load(&varXAsset->header.headerEntry))                                                                                     \
+            m_zone.m_asset_list.emplace_back(assetInfo);                                                                                                       \
         break;                                                                                                                                                 \
     }
 #define SKIP_ASSET(type_index, typeName, headerEntry)                                                                                                          \

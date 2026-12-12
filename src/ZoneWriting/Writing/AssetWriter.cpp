@@ -23,11 +23,14 @@ void AssetWriter::UseScriptString(const scr_string_t scrString, const ZoneOutput
     assert(scrString < m_asset->m_zone->m_script_strings.Count());
 
     if (m_asset->m_zone == &m_zone)
+    {
+        *static_cast<scr_string_t*>(written.Offset()) = m_zone.m_script_strings.WrittenIndex(scrString);
         return;
+    }
 
     // The asset comes from a different zone, we need to translate it
     const auto strValue = m_asset->m_zone->m_script_strings.CValue(scrString);
-    *static_cast<scr_string_t*>(written.Offset()) = m_zone.m_script_strings.GetScriptString(strValue);
+    *static_cast<scr_string_t*>(written.Offset()) = m_zone.m_script_strings.WrittenIndex(m_zone.m_script_strings.GetScriptString(strValue));
 }
 
 void AssetWriter::WriteScriptStringArray(const bool atStreamStart, const size_t count)

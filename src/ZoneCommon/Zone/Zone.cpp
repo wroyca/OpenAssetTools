@@ -2,6 +2,8 @@
 
 #include "ZoneRegistry.h"
 
+#include <unordered_set>
+
 Zone::Zone(std::string name, const zone_priority_t priority, const GameId gameId, const GamePlatform platform)
     : m_name(std::move(name)),
       m_priority(priority),
@@ -34,4 +36,25 @@ void Zone::Register()
 ZoneMemory& Zone::Memory() const
 {
     return *m_memory;
+}
+
+std::vector<const XAssetInfoGeneric*> Zone::UnlistedReferences() const
+{
+    std::vector<const XAssetInfoGeneric*> result;
+    if (m_asset_list.empty())
+        return result;
+
+    const std::unordered_set<const XAssetInfoGeneric*> listed(m_asset_list.begin(), m_asset_list.end());
+    for (const auto* assetInfo : m_pools)
+    {
+        if (assetInfo->IsReference() && !listed.contains(assetInfo))
+            result.emplace_back(assetInfo);
+    }
+
+    return result;
+}
+
+std::string Zone::UnlistedReferencesName() const
+{
+    return m_name + "_references";
 }

@@ -25,6 +25,20 @@ private:
     bool m_failure;
 };
 
+class GlobalAssetPoolsScriptStringCollector : public AssetVisitor
+{
+public:
+    GlobalAssetPoolsScriptStringCollector(Zone& zone, Zone& foreignZone, AssetCreationContext& context);
+
+    std::optional<XAssetInfoGeneric*> Visit_Dependency(asset_type_t assetType, const char* assetName) override;
+    std::optional<scr_string_t> Visit_ScriptString(scr_string_t scriptString) override;
+
+private:
+    Zone& m_zone;
+    Zone& m_foreign_zone;
+    AssetCreationContext& m_context;
+};
+
 template<AssetDefinition Asset_t> class GlobalAssetPoolsLoader : public AssetCreator<Asset_t>
 {
 public:
@@ -51,6 +65,19 @@ public:
         newAsset->m_zone = existingAsset->m_zone;
 
         return AssetCreationResult::Success(newAsset);
+    }
+
+    bool AddScriptStringsOfIgnoredAsset(const std::string& assetName, AssetCreationContext& context) override
+    {
+        auto* existingAsset = GameGlobalAssetPools::GetGlobalPoolsForGame(m_zone.m_game_id)->GetAsset<Asset_t>(assetName);
+        if (!existingAsset || existingAsset->IsReference())
+            return false;
+
+        GlobalAssetPoolsScriptStringCollector collector(m_zone, *existingAsset->m_zone, context);
+        AssetMarker<Asset_t> marker(collector);
+        marker.Mark(existingAsset->Asset());
+
+        return true;
     }
 
 private:

@@ -5,6 +5,7 @@
 #include "IObjLoader.h"
 #include "SearchPath/OutputPathFilesystem.h"
 
+#include <algorithm>
 #include <cassert>
 
 namespace
@@ -76,10 +77,13 @@ namespace zone_creator
 
         for (const auto& assetEntry : context.m_definition->m_assets)
         {
-            const auto* createdAsset = creationContext.LoadDependencyGeneric(assetEntry.m_asset_type, assetEntry.m_asset_name);
+            auto* createdAsset = creationContext.LoadDependencyGeneric(assetEntry.m_asset_type, assetEntry.m_asset_name);
 
             if (!createdAsset)
                 return nullptr;
+
+            if (std::ranges::find(zone->m_asset_list, createdAsset) == zone->m_asset_list.end())
+                zone->m_asset_list.emplace_back(createdAsset);
 
             ++zoneDefinitionContext.m_asset_index_in_definition;
         }

@@ -1,5 +1,6 @@
 #include "AssetCreationContext.h"
 
+#include "Pool/GlobalAssetPool.h"
 #include "Utils/Logging/Log.h"
 
 #include <cassert>
@@ -158,7 +159,10 @@ XAssetInfoGeneric* AssetCreationContext::LoadDependencyGeneric(const asset_type_
     const auto assetTypeName = m_game.GetAssetTypeName(assetType).value_or("unknown");
 
     if (m_ignored_asset_lookup->IsAssetIgnored(assetType, assetName))
+    {
+        AddScriptStringsOfIgnoredAsset(assetType, assetName);
         return LoadDefaultAssetDependency(assetType, std::format(",{}", assetName));
+    }
 
     const auto result = m_creators->CreateAsset(assetType, assetName, *this);
     if (result.HasTakenAction())
@@ -178,6 +182,27 @@ XAssetInfoGeneric* AssetCreationContext::LoadDependencyGeneric(const asset_type_
     }
 
     return nullptr;
+}
+
+void AssetCreationContext::LoadUnreferencedAssetGeneric(const asset_type_t assetType, const std::string& assetName)
+{
+    if (m_zone.m_pools.GetAssetOrAssetReference(assetType, assetName))
+        return;
+
+    if (m_ignored_asset_lookup->IsAssetIgnored(assetType, assetName)
+        || GameGlobalAssetPools::GetGlobalPoolsForGame(m_zone.m_game_id)->GetAsset(assetType, assetName))
+        AddScriptStringsOfIgnoredAsset(assetType, assetName);
+    else
+        LoadDependencyGeneric(assetType, assetName);
+}
+
+void AssetCreationContext::AddScriptStringsOfIgnoredAsset(const asset_type_t assetType, const std::string& assetName)
+{
+    if (m_zone.m_pools.GetAssetOrAssetReference(assetType, assetName))
+        return;
+
+    if (m_ignored_assets_with_script_strings.emplace(assetType, assetName).second)
+        m_creators->AddScriptStringsOfIgnoredAsset(assetType, assetName, *this);
 }
 
 XAssetInfoGeneric* AssetCreationContext::LoadSubAssetGeneric(const asset_type_t subAssetType, const std::string& assetName)
