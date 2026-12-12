@@ -45,41 +45,81 @@
 #include "Techset/ShaderDumpingZoneState.h"
 #endif
 
+#include <algorithm>
 #include <cassert>
 #include <format>
+#include <string>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
 
 using namespace GAME;
 
 namespace
 {
 #if defined(DUMP_SHADERS)
-    void DumpPixelShader(const AssetDumpingContext& context, const MaterialPixelShader& pixelShader)
+    void WriteShaderFile(const AssetDumpingContext& context, const std::string& fileName, const std::string& data)
     {
-        const auto shaderFile = context.OpenAssetFile(shader::GetFileNameForPixelShaderAssetName(pixelShader.name));
+        const auto shaderFile = context.OpenAssetFile(fileName);
+        if (shaderFile)
+            shaderFile->write(data.data(), static_cast<std::streamsize>(data.size()));
+    }
 
-        if (!shaderFile)
-            return;
-
+    void DumpPixelShader(const AssetDumpingContext& context, const MaterialPixelShader& pixelShader, techset::ShaderDumpingZoneState& shaderState)
+    {
 #if defined(IS_DX11)
-        shaderFile->write(pixelShader.prog.loadDef.program, pixelShader.prog.loadDef.programSize);
+        std::string data(reinterpret_cast<const char*>(pixelShader.prog.loadDef.program), pixelShader.prog.loadDef.programSize);
+        WriteShaderFile(context, shader::GetFileNameForPixelShaderAssetName(pixelShader.name), data);
 #else
-        shaderFile->write(reinterpret_cast<const char*>(pixelShader.prog.loadDef.program),
-                          static_cast<std::streamsize>(pixelShader.prog.loadDef.programSize) * sizeof(*pixelShader.prog.loadDef.program));
+        std::string data(reinterpret_cast<const char*>(pixelShader.prog.loadDef.program),
+                         static_cast<size_t>(pixelShader.prog.loadDef.programSize) * sizeof(*pixelShader.prog.loadDef.program));
+        if (data.empty())
+        {
+            WriteShaderFile(context, shader::GetFileNameForPixelShaderAssetName(pixelShader.name), data);
+            return;
+        }
+
+        const auto version = static_cast<uint32_t>(pixelShader.prog.loadDef.program[0]);
+        auto plain = false;
+        const auto displaced = shaderState.ClaimPixelShaderName(pixelShader.name, {.m_version = version, .m_data = data}, plain);
+        if (plain)
+            WriteShaderFile(context, shader::GetFileNameForPixelShaderAssetName(pixelShader.name), data);
+
+        if (!displaced.m_data.empty())
+        {
+            WriteShaderFile(context,
+                            shader::GetFileNameForPixelShaderAssetName(pixelShader.name, (displaced.m_version >> 8) & 0xFFu, displaced.m_version & 0xFFu),
+                            displaced.m_data);
+        }
 #endif
     }
 
-    void DumpVertexShader(const AssetDumpingContext& context, const MaterialVertexShader& vertexShader)
+    void DumpVertexShader(const AssetDumpingContext& context, const MaterialVertexShader& vertexShader, techset::ShaderDumpingZoneState& shaderState)
     {
-        const auto shaderFile = context.OpenAssetFile(shader::GetFileNameForVertexShaderAssetName(vertexShader.name));
-
-        if (!shaderFile)
-            return;
-
 #if defined(IS_DX11)
-        shaderFile->write(vertexShader.prog.loadDef.program, vertexShader.prog.loadDef.programSize);
+        std::string data(reinterpret_cast<const char*>(vertexShader.prog.loadDef.program), vertexShader.prog.loadDef.programSize);
+        WriteShaderFile(context, shader::GetFileNameForVertexShaderAssetName(vertexShader.name), data);
 #else
-        shaderFile->write(reinterpret_cast<const char*>(vertexShader.prog.loadDef.program),
-                          static_cast<std::streamsize>(vertexShader.prog.loadDef.programSize) * sizeof(*vertexShader.prog.loadDef.program));
+        std::string data(reinterpret_cast<const char*>(vertexShader.prog.loadDef.program),
+                         static_cast<size_t>(vertexShader.prog.loadDef.programSize) * sizeof(*vertexShader.prog.loadDef.program));
+        if (data.empty())
+        {
+            WriteShaderFile(context, shader::GetFileNameForVertexShaderAssetName(vertexShader.name), data);
+            return;
+        }
+
+        const auto version = static_cast<uint32_t>(vertexShader.prog.loadDef.program[0]);
+        auto plain = false;
+        const auto displaced = shaderState.ClaimVertexShaderName(vertexShader.name, {.m_version = version, .m_data = data}, plain);
+        if (plain)
+            WriteShaderFile(context, shader::GetFileNameForVertexShaderAssetName(vertexShader.name), data);
+
+        if (!displaced.m_data.empty())
+        {
+            WriteShaderFile(context,
+                            shader::GetFileNameForVertexShaderAssetName(vertexShader.name, (displaced.m_version >> 8) & 0xFFu, displaced.m_version & 0xFFu),
+                            displaced.m_data);
+        }
 #endif
     }
 
@@ -96,11 +136,11 @@ namespace
             {
                 const auto* pixelShader = technique->passArray[passIndex].pixelShader;
                 if (pixelShader && shaderState->ShouldDumpPixelShader(pixelShader))
-                    DumpPixelShader(context, *pixelShader);
+                    DumpPixelShader(context, *pixelShader, *shaderState);
 
                 const auto* vertexShader = technique->passArray[passIndex].vertexShader;
                 if (vertexShader && shaderState->ShouldDumpVertexShader(vertexShader))
-                    DumpVertexShader(context, *vertexShader);
+                    DumpVertexShader(context, *vertexShader, *shaderState);
             }
         }
     }
@@ -379,6 +419,69 @@ namespace
         return commonTechnique;
     }
 
+#if defined(FEATURE_IW3)
+    std::unordered_map<const void*, std::string> FindTechniqueFileNames(const Zone& zone)
+    {
+        std::unordered_map<std::string, std::vector<const MaterialTechnique*>> byName;
+        std::unordered_map<const MaterialTechnique*, std::vector<std::string>> techsetNames;
+        for (const auto* assetInfo : zone.m_pools)
+        {
+            if (assetInfo->m_type != AssetTechniqueSet::EnumEntry || assetInfo->IsReference())
+                continue;
+
+            const auto* techset = static_cast<const XAssetInfo<MaterialTechniqueSet>*>(assetInfo)->Asset();
+            for (const auto* technique : techset->techniques)
+            {
+                if (!technique || !technique->name)
+                    continue;
+
+                auto& names = techsetNames[technique];
+                if (names.empty())
+                {
+                    auto& techniques = byName[technique->name];
+                    techniques.emplace_back(technique);
+                }
+
+                names.emplace_back(techset->name);
+            }
+        }
+
+        const auto directoryOf = [](const std::string& name)
+        {
+            const auto separator = name.rfind('/');
+            return separator != std::string::npos ? name.substr(0, separator + 1) : std::string();
+        };
+
+        std::unordered_map<const void*, std::string> fileNames;
+        for (const auto& [name, techniques] : byName)
+        {
+            if (techniques.size() < 2)
+                continue;
+
+            std::unordered_set<std::string> taken;
+            for (const auto* technique : techniques)
+            {
+                auto directories = techsetNames[technique];
+                for (auto& techsetName : directories)
+                    techsetName = directoryOf(techsetName);
+
+                std::ranges::sort(directories);
+                const auto fileName = directories.front() + name;
+                if (taken.emplace(fileName).second)
+                    fileNames.emplace(technique, fileName);
+            }
+        }
+
+        return fileNames;
+    }
+
+    void FindTechniqueFileNames(const AssetDumpingContext& context, techset::TechniqueDumpingZoneState& techniqueState)
+    {
+        if (!techniqueState.HasTechniqueFileNames())
+            techniqueState.SetTechniqueFileNames(FindTechniqueFileNames(context.m_zone));
+    }
+#endif
+
     void DumpTechniques(AssetDumpingContext& context, const MaterialTechniqueSet& techset, const bool debug)
     {
         auto* techniqueState = context.GetZoneAssetDumperState<techset::TechniqueDumpingZoneState>();
@@ -387,7 +490,8 @@ namespace
         {
             if (technique && techniqueState->ShouldDumpTechnique(technique))
             {
-                const auto commonTechnique = ConvertToCommonTechnique(*technique, debug);
+                auto commonTechnique = ConvertToCommonTechnique(*technique, debug);
+                commonTechnique.m_name = techniqueState->GetTechniqueFileName(technique, commonTechnique.m_name);
 
                 techset::DumpCommonTechnique(context,
                                              commonTechnique,
@@ -404,7 +508,7 @@ namespace
         }
     }
 
-    techset::CommonTechset ConvertToCommonTechset(const MaterialTechniqueSet& techset)
+    techset::CommonTechset ConvertToCommonTechset(const MaterialTechniqueSet& techset, const techset::TechniqueDumpingZoneState& techniqueState)
     {
         std::vector<std::string> techniqueNames(std::extent_v<decltype(techniqueTypeNames)>);
 
@@ -412,15 +516,16 @@ namespace
         {
             const auto* technique = techset.techniques[techniqueIndex];
             if (technique && technique->name)
-                techniqueNames[techniqueIndex] = technique->name;
+                techniqueNames[techniqueIndex] = techniqueState.GetTechniqueFileName(technique, technique->name);
         }
 
         return techset::CommonTechset(techset.name, std::move(techniqueNames));
     }
 
-    void DumpTechset(const AssetDumpingContext& context, const MaterialTechniqueSet& techset)
+    void DumpTechset(AssetDumpingContext& context, const MaterialTechniqueSet& techset)
     {
-        const auto commonTechset = ConvertToCommonTechset(techset);
+        const auto* techniqueState = context.GetZoneAssetDumperState<techset::TechniqueDumpingZoneState>();
+        const auto commonTechset = ConvertToCommonTechset(techset, *techniqueState);
 
         techset::DumpCommonTechset(commonTechniqueTypeNames, context, commonTechset);
     }
@@ -444,6 +549,9 @@ namespace techset
     void CLASS_NAME::DumpAsset(AssetDumpingContext& context, const XAssetInfo<AssetTechniqueSet::Type>& asset)
     {
         const auto* techniqueSet = asset.Asset();
+#if defined(FEATURE_IW3)
+        FindTechniqueFileNames(context, *context.GetZoneAssetDumperState<techset::TechniqueDumpingZoneState>());
+#endif
         DumpTechset(context, *techniqueSet);
         DumpTechniques(context, *techniqueSet, m_debug);
 #if defined(DUMP_SHADERS)

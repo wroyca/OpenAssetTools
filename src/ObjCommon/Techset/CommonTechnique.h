@@ -275,6 +275,7 @@ namespace techset
 
         CommonTechniqueShaderType m_type;
         std::string m_name;
+        std::optional<std::pair<unsigned, unsigned>> m_version;
         std::optional<CommonTechniqueShaderBin> m_bin;
     };
 

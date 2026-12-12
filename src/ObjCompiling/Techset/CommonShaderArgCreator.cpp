@@ -72,19 +72,19 @@ namespace
             DetermineSupportedArgumentTypes();
         }
 
-        std::expected<void, std::string> EnterShader(const techset::CommonTechniqueShaderType shaderType, const std::string& name) override
+        std::expected<void, std::string> EnterShader(const techset::CommonTechniqueShader& shader) override
         {
-            m_shader_type = shaderType;
-            m_shader_name = name;
+            m_shader_type = shader.m_type;
+            m_shader_name = shader.m_name;
 
             std::optional<techset::CommonTechniqueShaderBin> maybeShader;
-            if (shaderType == techset::CommonTechniqueShaderType::VERTEX)
+            if (shader.m_type == techset::CommonTechniqueShaderType::VERTEX)
             {
-                maybeShader = m_shader_loader.LoadVertexShader(name);
+                maybeShader = m_shader_loader.LoadVertexShader(shader);
             }
-            else if (shaderType == techset::CommonTechniqueShaderType::PIXEL)
+            else if (shader.m_type == techset::CommonTechniqueShaderType::PIXEL)
             {
-                maybeShader = m_shader_loader.LoadPixelShader(name);
+                maybeShader = m_shader_loader.LoadPixelShader(shader);
             }
 
             if (!maybeShader)
@@ -394,15 +394,15 @@ namespace
         {
         }
 
-        std::expected<void, std::string> EnterShader(const techset::CommonTechniqueShaderType shaderType, const std::string& name) override
+        std::expected<void, std::string> EnterShader(const techset::CommonTechniqueShader& shader) override
         {
-            auto result = BaseCommonShaderArgCreator::EnterShader(shaderType, name);
+            auto result = BaseCommonShaderArgCreator::EnterShader(shader);
             if (!result)
                 return std::move(result);
 
             m_shader_info = d3d9::ShaderAnalyser::GetShaderInfo(m_bin.m_shader_bin, m_bin.m_shader_bin_size);
             if (!m_shader_info)
-                return std::unexpected(std::format("Failed to analyse dx9 shader {}", name));
+                return std::unexpected(std::format("Failed to analyse dx9 shader {}", shader.m_name));
 
             m_arg_added = std::vector(m_shader_info->m_constants.size(), false);
 
@@ -611,15 +611,15 @@ namespace
         {
         }
 
-        std::expected<void, std::string> EnterShader(const techset::CommonTechniqueShaderType shaderType, const std::string& name) override
+        std::expected<void, std::string> EnterShader(const techset::CommonTechniqueShader& shader) override
         {
-            auto result = BaseCommonShaderArgCreator::EnterShader(shaderType, name);
+            auto result = BaseCommonShaderArgCreator::EnterShader(shader);
             if (!result)
                 return std::move(result);
 
             m_shader_info = d3d11::ShaderAnalyser::GetShaderInfo(m_bin.m_shader_bin, m_bin.m_shader_bin_size);
             if (!m_shader_info)
-                return std::unexpected(std::format("Failed to analyse dx11 shader {}", name));
+                return std::unexpected(std::format("Failed to analyse dx11 shader {}", shader.m_name));
 
             CountShaderArgs();
 

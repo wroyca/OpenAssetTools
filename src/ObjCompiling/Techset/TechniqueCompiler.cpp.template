@@ -38,6 +38,7 @@
 #include "Techset/CommonTechniqueLoader.h"
 #include "Techset/CommonVertexDeclCreator.h"
 #include "Techset/LiteralConstsZoneState.h"
+#include "Shader/ShaderCommon.h"
 #include "Utils/StringUtils.h"
 
 #if defined(FEATURE_T6)
@@ -189,6 +190,18 @@ namespace
         pass.vertexDecl = vertexDeclAsset ? vertexDeclAsset->Asset() : nullptr;
     }
 
+#if defined(SHADERS_ARE_SUBASSETS)
+    std::string ShaderSubAssetName(const techset::CommonTechniqueShader& shader)
+    {
+#if defined(IS_DX9)
+        if (shader.m_version)
+            return ::shader::GetVersionedShaderAssetName(shader.m_name, shader.m_version->first, shader.m_version->second);
+#endif
+
+        return shader.m_name;
+    }
+#endif
+
     void ConvertMaterialPass(MaterialPass& pass, const techset::CommonPass& commonPass, AssetCreationContext& context, MemoryManager& memory)
     {
         ConvertVertexDecl(pass, commonPass.m_vertex_declaration, context);
@@ -196,7 +209,7 @@ namespace
         if (!commonPass.m_vertex_shader.m_name.empty())
         {
 #if defined(SHADERS_ARE_SUBASSETS)
-            auto* vertexShaderAsset = context.LoadSubAsset<SubAssetVertexShader>(commonPass.m_vertex_shader.m_name);
+            auto* vertexShaderAsset = context.LoadSubAsset<SubAssetVertexShader>(ShaderSubAssetName(commonPass.m_vertex_shader));
 #else
             auto* vertexShaderAsset = context.LoadDependency<AssetVertexShader>(commonPass.m_vertex_shader.m_name);
 #endif
@@ -207,7 +220,7 @@ namespace
         if (!commonPass.m_pixel_shader.m_name.empty())
         {
 #if defined(SHADERS_ARE_SUBASSETS)
-            auto* pixelShaderAsset = context.LoadSubAsset<SubAssetPixelShader>(commonPass.m_pixel_shader.m_name);
+            auto* pixelShaderAsset = context.LoadSubAsset<SubAssetPixelShader>(ShaderSubAssetName(commonPass.m_pixel_shader));
 #else
             auto* pixelShaderAsset = context.LoadDependency<AssetPixelShader>(commonPass.m_pixel_shader.m_name);
 #endif
@@ -382,12 +395,12 @@ namespace
         {
         }
 
-        std::optional<techset::CommonTechniqueShaderBin> LoadVertexShader(const std::string& name) override
+        std::optional<techset::CommonTechniqueShaderBin> LoadVertexShader(const techset::CommonTechniqueShader& techniqueShader) override
         {
 #if defined(SHADERS_ARE_SUBASSETS)
-            auto* shaderAsset = m_context.LoadSubAsset<SubAssetVertexShader>(name);
+            auto* shaderAsset = m_context.LoadSubAsset<SubAssetVertexShader>(ShaderSubAssetName(techniqueShader));
 #else
-            auto* shaderAsset = m_context.ForceLoadDependency<AssetVertexShader>(name);
+            auto* shaderAsset = m_context.ForceLoadDependency<AssetVertexShader>(techniqueShader.m_name);
 #endif
             if (!shaderAsset)
                 return std::nullopt;
@@ -408,12 +421,12 @@ namespace
             };
         }
 
-        std::optional<techset::CommonTechniqueShaderBin> LoadPixelShader(const std::string& name) override
+        std::optional<techset::CommonTechniqueShaderBin> LoadPixelShader(const techset::CommonTechniqueShader& techniqueShader) override
         {
 #if defined(SHADERS_ARE_SUBASSETS)
-            auto* shaderAsset = m_context.LoadSubAsset<SubAssetPixelShader>(name);
+            auto* shaderAsset = m_context.LoadSubAsset<SubAssetPixelShader>(ShaderSubAssetName(techniqueShader));
 #else
-            auto* shaderAsset = m_context.ForceLoadDependency<AssetPixelShader>(name);
+            auto* shaderAsset = m_context.ForceLoadDependency<AssetPixelShader>(techniqueShader.m_name);
 #endif
             if (!shaderAsset)
                 return std::nullopt;
@@ -463,6 +476,11 @@ namespace
 
             if (!commonTechnique)
                 return failure ? AssetCreationResult::Failure() : AssetCreationResult::NoAction();
+
+#if defined(FEATURE_IW3)
+            if (const auto separator = commonTechnique->m_name.rfind('/'); separator != std::string::npos)
+                commonTechnique->m_name.erase(0, separator + 1);
+#endif
 
             auto* convertedTechnique = ConvertTechnique(*commonTechnique, context, m_memory);
             assert(convertedTechnique);

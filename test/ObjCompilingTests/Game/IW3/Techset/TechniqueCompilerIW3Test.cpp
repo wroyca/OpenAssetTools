@@ -22,6 +22,21 @@ namespace fs = std::filesystem;
 
 namespace
 {
+    std::string ReadTestFile(const std::string& fileName)
+    {
+        const auto filePath = oat::paths::GetTestDirectory() / "ObjCompilingTests/Game/IW3/Techset" / fileName;
+        const auto fileSize = static_cast<size_t>(fs::file_size(filePath));
+
+        std::ifstream file(filePath, std::ios::binary);
+        REQUIRE(file.is_open());
+
+        std::string data(fileSize, '\0');
+        file.read(data.data(), fileSize);
+        REQUIRE(file.gcount() == static_cast<std::streamsize>(fileSize));
+
+        return data;
+    }
+
     void GivenVertexShaderFile(const std::string& name, MockSearchPath& searchPath)
     {
         const auto filePath = oat::paths::GetTestDirectory() / "ObjCompilingTests/Game/IW3/Techset" / std::format("vs_{}.cso", name);
@@ -154,6 +169,81 @@ TEST_CASE("TechniqueCompilerIW3", "[iw3][techset][compiler]")
         CHECK(pass.args[1].u.codeConst.index == CONST_SRC_CODE_TRANSPOSE_VIEW_PROJECTION_MATRIX);
         CHECK(pass.args[1].u.codeConst.firstRow == 0);
         CHECK(pass.args[1].u.codeConst.rowCount == 4);
+    }
+
+    SECTION("Loads shaders from the directory of the stated version")
+    {
+        searchPath.AddFileData("techniques/zprepass.tech", R"TECHNIQUE(
+{
+  stateMap "passthrough";
+
+  vertexShader 3.0 "simple.hlsl"
+  {
+  }
+
+  pixelShader 3.0 "simple.hlsl"
+  {
+  }
+
+  vertex.position = code.position;
+}
+)TECHNIQUE");
+
+        searchPath.AddFileData(shader::GetFileNameForVertexShaderAssetName("simple.hlsl", 3, 0), ReadTestFile("vs_simple.hlsl.cso"));
+        searchPath.AddFileData(shader::GetFileNameForPixelShaderAssetName("simple.hlsl", 3, 0), ReadTestFile("ps_simple.hlsl.cso"));
+
+        auto result = loader->CreateSubAsset("zprepass", context);
+        REQUIRE(result.HasBeenSuccessful());
+
+        const auto* technique = reinterpret_cast<XAssetInfo<MaterialTechnique>*>(result.GetAssetInfo())->Asset();
+        REQUIRE(technique->passCount == 1);
+        REQUIRE(technique->passArray[0].vertexShader);
+        CHECK(technique->passArray[0].vertexShader->name == "simple.hlsl"s);
+        REQUIRE(technique->passArray[0].pixelShader);
+        CHECK(technique->passArray[0].pixelShader->name == "simple.hlsl"s);
+    }
+
+    SECTION("Keeps shaders of the same name apart by version")
+    {
+        const std::string technique = R"TECHNIQUE(
+{
+  stateMap "passthrough";
+
+  vertexShader VERSION "simple.hlsl"
+  {
+  }
+
+  pixelShader VERSION "simple.hlsl"
+  {
+  }
+
+  vertex.position = code.position;
+}
+)TECHNIQUE";
+        const auto withVersion = [&technique](const std::string& version)
+        {
+            auto text = technique;
+            for (auto position = text.find("VERSION"); position != std::string::npos; position = text.find("VERSION"))
+                text.replace(position, 7, version);
+
+            return text;
+        };
+
+        searchPath.AddFileData("techniques/zprepass.tech", withVersion("3.0"));
+        searchPath.AddFileData("techniques/zprepass_old.tech", withVersion("2.0"));
+
+        GivenVertexShaderFile("simple.hlsl", searchPath);
+        GivenPixelShaderFile("simple.hlsl", searchPath);
+
+        auto first = loader->CreateSubAsset("zprepass", context);
+        REQUIRE(first.HasBeenSuccessful());
+        auto second = loader->CreateSubAsset("zprepass_old", context);
+        REQUIRE(second.HasBeenSuccessful());
+
+        const auto* firstTechnique = reinterpret_cast<XAssetInfo<MaterialTechnique>*>(first.GetAssetInfo())->Asset();
+        const auto* secondTechnique = reinterpret_cast<XAssetInfo<MaterialTechnique>*>(second.GetAssetInfo())->Asset();
+        CHECK(firstTechnique->passArray[0].vertexShader != secondTechnique->passArray[0].vertexShader);
+        CHECK(secondTechnique->passArray[0].vertexShader->name == "simple.hlsl"s);
     }
 
     SECTION("Can compile advanced technique")

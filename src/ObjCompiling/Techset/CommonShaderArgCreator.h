@@ -17,8 +17,8 @@ namespace techset
         ITechniqueShaderLoader() = default;
         virtual ~ITechniqueShaderLoader() = default;
 
-        virtual std::optional<CommonTechniqueShaderBin> LoadVertexShader(const std::string& name) = 0;
-        virtual std::optional<CommonTechniqueShaderBin> LoadPixelShader(const std::string& name) = 0;
+        virtual std::optional<CommonTechniqueShaderBin> LoadVertexShader(const CommonTechniqueShader& shader) = 0;
+        virtual std::optional<CommonTechniqueShaderBin> LoadPixelShader(const CommonTechniqueShader& shader) = 0;
     };
 
     class CommonShaderArgCreatorDestination
@@ -38,7 +38,7 @@ namespace techset
         CommonShaderArgCreator() = default;
         virtual ~CommonShaderArgCreator() = default;
 
-        virtual std::expected<void, std::string> EnterShader(CommonTechniqueShaderType shaderType, const std::string& name) = 0;
+        virtual std::expected<void, std::string> EnterShader(const CommonTechniqueShader& shader) = 0;
         virtual std::expected<void, std::string> LeaveShader() = 0;
 
         virtual std::expected<void, std::string>
