@@ -3,6 +3,7 @@
 #include "Asset/AssetRegistration.h"
 #include "D3DBspAssetCreationStateIW3.h"
 #include "Game/IW3/CommonIW3.h"
+#include "Game/IW3/LinkerRandomStateIW3.h"
 #include "Game/IW3/Maps/D3DBspCommonIW3.h"
 #include "Game/IW3/Maps/D3DBspLeafBrushIW3.h"
 #include "Game/IW3/Maps/D3DBspMathIW3.h"
@@ -52,6 +53,8 @@ namespace
     using d3dbsp::LinkerFloat;
     using d3dbsp::LinkerTrig;
     using d3dbsp::PartitionLeafBrushes_r;
+    using d3dbsp::ReflectionProbeColorCorrection;
+    using d3dbsp::TransformReflectionProbeColor;
 
     using enum IW3::d3dbsp::LumpType;
     using enum IW3::d3dbsp::TrisType;
@@ -803,55 +806,6 @@ namespace
         return static_cast<uint32_t>(r) | (static_cast<uint32_t>(g) << 8u) | (static_cast<uint32_t>(b) << 16u) | (static_cast<uint32_t>(a) << 24u);
     }
 
-    [[nodiscard]] uint32_t TransformReflectionProbeColor(const uint8_t r, const uint8_t g, const uint8_t b)
-    {
-        constexpr double LUMA_R = 0.1140000000596046;
-        constexpr double LUMA_G = 0.5870000123977661;
-        constexpr double LUMA_B = 0.2989999949932098;
-        constexpr float BLACK_LEVEL = 0.3f;
-        constexpr float WHITE_LEVEL = 0.7f;
-        constexpr float GAMMA = 1.2f;
-        constexpr float SATURATION = 0.5f;
-        constexpr float MAX_CHANNEL = 4.0f;
-        constexpr float MIN_SCALE = 0.1f;
-
-        // The game computes this on the x87 but stores every intermediate
-        // value to a float, and the stored values are what we have to match:
-        // doing it all in double makes the odd byte come out one lower.
-        //
-        const auto range = static_cast<float>(static_cast<double>(WHITE_LEVEL) - static_cast<double>(BLACK_LEVEL));
-        const uint8_t in[3]{r, g, b};
-        float color[3];
-        for (auto i = 0uz; i < 3uz; i++)
-        {
-            const auto value = static_cast<float>(static_cast<double>(in[i]) / 255.0);
-            const auto level = static_cast<float>((static_cast<double>(value) - BLACK_LEVEL) / range);
-            color[i] = static_cast<float>(std::pow(static_cast<double>(std::max(level, 0.0f)), static_cast<double>(GAMMA)));
-        }
-
-        const auto luma = static_cast<float>(LUMA_G * color[1] + LUMA_R * color[0] + LUMA_B * color[2]);
-        for (auto& channel : color)
-            channel = static_cast<float>(SATURATION * static_cast<double>(channel) + (1.0 - SATURATION) * luma);
-
-        auto scale = MIN_SCALE;
-        for (auto& channel : color)
-        {
-            if (static_cast<float>(static_cast<double>(MAX_CHANNEL) - channel) < 0.0f)
-                channel = MAX_CHANNEL;
-
-            scale = std::max(scale, channel);
-        }
-
-        uint8_t out[3];
-        for (auto i = 0uz; i < 3uz; i++)
-        {
-            const auto value = std::clamp(static_cast<float>(static_cast<double>(color[i]) / scale), 0.0f, 1.0f);
-            out[i] = static_cast<uint8_t>(static_cast<int>(static_cast<double>(value) * 255.0));
-        }
-
-        return PackRgba(out[0], out[1], out[2], ClampToByte(static_cast<int>(static_cast<double>(scale) * 0.25 * 255.0)));
-    }
-
     [[nodiscard]] std::optional<uint8_t> ParseHexByte(const std::string_view value, const size_t offset)
     {
         if (offset + 2uz > value.size())
@@ -1541,6 +1495,7 @@ namespace
     struct DynModelDependency
     {
         XAssetInfo<XModel>* model;
+        XAssetInfo<FxEffectDef>* destroyFx;
         XAssetInfo<PhysPreset>* physPreset;
     };
 
@@ -1568,6 +1523,10 @@ namespace
             const auto modelName = EntityField(*block, "model");
             if (!modelName.empty())
                 dependency.model = context.LoadDependency<AssetXModel>(std::string(modelName));
+
+            const auto destroyFxName = EntityField(*block, "destroyEfx");
+            if (!destroyFxName.empty())
+                dependency.destroyFx = context.LoadDependency<AssetFx>(std::string(destroyFxName));
 
             const auto physPresetName = EntityField(*block, "physPreset");
             if (!physPresetName.empty())
@@ -1653,6 +1612,7 @@ namespace
         {
             const EntityBlock* block;
             XModel* model;
+            FxEffectDef* destroyFx;
             PhysPreset* physPreset;
             size_t sourceIndex;
         };
@@ -1669,8 +1629,12 @@ namespace
             if (type == DYNENT_TYPE_INVALID)
                 continue;
 
-            validDynModels.emplace_back(
-                dynModelBlocks[i], dynModelDependencies[i].model->Asset(), ResolveDynModelPhysPreset(dynModelDependencies[i], context), i);
+            const auto& dependency = dynModelDependencies[i];
+            validDynModels.emplace_back(dynModelBlocks[i],
+                                        dependency.model->Asset(),
+                                        dependency.destroyFx ? dependency.destroyFx->Asset() : nullptr,
+                                        ResolveDynModelPhysPreset(dependency, context),
+                                        i);
         }
 
         if (validDynModels.empty())
@@ -1709,9 +1673,11 @@ namespace
 
             dynEnt.type = DynEntityTypeFromString(EntityField(*entry.block, "type"));
             dynEnt.xModel = entry.model;
+            dynEnt.destroyFx = entry.destroyFx;
             dynEnt.physPreset = entry.physPreset;
             dynEnt.health = ParseInt(EntityField(*entry.block, "health"));
-            dynEnt.contents = entry.model ? entry.model->contents : 0;
+            const auto* contentsModel = StaticModelGeometry(entry.model);
+            dynEnt.contents = contentsModel ? contentsModel->contents : 0;
             std::copy(origin.begin(), origin.end(), dynEnt.pose.origin);
             AxisToQuat(axis, dynEnt.pose.quat);
 
@@ -1757,14 +1723,12 @@ namespace
 
     [[nodiscard]] float RadiusFromBounds(const float (&mins)[3], const float (&maxs)[3])
     {
-        auto radiusSquared = 0.0f;
+        double extent[3];
         for (auto axis = 0uz; axis < 3uz; axis++)
-        {
-            const auto extent = std::max(std::abs(mins[axis]), std::abs(maxs[axis]));
-            radiusSquared += extent * extent;
-        }
+            extent[axis] = std::max(std::abs(mins[axis]), std::abs(maxs[axis]));
 
-        return std::sqrt(radiusSquared);
+        const auto radiusSquared = static_cast<float>(extent[1] * extent[1] + extent[0] * extent[0] + extent[2] * extent[2]);
+        return static_cast<float>(std::sqrt(static_cast<double>(radiusSquared)));
     }
 
     [[nodiscard]] int LeafTerrainContents(const clipMap_t& clipMap, const cLeaf_t& leaf)
@@ -1971,7 +1935,7 @@ namespace
 
             brush.numsides = nonAxialCount;
             brush.sides = nonAxialCount > 0u ? &clipMap.brushsides[nonAxialSideIndex] : nullptr;
-            brush.baseAdjacentSide = clipMap.brushEdges && edgeOffset < clipMap.numBrushEdges ? &clipMap.brushEdges[edgeOffset] : nullptr;
+            brush.baseAdjacentSide = clipMap.brushEdges && edgeOffset <= clipMap.numBrushEdges ? &clipMap.brushEdges[edgeOffset] : nullptr;
 
             auto localEdgeOffset = 0uz;
             for (auto axis = 0uz; axis < 3uz; axis++)
@@ -2150,7 +2114,7 @@ namespace
                 // borderCount is zero. Runtime traces ignore it in that case,
                 // but preserving the pointer lets the dumper reproduce the raw
                 // index after an OAT link/unlink round trip.
-                clipMap.partitions[i].borders = clipMap.borders && borderIndex < runtimeBorderCount ? &clipMap.borders[borderIndex] : nullptr;
+                clipMap.partitions[i].borders = clipMap.borders && borderIndex <= runtimeBorderCount ? clipMap.borders + borderIndex : nullptr;
             }
         }
 
@@ -2250,8 +2214,15 @@ namespace
                 const auto* record = models->data.data() + modelIndex * RAW_MODEL_SIZE;
                 const auto firstBrush = ReadU32(record, 40uz);
                 const auto brushCount = ReadU32(record, 44uz);
+
                 if (brushCount == 0u)
+                {
+                    auto partitionResult = PartitionLeafBrushes(clipMap, nodes, nullptr, 0, clipMap.cmodels[modelIndex].leaf);
+                    if (!partitionResult)
+                        return std::unexpected(std::move(partitionResult.error()));
+
                     continue;
+                }
 
                 if (firstBrush + brushCount > clipMap.numBrushes)
                     return std::unexpected("model references invalid brush range");
@@ -3762,7 +3733,58 @@ namespace
         return {};
     }
 
-    void CopyTransformedReflectionProbePixels(char* out, const std::byte* source)
+    [[nodiscard]] std::vector<ReflectionProbeColorCorrection> LoadReflectionProbeColorCorrections(ISearchPath& searchPath)
+    {
+        std::vector<ReflectionProbeColorCorrection> corrections;
+
+        if (const auto file = searchPath.Open("reflections/reflections.csv"); file.IsOpen())
+        {
+            std::string line;
+            std::getline(*file.m_stream, line);
+            while (std::getline(*file.m_stream, line))
+            {
+                std::vector<std::string> columns;
+                std::istringstream lineStream(line);
+                for (std::string column; std::getline(lineStream, column, ',');)
+                    columns.emplace_back(column);
+
+                if (columns.size() < 5uz || columns[0].empty())
+                    continue;
+
+                corrections.push_back({
+                    .name = columns[0],
+                    .blackLevel = std::strtof(columns[1].c_str(), nullptr),
+                    .whiteLevel = std::strtof(columns[2].c_str(), nullptr),
+                    .gamma = std::strtof(columns[3].c_str(), nullptr),
+                    .saturation = std::strtof(columns[4].c_str(), nullptr),
+                });
+            }
+        }
+
+        if (corrections.empty())
+            corrections.emplace_back(d3dbsp::KnownReflectionProbeColorCorrections().front());
+
+        return corrections;
+    }
+
+    [[nodiscard]] const ReflectionProbeColorCorrection& FindReflectionProbeColorCorrection(const std::vector<ReflectionProbeColorCorrection>& corrections,
+                                                                                           const std::byte* nameData)
+    {
+        const auto* nameBegin = reinterpret_cast<const char*>(nameData);
+        std::string_view name(nameBegin, std::find(nameBegin, nameBegin + REFLECTION_PROBE_NAME_SIZE, '\0'));
+        if (name.empty())
+            name = "default";
+
+        const auto found = std::ranges::find_if(corrections,
+                                                [name](const ReflectionProbeColorCorrection& correction)
+                                                {
+                                                    return utils::StringEqualsIgnoreCase(correction.name, name);
+                                                });
+
+        return found != corrections.end() ? *found : corrections.front();
+    }
+
+    void CopyTransformedReflectionProbePixels(char* out, const std::byte* source, const ReflectionProbeColorCorrection& correction)
     {
         // cod4map can emit placeholder probe pixels when reflections were not
         // generated. linker_pc normalizes those authored probes to an opaque
@@ -3778,14 +3800,17 @@ namespace
         for (auto pixelIndex = 0uz; pixelIndex < pixelCount; pixelIndex++)
         {
             const auto* pixel = source + pixelIndex * sizeof(uint32_t);
-            const auto transformed =
-                TransformReflectionProbeColor(std::to_integer<uint8_t>(pixel[0]), std::to_integer<uint8_t>(pixel[1]), std::to_integer<uint8_t>(pixel[2]));
+            const auto transformed = TransformReflectionProbeColor(
+                correction, std::to_integer<uint8_t>(pixel[0]), std::to_integer<uint8_t>(pixel[1]), std::to_integer<uint8_t>(pixel[2]));
             std::memcpy(out + pixelIndex * sizeof(uint32_t), &transformed, sizeof(transformed));
         }
     }
 
-    [[nodiscard]] BspLoadResult
-        CreateDefaultReflectionProbe(GfxWorld& world, AssetCreationContext& context, AssetRegistration<AssetGfxWorld>& registration, MemoryManager& memory)
+    [[nodiscard]] BspLoadResult CreateDefaultReflectionProbe(GfxWorld& world,
+                                                             const ReflectionProbeColorCorrection& correction,
+                                                             AssetCreationContext& context,
+                                                             AssetRegistration<AssetGfxWorld>& registration,
+                                                             MemoryManager& memory)
     {
         auto* image = CreateGeneratedImage(memory,
                                            "*reflection_probe0",
@@ -3803,7 +3828,7 @@ namespace
         // R_CreateDefaultProbe fills the raw probe with 0xFFFF0000 pixels, then
         // runs it through the same reflection image generation path as authored
         // probes. In raw byte order that is RGB 0,0,255.
-        const auto transformed = TransformReflectionProbeColor(0u, 0u, 255u);
+        const auto transformed = TransformReflectionProbeColor(correction, 0u, 0u, 255u);
         for (auto pixelOffset = 0uz; pixelOffset < REFLECTION_PROBE_RAW_DATA_SIZE; pixelOffset += sizeof(uint32_t))
             std::memcpy(image->texture.loadDef->data + pixelOffset, &transformed, sizeof(transformed));
 
@@ -3815,16 +3840,26 @@ namespace
         return {};
     }
 
-    [[nodiscard]] BspLoadResult PopulateWorldReflectionProbes(
-        GfxWorld& world, const IW3::d3dbsp::File& bsp, AssetCreationContext& context, AssetRegistration<AssetGfxWorld>& registration, MemoryManager& memory)
+    [[nodiscard]] BspLoadResult PopulateWorldReflectionProbes(GfxWorld& world,
+                                                              const IW3::d3dbsp::File& bsp,
+                                                              ISearchPath& searchPath,
+                                                              AssetCreationContext& context,
+                                                              AssetRegistration<AssetGfxWorld>& registration,
+                                                              MemoryManager& memory)
     {
+        // The default probe has no name, so it gets the "default" row.
+        //
+        const auto corrections = LoadReflectionProbeColorCorrections(searchPath);
+        const std::array<std::byte, REFLECTION_PROBE_NAME_SIZE> noName{};
+        const auto& defaultCorrection = FindReflectionProbeColorCorrection(corrections, noName.data());
+
         const auto* reflectionProbes = bsp.GetLump(LUMP_REFLECTION_PROBES);
         if (!reflectionProbes || reflectionProbes->data.empty())
         {
             world.reflectionProbeCount = 1u;
             world.reflectionProbes = AllocZeroed<GfxReflectionProbe>(memory, 1uz);
             world.reflectionProbeTextures = AllocZeroed<GfxTexture>(memory, 1uz);
-            return CreateDefaultReflectionProbe(world, context, registration, memory);
+            return CreateDefaultReflectionProbe(world, defaultCorrection, context, registration, memory);
         }
 
         if (reflectionProbes->data.size() % REFLECTION_PROBE_RECORD_SIZE != 0uz
@@ -3839,7 +3874,7 @@ namespace
         // probe image's basemap after the world has been loaded.
         world.reflectionProbeTextures = AllocZeroed<GfxTexture>(memory, world.reflectionProbeCount);
 
-        auto defaultProbeResult = CreateDefaultReflectionProbe(world, context, registration, memory);
+        auto defaultProbeResult = CreateDefaultReflectionProbe(world, defaultCorrection, context, registration, memory);
         if (!defaultProbeResult)
             return std::unexpected(std::move(defaultProbeResult.error()));
 
@@ -3863,7 +3898,8 @@ namespace
                                                static_cast<char>(image::iwi6::IMG_FLAG_CUBEMAP),
                                                nullptr,
                                                REFLECTION_PROBE_RAW_DATA_SIZE);
-            CopyTransformedReflectionProbePixels(image->texture.loadDef->data, record + sizeof(float) * 3uz + REFLECTION_PROBE_NAME_SIZE);
+            const auto& correction = FindReflectionProbeColorCorrection(corrections, record + sizeof(float) * 3uz);
+            CopyTransformedReflectionProbePixels(image->texture.loadDef->data, record + sizeof(float) * 3uz + REFLECTION_PROBE_NAME_SIZE, correction);
 
             auto* imageInfo = AddGeneratedImage(context, registration, imageName, image);
             if (!imageInfo)
@@ -4296,22 +4332,11 @@ namespace
         return {};
     }
 
-    // Return the offset into a box of mins and maxs of the corner a portal
-    // plane's component picks: the max if it is positive, the min if not.
-    // linker_pc tests for zero by the bits, so a negative zero picks the max.
-    //
     [[nodiscard]] char PortalPlaneSide(const float value, const unsigned axis)
     {
-        const auto isZero = std::bit_cast<uint32_t>(value) == 0u;
-        return static_cast<char>(value < 0.0f || isZero ? 4u * axis : 12u + 4u * axis);
+        return static_cast<char>(std::bit_cast<int32_t>(value) <= 0 ? 4u * axis : 12u + 4u * axis);
     }
 
-    // Work out the axes of a portal's hull the way linker_pc does: a vector
-    // perpendicular to the plane normal, made from the axis the normal has
-    // the least of (PerpendicularVector in com_math), and the cross product
-    // of the two, all at x87 precision. Its order of operations decides the
-    // sign of the zeros.
-    //
     void PortalHullAxes(const float (&normal)[3], float (&axes)[2][3])
     {
         const float squares[3]{
@@ -5354,6 +5379,80 @@ namespace
         return std::nullopt;
     }
 
+    [[nodiscard]] bool SightTraceWorldBrush(const WorldTrace& trace, const cbrush_t& brush)
+    {
+        auto enterFrac = 0.0f;
+        auto leaveFrac = 1.0f;
+
+        const float* bounds[2]{brush.mins, brush.maxs};
+        for (auto side = 0uz; side < 2uz; side++)
+        {
+            const auto sign = side == 0uz ? -1.0L : 1.0L;
+            for (auto axis = 0uz; axis < 3uz; axis++)
+            {
+                const auto d1 = static_cast<float>((static_cast<long double>(trace.start[axis]) - bounds[side][axis]) * sign);
+                const auto d2 = static_cast<float>((static_cast<long double>(trace.end[axis]) - bounds[side][axis]) * sign);
+                if (d1 > 0.0f)
+                {
+                    if (d2 > 0.0f)
+                        return false;
+
+                    const auto f = static_cast<float>(static_cast<long double>(d1) * trace.invDelta[axis] * sign);
+                    if (leaveFrac <= f)
+                        return false;
+                    if (enterFrac < f)
+                        enterFrac = f;
+                }
+                else if (d2 > 0.0f)
+                {
+                    const auto f = static_cast<float>(static_cast<long double>(d1) * trace.invDelta[axis] * sign);
+                    if (enterFrac >= f)
+                        return false;
+                    if (f < leaveFrac)
+                        leaveFrac = f;
+                }
+            }
+        }
+
+        for (auto sideIndex = 0u; sideIndex < brush.numsides; sideIndex++)
+        {
+            const auto& plane = *brush.sides[sideIndex].plane;
+            const auto dot = [&plane](const float (&point)[3])
+            {
+                return static_cast<float>(static_cast<long double>(plane.normal[1]) * point[1] + static_cast<long double>(plane.normal[0]) * point[0]
+                                          + static_cast<long double>(point[2]) * plane.normal[2]);
+            };
+
+            const auto d1 = static_cast<float>(static_cast<long double>(dot(trace.start)) - plane.dist);
+            const auto d2 = static_cast<float>(static_cast<long double>(dot(trace.end)) - plane.dist);
+            if (d1 > 0.0f)
+            {
+                if (d2 > 0.0f)
+                    return false;
+
+                const auto delta = static_cast<float>(static_cast<long double>(d1) - d2);
+                if (static_cast<long double>(delta) * enterFrac < d1)
+                {
+                    enterFrac = static_cast<float>(static_cast<long double>(d1) / delta);
+                    if (leaveFrac <= enterFrac)
+                        return false;
+                }
+            }
+            else if (d2 > 0.0f)
+            {
+                const auto delta = static_cast<float>(static_cast<long double>(d1) - d2);
+                if (static_cast<long double>(delta) * leaveFrac < d1)
+                {
+                    leaveFrac = static_cast<float>(static_cast<long double>(d1) / delta);
+                    if (leaveFrac <= enterFrac)
+                        return false;
+                }
+            }
+        }
+
+        return true;
+    }
+
     void CrossTrace(const float* a, const float* b, float* out)
     {
         out[0] = static_cast<float>(static_cast<double>(a[1]) * b[2] - static_cast<double>(a[2]) * b[1]);
@@ -5373,14 +5472,14 @@ namespace
         float normal[3];
         CrossTrace(e2, e1, normal);
 
-        const auto facing = static_cast<float>(static_cast<double>(trace.delta[2]) * normal[2] + static_cast<double>(trace.delta[0]) * normal[0]
-                                               + static_cast<double>(trace.delta[1]) * normal[1]);
+        const auto facing = static_cast<float>(static_cast<double>(trace.delta[0]) * normal[0] + static_cast<double>(trace.delta[1]) * normal[1]
+                                               + static_cast<double>(trace.delta[2]) * normal[2]);
         if (facing >= 0.0f)
             return std::nullopt;
 
         const float toStart[3]{v0[0] - trace.start[0], v0[1] - trace.start[1], v0[2] - trace.start[2]};
-        const auto dist = static_cast<float>(static_cast<double>(normal[2]) * toStart[2] + static_cast<double>(normal[0]) * toStart[0]
-                                             + static_cast<double>(normal[1]) * toStart[1]);
+        const auto dist = static_cast<float>(static_cast<double>(normal[0]) * toStart[0] + static_cast<double>(normal[1]) * toStart[1]
+                                             + static_cast<double>(normal[2]) * toStart[2]);
         if (dist > 0.0f || static_cast<double>(facing) * fraction >= dist)
             return std::nullopt;
 
@@ -5448,14 +5547,9 @@ namespace
     {
         std::vector<size_t> brushes;
         std::vector<size_t> triangles;
+        std::vector<size_t> aabbTrees;
     };
 
-    // Return the brushes and terrain triangles a trace from the world tree
-    // can reach: those of the world leaves, but not of the submodels.
-    //
-    // Note that the leaf array also holds the submodel leaves, which the node
-    // tree doesn't reach, so walk the tree to find the world ones.
-    //
     [[nodiscard]] WorldTraceCandidates CollectWorldTraceCandidates(const clipMap_t& clipMap)
     {
         std::vector<uint8_t> leafUsed(clipMap.numLeafs);
@@ -5481,8 +5575,10 @@ namespace
             }
         }
 
+        WorldTraceCandidates result;
         std::vector<uint8_t> brushUsed(clipMap.numBrushes);
         std::vector<uint8_t> partitionUsed(static_cast<size_t>(std::max(clipMap.partitionCount, 0)));
+        std::vector<uint8_t> treeUsed(static_cast<size_t>(std::max(clipMap.aabbTreeCount, 0)));
         for (auto leafIndex = 0u; leafIndex < clipMap.numLeafs; leafIndex++)
         {
             if (!leafUsed[leafIndex])
@@ -5503,11 +5599,17 @@ namespace
 
                 const auto materialIndex = clipMap.aabbTrees[treeIndex].materialIndex;
                 if (materialIndex < clipMap.numMaterials && (clipMap.materials[materialIndex].contentFlags & WORLD_TRACE_CONTENTS) != 0)
+                {
                     CollectTracePartitions(clipMap, treeIndex, partitionUsed);
+                    if (!treeUsed[treeIndex])
+                    {
+                        treeUsed[treeIndex] = 1u;
+                        result.aabbTrees.emplace_back(treeIndex);
+                    }
+                }
             }
         }
 
-        WorldTraceCandidates result;
         for (auto brushIndex = 0uz; brushIndex < brushUsed.size(); brushIndex++)
         {
             if (brushUsed[brushIndex] && (clipMap.brushes[brushIndex].contents & WORLD_TRACE_CONTENTS) != 0)
@@ -5592,12 +5694,17 @@ namespace
                 entries.emplace_back(entry);
             }
 
-            for (const auto triIndex : candidates.triangles)
+            for (const auto treeIndex : candidates.aabbTrees)
             {
                 Entry entry{
-                    .candidate = {.triangle = true, .index = triIndex}
+                    .candidate = {.triangle = true, .index = treeIndex}
                 };
-                TriangleBounds(clipMap, triIndex, entry.lo, entry.hi);
+                const auto& tree = clipMap.aabbTrees[treeIndex];
+                for (auto axis = 0uz; axis < 3uz; axis++)
+                {
+                    entry.lo[axis] = tree.origin[axis] - tree.halfSize[axis];
+                    entry.hi[axis] = tree.origin[axis] + tree.halfSize[axis];
+                }
                 entries.emplace_back(entry);
             }
 
@@ -5641,17 +5748,7 @@ namespace
                 {
                     for (const auto& candidate : m_buckets[static_cast<size_t>(y) * static_cast<size_t>(m_size[0]) + static_cast<size_t>(x)])
                     {
-                        std::optional<float> hit;
-                        if (candidate.triangle)
-                        {
-                            const auto* indices = &m_clip_map.triIndices[candidate.index * 3uz];
-                            hit =
-                                TraceWorldTriangle(trace, m_clip_map.verts[indices[0]].v, m_clip_map.verts[indices[1]].v, m_clip_map.verts[indices[2]].v, 1.0f);
-                        }
-                        else
-                            hit = TraceWorldBrush(trace, m_clip_map.brushes[candidate.index], 1.0f);
-
-                        if (hit)
+                        if (candidate.triangle ? TreeBlocked(trace, candidate.index) : SightTraceWorldBrush(trace, m_clip_map.brushes[candidate.index]))
                             return true;
                     }
                 }
@@ -5662,6 +5759,69 @@ namespace
 
     private:
         static constexpr auto BUCKET_SIZE = 256.0f;
+
+        [[nodiscard]] static bool CullAabbTree(const WorldTrace& trace, const CollisionAabbTree& tree)
+        {
+            float mid[3];
+            float halfDelta[3];
+            float absHalfDelta[3];
+            float d[3];
+            float e[3];
+            for (auto axis = 0uz; axis < 3uz; axis++)
+            {
+                mid[axis] = static_cast<float>((static_cast<double>(trace.start[axis]) + trace.end[axis]) * 0.5);
+                halfDelta[axis] = static_cast<float>(static_cast<double>(trace.delta[axis]) * 0.5);
+                absHalfDelta[axis] = std::abs(halfDelta[axis]);
+                d[axis] = mid[axis] - tree.origin[axis];
+                e[axis] = tree.halfSize[axis];
+
+                if (absHalfDelta[axis] + e[axis] < std::abs(d[axis]))
+                    return true;
+            }
+
+            const auto cross = [&halfDelta, &absHalfDelta, &d, &e](const size_t a, const size_t b)
+            {
+                const auto distance = std::abs(static_cast<float>(static_cast<double>(halfDelta[a]) * d[b] - static_cast<double>(halfDelta[b]) * d[a]));
+                const auto radius = static_cast<float>(static_cast<double>(absHalfDelta[a]) * e[b] + static_cast<double>(e[a]) * absHalfDelta[b]);
+                return radius < distance;
+            };
+
+            return cross(1uz, 2uz) || cross(2uz, 0uz) || cross(0uz, 1uz);
+        }
+
+        [[nodiscard]] bool TreeBlocked(const WorldTrace& trace, const size_t treeIndex) const
+        {
+            if (treeIndex >= static_cast<size_t>(m_clip_map.aabbTreeCount))
+                return false;
+
+            const auto& tree = m_clip_map.aabbTrees[treeIndex];
+            if (CullAabbTree(trace, tree))
+                return false;
+
+            if (tree.childCount != 0u)
+            {
+                for (auto child = 0u; child < tree.childCount; child++)
+                {
+                    if (TreeBlocked(trace, static_cast<size_t>(tree.u.firstChildIndex) + child))
+                        return true;
+                }
+
+                return false;
+            }
+
+            if (tree.u.partitionIndex < 0 || tree.u.partitionIndex >= m_clip_map.partitionCount)
+                return false;
+
+            const auto& partition = m_clip_map.partitions[tree.u.partitionIndex];
+            for (auto tri = 0u; tri < partition.triCount; tri++)
+            {
+                const auto* indices = &m_clip_map.triIndices[(static_cast<size_t>(partition.firstTri) + tri) * 3uz];
+                if (TraceWorldTriangle(trace, m_clip_map.verts[indices[0]].v, m_clip_map.verts[indices[1]].v, m_clip_map.verts[indices[2]].v, 1.0f))
+                    return true;
+            }
+
+            return false;
+        }
 
         struct Candidate
         {
@@ -6621,9 +6781,6 @@ namespace
             return {};
         }
 
-        if (tree.smodelIndexCount == 0u)
-            return {};
-
         float mins[3]{std::numeric_limits<float>::max(), std::numeric_limits<float>::max(), std::numeric_limits<float>::max()};
         float maxs[3]{-std::numeric_limits<float>::max(), -std::numeric_limits<float>::max(), -std::numeric_limits<float>::max()};
         for (auto smodelOffset = 0u; smodelOffset < tree.smodelIndexCount; smodelOffset++)
@@ -7001,32 +7158,6 @@ namespace
         }
     }
 
-    // rand() of the Visual C++ runtime, which linker_pc's static model
-    // cache estimate draws from. Nothing in linker_pc calls it before the
-    // world for a map without water, so it starts from the runtime's seed.
-    //
-    class MsvcRandom
-    {
-    public:
-        [[nodiscard]] int Next()
-        {
-            m_state = m_state * 214013u + 2531011u;
-            return static_cast<int>((m_state >> 16u) & 0x7FFFu);
-        }
-
-        // Return a float in [0, 1) the way linker_pc's random() does.
-        //
-        [[nodiscard]] float NextFloat()
-        {
-            return static_cast<float>(static_cast<double>(Next()) * 0.000030517578125);
-        }
-
-    private:
-        uint32_t m_state = 1u;
-    };
-
-    // Return the 2D distance from a point to a static model, squared.
-    //
     [[nodiscard]] float StaticModelDistanceSquared2D(const float (&point)[2], const GfxStaticModelDrawInst& drawInst)
     {
         const auto x = drawInst.placement.origin[0] - point[0];
@@ -7034,13 +7165,7 @@ namespace
         return static_cast<float>(static_cast<double>(y) * y + static_cast<double>(x) * x);
     }
 
-    // Estimate how many of the static models of one model a viewer standing
-    // somewhere among them sees in one lod: the most, over random points in
-    // the models' bounds, that lie between the lod's distance and the one
-    // before it. Each point only counts as many models as could still beat
-    // the best so far, like the game.
-    //
-    [[nodiscard]] unsigned EstimateStaticModelLodCount(MsvcRandom& random,
+    [[nodiscard]] unsigned EstimateStaticModelLodCount(LinkerRandomState& random,
                                                        const float (&mins)[2],
                                                        const float (&maxs)[2],
                                                        const std::vector<const GfxStaticModelDrawInst*>& drawInsts,
@@ -7121,13 +7246,7 @@ namespace
         return std::max(bits, 4u);
     }
 
-    // Assign the lods of models with many static model instances a slot in
-    // one of the four static model caches, as linker_pc's
-    // R_StaticModelCacheLoad does: estimate how many instances of each lod
-    // are visible at once, keep those with at least 16 and small enough
-    // lods, and hand them out by need to the emptiest cache.
-    //
-    void AssignStaticModelCacheSlots(GfxWorld& world, const StaticModelSortOrder& modelOrder)
+    void AssignStaticModelCacheSlots(GfxWorld& world, const StaticModelSortOrder& modelOrder, LinkerRandomState& random)
     {
         constexpr auto MAX_ENTRIES = 512u;
         constexpr auto MIN_INSTANCES = 16u;
@@ -7156,7 +7275,6 @@ namespace
             unsigned count;
         };
 
-        MsvcRandom random;
         std::vector<Entry> entries;
         for (auto first = 0uz; first < drawInsts.size();)
         {
@@ -7913,15 +8031,14 @@ namespace
                 world.dpvs.surfaces[surfaceIndex].primaryLightIndex = static_cast<char>(world.sunPrimaryLightIndex);
         }
 
-        // linker_pc keeps the sky surfaces by their index in the BSP rather
-        // than in the sorted surfaces, in the order of the BSP.
-        //
         if (world.dpvs.sortedSurfIndex)
         {
             std::vector<int> diskSurfaces;
             for (auto diskIndex = 0; diskIndex < world.surfaceCount; diskIndex++)
             {
-                if (std::ranges::find(skySurfaces, static_cast<int>(world.dpvs.sortedSurfIndex[diskIndex])) != skySurfaces.end())
+                const auto surfaceIndex =
+                    static_cast<unsigned>(diskIndex) < world.dpvs.staticSurfaceCount ? static_cast<int>(world.dpvs.sortedSurfIndex[diskIndex]) : diskIndex;
+                if (std::ranges::find(skySurfaces, surfaceIndex) != skySurfaces.end())
                     diskSurfaces.emplace_back(diskIndex);
             }
 
@@ -8080,7 +8197,11 @@ namespace
             if (rawMaterialIndex >= rawMaterialCount)
                 return std::unexpected(std::format("world surface {} references invalid material index {}", surfaceIndex, rawMaterialIndex));
 
-            const auto& surface = world.dpvs.surfaces[surfaceIndex];
+            const auto sortedIndex = world.dpvs.sortedSurfIndex ? static_cast<size_t>(world.dpvs.sortedSurfIndex[surfaceIndex]) : surfaceIndex;
+            if (sortedIndex >= static_cast<size_t>(world.surfaceCount))
+                return std::unexpected(std::format("world surface {} has no sorted surface", surfaceIndex));
+
+            const auto& surface = world.dpvs.surfaces[sortedIndex];
             const auto rawContentFlags = ReadI32(materials->data.data() + rawMaterialIndex * RAW_MATERIAL_SIZE, 68uz);
             // R_CalculateOutdoorBounds includes only non-sky root-model
             // surfaces whose raw BSP material contents carry outdoor-relevant
@@ -8108,7 +8229,7 @@ namespace
         SetOutdoorLookupIdentity(world);
         for (auto axis = 0uz; axis < 3uz; axis++)
         {
-            const auto scale = LinkerFloat(1.0 / static_cast<double>(outdoorMaxs[axis] - outdoorMins[axis]));
+            const auto scale = LinkerFloat(1.0 / (static_cast<double>(outdoorMaxs[axis]) - outdoorMins[axis]));
             world.outdoorLookupMatrix[axis][axis] = scale;
             world.outdoorLookupMatrix[3][axis] = LinkerFloat(-static_cast<double>(outdoorMins[axis]) * scale);
         }
@@ -8414,7 +8535,7 @@ namespace
                 con::error("Could not create GfxWorld \"{}\" from {}: {}", assetName, bsp->m_file_name, result.error());
                 return AssetCreationResult::Failure();
             }
-            if (auto result = PopulateWorldReflectionProbes(*world, *bsp, context, registration, m_memory); !result)
+            if (auto result = PopulateWorldReflectionProbes(*world, *bsp, m_search_path, context, registration, m_memory); !result)
             {
                 con::error("Could not create GfxWorld \"{}\" from {}: {}", assetName, bsp->m_file_name, result.error());
                 return AssetCreationResult::Failure();
@@ -8429,7 +8550,7 @@ namespace
                 return AssetCreationResult::Failure();
             }
             PopulateWorldShadowGeometryLists(*world, *comWorldDependency->Asset(), m_memory);
-            AssignStaticModelCacheSlots(*world, staticModelOrder);
+            AssignStaticModelCacheSlots(*world, staticModelOrder, context.GetZoneAssetCreationState<LinkerRandomState>());
             if (auto result = PopulateWorldDynamicEntities(*world, clipMap, m_memory); !result)
             {
                 con::error("Could not create GfxWorld \"{}\" from {}: {}", assetName, bsp->m_file_name, result.error());
