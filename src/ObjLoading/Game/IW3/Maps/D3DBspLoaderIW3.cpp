@@ -687,9 +687,9 @@ namespace
         return static_cast<int>(result);
     }
 
-    [[nodiscard]] std::optional<std::array<float, 3>> ParseFloat3(std::string_view value)
+    template<size_t N> [[nodiscard]] std::optional<std::array<float, N>> ParseFloats(std::string_view value)
     {
-        std::array<float, 3> result{};
+        std::array<float, N> result{};
         std::string temp(value);
         const char* cursor = temp.c_str();
 
@@ -707,6 +707,11 @@ namespace
         }
 
         return result;
+    }
+
+    [[nodiscard]] std::optional<std::array<float, 3>> ParseFloat3(const std::string_view value)
+    {
+        return ParseFloats<3>(value);
     }
 
     [[nodiscard]] std::optional<std::array<float, 3>> ParseLinkerFloat3(std::string_view value)
@@ -1636,6 +1641,10 @@ namespace
             dynEnt.contents = entry.model ? entry.model->contents : 0;
             std::copy(origin.begin(), origin.end(), dynEnt.pose.origin);
             AxisToQuat(axis, dynEnt.pose.quat);
+
+            if (const auto quat = ParseFloats<4>(EntityField(*entry.block, "quat")))
+                std::copy(quat->begin(), quat->end(), dynEnt.pose.quat);
+
             PopulateDynModelMass(*entry.block, dynEnt);
         }
     }

@@ -2129,6 +2129,29 @@ namespace
         return candidates;
     }
 
+    [[nodiscard]] std::vector<float> RadiantAngleCandidates(const double value)
+    {
+        std::vector<float> candidates;
+        for (const auto turn : {0.0, 360.0, -360.0})
+        {
+            const auto base = value + turn;
+            if (base == 0.0)
+            {
+                candidates.emplace_back(0.0f);
+                continue;
+            }
+
+            const auto unit = std::pow(10.0, std::floor(std::log10(std::abs(base))) - 5.0);
+            const auto rounded = std::round(base / unit) * unit;
+            for (auto step = -3; step <= 3; step++)
+                candidates.emplace_back(std::strtof(std::format("{:.6g}", rounded + step * unit).c_str(), nullptr));
+        }
+
+        std::sort(candidates.begin(), candidates.end());
+        candidates.erase(std::unique(candidates.begin(), candidates.end()), candidates.end());
+        return candidates;
+    }
+
     // Choose angles and modelscale that the loader turns back into exactly
     // the axis stored in the zone, so that dumping and linking again does not
     // drift. The derived values are tried first, then nearby and equivalent
@@ -2318,11 +2341,45 @@ namespace
                 return refined;
         }
 
+        for (const auto& [pitch, yaw, roll] : {
+                 std::array<double, 3>{derived[0],         derived[1],         derived[2]        },
+                  std::array<double, 3>{180.0 - derived[0], derived[1] + 180.0, derived[2] + 180.0}
+        })
+        {
+            if (search(RadiantAngleCandidates(pitch), RadiantAngleCandidates(yaw), RadiantAngleCandidates(roll)))
+                return best;
+        }
+
         if (search(AngleCandidates(derived[0]), AngleCandidates(derived[1]), AngleCandidates(derived[2])))
             return best;
 
-        // Without an exact match write deterministic angles that the next
-        // dump derives again, rather than the closest candidate.
+        if (std::abs(std::abs(derived[0]) - 90.0f) < 0.001f)
+        {
+            std::vector<float> pitches;
+            for (const auto pitch : {static_cast<double>(derived[0]), 180.0 - derived[0]})
+            {
+                const auto more = RadiantAngleCandidates(pitch);
+                pitches.insert(pitches.end(), more.begin(), more.end());
+            }
+
+            for (auto step = 0; step <= 720; step++)
+            {
+                const auto rollValue = (step % 2 == 0 ? 1.0 : -1.0) * ((step + 1) / 2) * 0.5;
+                std::vector<float> yaws;
+                for (const auto sign : {1.0, -1.0})
+                {
+                    for (const auto yaw : {withoutRoll[1] - sign * rollValue, withoutRoll[1] + 180.0 - sign * rollValue})
+                    {
+                        const auto more = RadiantAngleCandidates(yaw);
+                        yaws.insert(yaws.end(), more.begin(), more.end());
+                    }
+                }
+
+                if (search(pitches, yaws, {static_cast<float>(rollValue)}))
+                    return best;
+            }
+        }
+
         if (std::abs(std::abs(derived[0]) - 90.0f) < 0.001f)
             return withoutRoll;
 
@@ -2510,6 +2567,20 @@ namespace
         AppendFloat3Field(out, "origin", dynEnt.pose.origin);
         out += std::format("\"type\" \"{}\"\n", typeName);
         out += std::format("\"angles\" \"{} {} {}\"\n", FormatFloat(angles[0]), FormatFloat(angles[1]), FormatFloat(angles[2]));
+
+        // FindDynEntityAngles() finds the editor's angles for nearly every
+        // stock dyn model. The few it misses don't seem to come from the
+        // angles in the map at all: mp_backlot's map source has 3 of 74 whose
+        // written angles don't give the stored quaternion either, presumably
+        // edited after the zone was built. So keep those exactly. cod4map
+        // passes the key through and linker_pc ignores it.
+        //
+        if (DynEntityQuatError(dynEnt, angles) != 0u)
+        {
+            const auto& quat = dynEnt.pose.quat;
+            out += std::format("\"quat\" \"{:.9g} {:.9g} {:.9g} {:.9g}\"\n", quat[0], quat[1], quat[2], quat[3]);
+        }
+
         if (dynEnt.health != 0)
             out += std::format("\"health\" \"{}\"\n", dynEnt.health);
         AppendDynEntityMassFields(out, dynEnt);
