@@ -70,6 +70,7 @@
 #include "Image/DdsWriter.h"
 #include "Image/ImageCommon.h"
 #include "Image/IwiLoader.h"
+#include "Image/TextureConverter.h"
 #include "ObjWriting.h"
 #include "Utils/Logging/Log.h"
 
@@ -111,6 +112,13 @@ namespace image
         auto convertedTexture = ConvertTextureForDdsFileOutputIfNecessary(texture.get());
         if (convertedTexture)
             texture = std::move(convertedTexture);
+
+        if (!m_writer->SupportsImageFormat(texture->GetFormat()) && texture->GetFormat()->GetId() == ImageFormatId::B8_G8_R8_X8
+            && m_writer->SupportsImageFormat(&image::format::B8_G8_R8))
+        {
+            TextureConverter converter(texture.get(), &image::format::B8_G8_R8);
+            texture = converter.Convert();
+        }
 
         if (!m_writer->SupportsImageFormat(texture->GetFormat()))
         {
