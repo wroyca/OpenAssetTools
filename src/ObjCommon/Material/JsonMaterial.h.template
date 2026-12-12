@@ -432,6 +432,33 @@ namespace GAME
 #endif
     };
 
+#if defined(FEATURE_IW3)
+    class JsonDrawSurf
+    {
+    public:
+        unsigned objectId;
+        unsigned reflectionProbeIndex;
+        unsigned customIndex;
+        unsigned materialSortedIndex;
+        unsigned prepass;
+        unsigned primaryLightIndex;
+        unsigned surfType;
+        unsigned primarySortKey;
+    };
+
+    NLOHMANN_DEFINE_TYPE_EXTENSION(
+        JsonDrawSurf,
+        objectId,
+        reflectionProbeIndex,
+        customIndex,
+        materialSortedIndex,
+        prepass,
+        primaryLightIndex,
+        surfType,
+        primarySortKey
+    );
+#endif
+
     class JsonTextureAtlas
     {
     public:
@@ -528,6 +555,9 @@ namespace GAME
         std::vector<JsonTexture> textures;
         std::vector<JsonConstant> constants;
         std::vector<JsonStateBitsTableEntry> stateBits;
+#if defined(FEATURE_IW3)
+        std::optional<JsonDrawSurf> drawSurf;
+#endif
     };
 
     NLOHMANN_DEFINE_TYPE_EXTENSION(
@@ -550,6 +580,9 @@ namespace GAME
         techniqueSet,
         textures,
         constants,
+#if defined(FEATURE_IW3)
+        drawSurf,
+#endif
         stateBits
     );
 } // namespace GAME

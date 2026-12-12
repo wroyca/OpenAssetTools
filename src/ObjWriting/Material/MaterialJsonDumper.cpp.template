@@ -317,6 +317,23 @@ namespace
             CreateJsonGameFlags(jMaterial, material.info.gameFlags);
             jMaterial.sortKey = material.info.sortKey;
 
+#if defined(FEATURE_IW3)
+            if (material.info.drawSurf.packed != 0u)
+            {
+                const auto& fields = material.info.drawSurf.fields;
+                jMaterial.drawSurf = JsonDrawSurf{
+                    .objectId = static_cast<unsigned>(fields.objectId),
+                    .reflectionProbeIndex = static_cast<unsigned>(fields.reflectionProbeIndex),
+                    .customIndex = static_cast<unsigned>(fields.customIndex),
+                    .materialSortedIndex = static_cast<unsigned>(fields.materialSortedIndex),
+                    .prepass = static_cast<unsigned>(fields.prepass),
+                    .primaryLightIndex = static_cast<unsigned>(fields.primaryLightIndex),
+                    .surfType = static_cast<unsigned>(fields.surfType),
+                    .primarySortKey = static_cast<unsigned>(fields.primarySortKey),
+                };
+            }
+#endif
+
             jMaterial.textureAtlas = JsonTextureAtlas();
             jMaterial.textureAtlas->rows = material.info.textureAtlasRowCount;
             jMaterial.textureAtlas->columns = material.info.textureAtlasColumnCount;

@@ -422,6 +422,21 @@ namespace
 
             material.info.sortKey = static_cast<unsigned char>(jMaterial.sortKey);
 
+#if defined(FEATURE_IW3)
+            if (jMaterial.drawSurf)
+            {
+                auto& fields = material.info.drawSurf.fields;
+                fields.objectId = jMaterial.drawSurf->objectId;
+                fields.reflectionProbeIndex = jMaterial.drawSurf->reflectionProbeIndex;
+                fields.customIndex = jMaterial.drawSurf->customIndex;
+                fields.materialSortedIndex = jMaterial.drawSurf->materialSortedIndex;
+                fields.prepass = jMaterial.drawSurf->prepass;
+                fields.primaryLightIndex = jMaterial.drawSurf->primaryLightIndex;
+                fields.surfType = jMaterial.drawSurf->surfType;
+                fields.primarySortKey = jMaterial.drawSurf->primarySortKey;
+            }
+
+#endif
             if (jMaterial.textureAtlas)
             {
                 material.info.textureAtlasRowCount = jMaterial.textureAtlas->rows;
