@@ -17,7 +17,7 @@ are supported to be dumped to disk (using `Unlinker`) and loaded from disk (usin
 | Material             | ✅              | ✅              |                                                                              |
 | MaterialTechniqueSet | ✅              | ✅              | For shaders: only dumps/loads shader bytecode.                               |
 | GfxImage             | ✅              | ✅              |                                                                              |
-| snd_alias_list_t     | ❌              | ❌              |                                                                              |
+| snd_alias_list_t     | ✅              | ✅              |                                                                              |
 | SndCurve             | ✅              | ✅              |                                                                              |
 | LoadedSound          | ✅              | ❌              |                                                                              |
 | clipMap_t            | ❌              | ❌              |                                                                              |
@@ -134,7 +134,7 @@ are supported to be dumped to disk (using `Unlinker`) and loaded from disk (usin
 | Material             | ❌              | ❌              |                                                                              |
 | MaterialTechniqueSet | ❌              | ❌              |                                                                              |
 | GfxImage             | ✅              | ❌              |                                                                              |
-| snd_alias_list_t     | ❌              | ❌              |                                                                              |
+| snd_alias_list_t     | ✅              | ✅              |                                                                              |
 | SndCurve             | ❌              | ❌              |                                                                              |
 | clipMap_t            | ❌              | ❌              |                                                                              |
 | ComWorld             | ❌              | ❌              |                                                                              |
@@ -170,7 +170,7 @@ are supported to be dumped to disk (using `Unlinker`) and loaded from disk (usin
 | Material             | ✅              | ✅              |                                                                              |
 | MaterialTechniqueSet | ❌              | ❌              |                                                                              |
 | GfxImage             | ✅              | ✅              |                                                                              |
-| snd_alias_list_t     | ❌              | ❌              |                                                                              |
+| snd_alias_list_t     | ✅              | ✅              |                                                                              |
 | SndDriverGlobals     | ❌              | ❌              |                                                                              |
 | LoadedSound          | ✅              | ❌              |                                                                              |
 | clipMap_t            | ❌              | ❌              |                                                                              |
