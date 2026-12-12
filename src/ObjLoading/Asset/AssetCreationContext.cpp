@@ -242,6 +242,15 @@ IndirectAssetReference AssetCreationContext::LoadIndirectAssetReferenceGeneric(c
     if (m_ignored_asset_lookup->IsAssetIgnored(assetType, assetName))
         return IndirectAssetReference(assetType, assetName);
 
+    // An asset referenced by name that another loaded zone has is found
+    // there by the game, so the linker leaves it to that zone, the same as
+    // an ignored one.
+    if (GameGlobalAssetPools::GetGlobalPoolsForGame(m_zone.m_game_id)->GetAsset(assetType, assetName))
+    {
+        AddScriptStringsOfIgnoredAsset(assetType, assetName);
+        return IndirectAssetReference(assetType, assetName);
+    }
+
     const auto assetTypeName = m_game.GetAssetTypeName(assetType).value_or("unknown");
     const auto result = m_creators->CreateAsset(assetType, assetName, *this);
     if (result.HasTakenAction() && !result.HasFailed())

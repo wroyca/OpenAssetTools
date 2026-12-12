@@ -75,8 +75,17 @@ namespace zone_creator
             creatorCollection, *zone, zoneDefinitionContext, *context.m_asset_search_path, lookup, creationContext, outDir, cacheDir);
         objLoader->ConfigureCreatorCollection(creatorCollection, *zone, *context.m_asset_search_path, lookup);
 
-        for (const auto& assetEntry : context.m_definition->m_assets)
+        auto scriptStringsAsset = context.m_definition->m_script_strings_assets.begin();
+        const auto scriptStringsAssetEnd = context.m_definition->m_script_strings_assets.end();
+        for (auto assetIndex = 0uz; assetIndex < context.m_definition->m_assets.size(); ++assetIndex)
         {
+            // Add the script strings of the assets of other zones that come
+            // before this one, as the game's linker does when it loads them.
+            //
+            for (; scriptStringsAsset != scriptStringsAssetEnd && scriptStringsAsset->m_asset_index <= assetIndex; ++scriptStringsAsset)
+                creationContext.AddScriptStringsOfIgnoredAsset(scriptStringsAsset->m_asset_type, scriptStringsAsset->m_asset_name);
+
+            const auto& assetEntry = context.m_definition->m_assets[assetIndex];
             auto* createdAsset = creationContext.LoadDependencyGeneric(assetEntry.m_asset_type, assetEntry.m_asset_name);
 
             if (!createdAsset)
@@ -87,6 +96,9 @@ namespace zone_creator
 
             ++zoneDefinitionContext.m_asset_index_in_definition;
         }
+
+        for (; scriptStringsAsset != scriptStringsAssetEnd; ++scriptStringsAsset)
+            creationContext.AddScriptStringsOfIgnoredAsset(scriptStringsAsset->m_asset_type, scriptStringsAsset->m_asset_name);
 
         creatorCollection.FinalizeZone(creationContext);
 

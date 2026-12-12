@@ -20,6 +20,13 @@ ZoneDefinitionAsset::ZoneDefinitionAsset(const asset_type_t type, std::string na
 {
 }
 
+ZoneDefinitionScriptStringsAsset::ZoneDefinitionScriptStringsAsset(const asset_type_t type, std::string name, const size_t assetIndex)
+    : m_asset_type(type),
+      m_asset_name(std::move(name)),
+      m_asset_index(assetIndex)
+{
+}
+
 ZoneDefinitionProperties::ZoneDefinitionProperties() = default;
 
 void ZoneDefinitionProperties::AddProperty(std::string key, std::string value)

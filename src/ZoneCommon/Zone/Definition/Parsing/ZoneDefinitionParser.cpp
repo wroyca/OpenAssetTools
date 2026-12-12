@@ -6,6 +6,7 @@
 #include "Sequence/SequenceZoneDefinitionIgnore.h"
 #include "Sequence/SequenceZoneDefinitionInclude.h"
 #include "Sequence/SequenceZoneDefinitionMetaData.h"
+#include "Sequence/SequenceZoneDefinitionScriptStrings.h"
 
 ZoneDefinitionParser::ZoneDefinitionParser(
     ZoneDefinitionLexer* lexer, std::string targetName, ISearchPath& searchPath, IParserLineStream& underlyingStream, const std::optional<GameId> maybeGame)
@@ -21,6 +22,7 @@ const std::vector<AbstractParser<ZoneDefinitionParserValue, ZoneDefinitionParser
         new SequenceZoneDefinitionMetaData(),
         new SequenceZoneDefinitionInclude(),
         new SequenceZoneDefinitionIgnore(),
+        new SequenceZoneDefinitionScriptStrings(),
         new SequenceZoneDefinitionAssetList(),
         new SequenceZoneDefinitionBuild(),
         new SequenceZoneDefinitionEntry(),
