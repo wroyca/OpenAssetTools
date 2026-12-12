@@ -208,7 +208,11 @@ namespace tangent_space
             {
                 Vec3_Cross(binormal, normal, tangent);
                 if (Vec3_Normalize(tangent) < 0.001)
-                    sub_10014EE0(normal, tangent);
+                {
+                    tvec3 unitNormal{normal[0], normal[1], normal[2]};
+                    Vec3_Normalize(unitNormal);
+                    sub_10014EE0(unitNormal, tangent);
+                }
             }
 
             tvec3 cross;
