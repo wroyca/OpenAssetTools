@@ -2,6 +2,7 @@
 
 #include "Game/IW3/IW3.h"
 #include "StringTable/StringTableLoader.h"
+#include "Utils/Logging/Log.h"
 
 using namespace IW3;
 
@@ -26,6 +27,37 @@ namespace
             auto* stringTable = loader.LoadFromStream(assetName, m_memory, *file.m_stream);
             if (!stringTable)
                 return AssetCreationResult::Failure();
+
+            if (!stringTable->values)
+                stringTable->values = m_memory.Alloc<const char*>();
+
+            const auto cellCount = static_cast<size_t>(stringTable->rowCount) * static_cast<size_t>(stringTable->columnCount);
+            for (auto cellIndex = 0uz; cellIndex < cellCount; cellIndex++)
+            {
+                if (cellIndex % static_cast<size_t>(stringTable->columnCount) == 0uz)
+                    continue;
+
+                auto& cell = stringTable->values[cellIndex];
+                const auto* value = cell;
+                if (value[0] == '\\')
+                    value++;
+
+                if (value[0] == '@')
+                {
+                    auto* localize = context.LoadDependency<AssetLocalize>(value + 1);
+                    if (localize && localize->IsReference())
+                        localize = context.ForceLoadDependency<AssetLocalize>(value + 1);
+                    if (!localize || !localize->Asset()->value)
+                    {
+                        con::error(R"(Could not find localized string "{}" of string table "{}")", value + 1, assetName);
+                        return AssetCreationResult::Failure();
+                    }
+
+                    value = localize->Asset()->value;
+                }
+
+                cell = value;
+            }
 
             return AssetCreationResult::Success(context.AddAsset<AssetStringTable>(assetName, stringTable));
         }

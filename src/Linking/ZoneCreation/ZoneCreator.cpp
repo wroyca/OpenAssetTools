@@ -1,5 +1,6 @@
 #include "ZoneCreator.h"
 
+#include "Game/IGame.h"
 #include "Gdt/GdtLookup.h"
 #include "IObjCompiler.h"
 #include "IObjLoader.h"
@@ -7,6 +8,7 @@
 
 #include <algorithm>
 #include <cassert>
+#include <string_view>
 
 namespace
 {
@@ -87,9 +89,19 @@ namespace zone_creator
 
             const auto& assetEntry = context.m_definition->m_assets[assetIndex];
             auto* createdAsset = creationContext.LoadDependencyGeneric(assetEntry.m_asset_type, assetEntry.m_asset_name);
+            const auto assetCountBefore = zone->m_pools.GetTotalAssetCount();
 
             if (!createdAsset)
                 return nullptr;
+
+            const auto* game = IGame::GetGameById(gameId);
+            for (auto added = zone->m_pools.begin() + static_cast<std::ptrdiff_t>(assetCountBefore); added != zone->m_pools.end(); ++added)
+            {
+                const auto addedTypeName = game->GetAssetTypeName((*added)->m_type);
+                if (addedTypeName && std::string_view(*addedTypeName) == "localize"
+                    && std::ranges::find(zone->m_asset_list, *added) == zone->m_asset_list.end())
+                    zone->m_asset_list.emplace_back(*added);
+            }
 
             if (std::ranges::find(zone->m_asset_list, createdAsset) == zone->m_asset_list.end())
                 zone->m_asset_list.emplace_back(createdAsset);
