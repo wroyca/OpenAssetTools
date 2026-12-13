@@ -82,6 +82,16 @@ namespace
 
             REQUIRE(ss.str() == ("one,\"two\nvalue,with\"\"alot\nof,special cases\",three"));
         }
+
+        SECTION("Ensure quotes values with leading or trailing whitespace")
+        {
+            outputStream.WriteColumn(" ");
+            outputStream.WriteColumn("two ");
+            outputStream.WriteColumn(" three");
+            outputStream.WriteColumn("four five");
+
+            REQUIRE(ss.str() == R"(" ","two "," three",four five)");
+        }
     }
 
     TEST_CASE("CsvInputStream", "[csv]")
@@ -189,6 +199,20 @@ namespace
             REQUIRE(row[0] == "one");
             REQUIRE(row[1] == "two\nvalue,with\"alot\nof,special cases");
             REQUIRE(row[2] == "three");
+        }
+
+        SECTION("Ensure keeps whitespace of quoted values")
+        {
+            std::istringstream ss(R"(" ", two ,"three " ,"")");
+            CsvInputStream inputStream(ss);
+
+            std::vector<std::string> row;
+            inputStream.NextRow(row);
+            REQUIRE(row.size() == 4);
+            REQUIRE(row[0] == " ");
+            REQUIRE(row[1] == "two");
+            REQUIRE(row[2] == "three ");
+            REQUIRE(row[3].empty());
         }
     }
 } // namespace

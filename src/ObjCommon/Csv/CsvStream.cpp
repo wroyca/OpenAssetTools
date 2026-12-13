@@ -118,6 +118,23 @@ bool CsvInputStream::EmitNextRow(const std::function<void(std::string)>& cb) con
     std::ostringstream col;
     auto content = false;
 
+    auto quotedLength = std::string::npos;
+    const auto emit = [&col, &quotedLength, &cb]
+    {
+        auto value = col.str();
+        if (quotedLength != std::string::npos && quotedLength <= value.size())
+        {
+            auto tail = value.substr(quotedLength);
+            utils::StringTrimR(tail);
+            value.resize(quotedLength);
+            value += tail;
+        }
+        else
+            utils::StringTrimR(value);
+
+        cb(std::move(value));
+    };
+
     if (inQuotes)
         c = m_stream.get();
 
@@ -137,12 +154,9 @@ bool CsvInputStream::EmitNextRow(const std::function<void(std::string)>& cb) con
                 else
                 {
                     inQuotes = false;
+                    content = true;
+                    quotedLength = static_cast<size_t>(col.tellp());
                 }
-            }
-            else if (isspace(c))
-            {
-                if (content)
-                    col << static_cast<char>(c);
             }
             else
             {
@@ -152,12 +166,11 @@ bool CsvInputStream::EmitNextRow(const std::function<void(std::string)>& cb) con
         }
         else if (c == CSV_SEPARATOR)
         {
-            auto value = col.str();
-            utils::StringTrimR(value);
-            cb(std::move(value));
+            emit();
             col.clear();
             col.str(std::string());
             content = false;
+            quotedLength = std::string::npos;
 
             c = m_stream.peek();
             if (c == '"')
@@ -192,11 +205,7 @@ bool CsvInputStream::EmitNextRow(const std::function<void(std::string)>& cb) con
     }
 
     if (!startedWithEof)
-    {
-        auto value = col.str();
-        utils::StringTrimR(value);
-        cb(std::move(value));
-    }
+        emit();
 
     return !startedWithEof;
 }
@@ -205,6 +214,9 @@ namespace
 {
     void InspectCsvValue(const std::string& value, bool& outContainsSeparator, bool& outContainsQuote, bool& outContainsNewLine)
     {
+        if (!value.empty() && (isspace(static_cast<unsigned char>(value.front())) || isspace(static_cast<unsigned char>(value.back()))))
+            outContainsSeparator = true;
+
         for (const auto& c : value)
         {
             if (c == '"')
