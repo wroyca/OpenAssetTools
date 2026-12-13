@@ -64,6 +64,7 @@ public:
 
 private:
     std::unordered_map<std::string, XAssetInfoGeneric*> m_asset_lookup;
+    std::unordered_map<std::string, XAssetInfoGeneric*> m_trimmed_asset_lookup;
     std::vector<std::unique_ptr<XAssetInfoGeneric>> m_assets;
 };
 

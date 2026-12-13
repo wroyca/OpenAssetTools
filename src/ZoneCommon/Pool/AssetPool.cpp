@@ -1,7 +1,9 @@
 ﻿#include "AssetPool.h"
 
 #include "GlobalAssetPool.h"
+#include "Utils/StringUtils.h"
 
+#include <algorithm>
 #include <cassert>
 #include <format>
 
@@ -49,12 +51,22 @@ void AssetPool::CIterator::operator++()
 // AssetPool
 //
 
+namespace
+{
+    std::string ExactAssetName(std::string name)
+    {
+        utils::MakeStringLowerCase(name);
+        std::ranges::replace(name, '\\', '/');
+
+        return name;
+    }
+} // namespace
+
 XAssetInfoGeneric* AssetPool::AddAsset(std::unique_ptr<XAssetInfoGeneric> xAssetInfo)
 {
-    const auto normalizedName = XAssetInfoGeneric::NormalizeAssetName(xAssetInfo->m_name);
-
     auto* pAssetInfo = xAssetInfo.get();
-    m_asset_lookup[normalizedName] = pAssetInfo;
+    m_asset_lookup[ExactAssetName(pAssetInfo->m_name)] = pAssetInfo;
+    m_trimmed_asset_lookup[XAssetInfoGeneric::NormalizeAssetName(pAssetInfo->m_name)] = pAssetInfo;
     m_assets.emplace_back(std::move(xAssetInfo));
 
     return pAssetInfo;
@@ -62,10 +74,16 @@ XAssetInfoGeneric* AssetPool::AddAsset(std::unique_ptr<XAssetInfoGeneric> xAsset
 
 XAssetInfoGeneric* AssetPool::GetAsset(const std::string& name)
 {
-    const auto normalizedName = XAssetInfoGeneric::NormalizeAssetName(name);
+    const auto exactName = ExactAssetName(name);
+    if (const auto foundExact = m_asset_lookup.find(exactName); foundExact != m_asset_lookup.end())
+        return foundExact->second;
 
-    const auto foundAsset = m_asset_lookup.find(normalizedName);
-    if (foundAsset == m_asset_lookup.end())
+    const auto normalizedName = XAssetInfoGeneric::NormalizeAssetName(name);
+    if (normalizedName == exactName)
+        return nullptr;
+
+    const auto foundAsset = m_trimmed_asset_lookup.find(normalizedName);
+    if (foundAsset == m_trimmed_asset_lookup.end())
         return nullptr;
 
     return foundAsset->second;
