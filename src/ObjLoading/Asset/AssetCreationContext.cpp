@@ -240,11 +240,11 @@ IndirectAssetReference AssetCreationContext::LoadIndirectAssetReferenceGeneric(c
         return IndirectAssetReference(assetType, assetName);
 
     if (m_ignored_asset_lookup->IsAssetIgnored(assetType, assetName))
+    {
+        AddScriptStringsOfIgnoredAsset(assetType, assetName);
         return IndirectAssetReference(assetType, assetName);
+    }
 
-    // An asset referenced by name that another loaded zone has is found
-    // there by the game, so the linker leaves it to that zone, the same as
-    // an ignored one.
     if (GameGlobalAssetPools::GetGlobalPoolsForGame(m_zone.m_game_id)->GetAsset(assetType, assetName))
     {
         AddScriptStringsOfIgnoredAsset(assetType, assetName);
