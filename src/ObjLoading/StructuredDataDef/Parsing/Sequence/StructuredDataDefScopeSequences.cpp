@@ -228,6 +228,46 @@ namespace sdd::def_scope_sequences
             }
         }
 
+        static void MoveRootStructToFront(const StructuredDataDefParserState* state)
+        {
+            auto& def = *state->m_current_def;
+            if (def.m_root_type.m_category != CommonStructuredDataTypeCategory::STRUCT || def.m_root_type.m_info.type_index == 0u
+                || def.m_root_type.m_info.type_index >= def.m_structs.size())
+            {
+                return;
+            }
+
+            const auto rootIndex = def.m_root_type.m_info.type_index;
+            const auto remap = [rootIndex](CommonStructuredDataType& type)
+            {
+                if (type.m_category != CommonStructuredDataTypeCategory::STRUCT)
+                    return;
+
+                if (type.m_info.type_index == rootIndex)
+                    type.m_info.type_index = 0u;
+                else if (type.m_info.type_index < rootIndex)
+                    type.m_info.type_index++;
+            };
+
+            for (const auto& _struct : def.m_structs)
+            {
+                for (auto& property : _struct->m_properties)
+                    remap(property.m_type);
+            }
+
+            for (auto& indexedArray : def.m_indexed_arrays)
+                remap(indexedArray.m_array_type);
+
+            for (auto& enumedArray : def.m_enumed_arrays)
+                remap(enumedArray.m_array_type);
+
+            remap(def.m_root_type);
+
+            auto rootStruct = std::move(def.m_structs[rootIndex]);
+            def.m_structs.erase(def.m_structs.begin() + static_cast<std::ptrdiff_t>(rootIndex));
+            def.m_structs.insert(def.m_structs.begin(), std::move(rootStruct));
+        }
+
         static void CalculateSizesAndOffsetsForDef(const StructuredDataDefParserState* state)
         {
             try
@@ -259,6 +299,7 @@ namespace sdd::def_scope_sequences
             CreateDefaultStructWhenNoStructsSpecified(state);
             EnsureAllUsedTypesHaveBeenDefined(state);
             ReplaceUndefinedTypeReference(state);
+            MoveRootStructToFront(state);
             CalculateSizesAndOffsetsForDef(state);
             SetDefSizeFromRootStruct(state);
 

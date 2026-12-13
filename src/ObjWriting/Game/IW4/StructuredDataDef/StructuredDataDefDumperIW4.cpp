@@ -6,7 +6,9 @@
 #include <algorithm>
 #include <cassert>
 #include <cstddef>
+#include <cstdint>
 #include <sstream>
+#include <vector>
 
 using namespace IW4;
 using namespace std::string_literals;
@@ -149,6 +151,44 @@ namespace
         out->m_element_count = def->m_enums[out->m_enum_index]->ElementCount();
     }
 
+    bool IsUnsetCategory(const StructuredDataTypeCategory category)
+    {
+        return category != DATA_ENUM && category != DATA_STRUCT && category != DATA_STRING && category != DATA_INDEXED_ARRAY && category != DATA_ENUM_ARRAY;
+    }
+
+    std::vector<uint32_t> CollectUnsetTypeValues(const CommonStructuredDataDef& commonDef, const StructuredDataDef& gameDef)
+    {
+        std::vector<uint32_t> values;
+
+        for (auto structIndex = 0uz; structIndex < commonDef.m_structs.size(); structIndex++)
+        {
+            const auto& gameStruct = gameDef.structs[structIndex];
+            for (const auto& property : commonDef.m_structs[structIndex]->m_properties)
+            {
+                for (auto i = 0; i < gameStruct.propertyCount; i++)
+                {
+                    if (property.m_name != gameStruct.properties[i].name)
+                        continue;
+
+                    auto type = gameStruct.properties[i].type;
+                    while (type.type == DATA_INDEXED_ARRAY || type.type == DATA_ENUM_ARRAY)
+                    {
+                        if (type.type == DATA_INDEXED_ARRAY)
+                            type = gameDef.indexedArrays[type.u.indexedArrayIndex].elementType;
+                        else
+                            type = gameDef.enumedArrays[type.u.enumedArrayIndex].elementType;
+                    }
+
+                    if (IsUnsetCategory(type.type))
+                        values.emplace_back(type.u.stringDataLength);
+                    break;
+                }
+            }
+        }
+
+        return values;
+    }
+
     std::unique_ptr<CommonStructuredDataDef> ConvertDef(const StructuredDataDef* in)
     {
         auto out = std::make_unique<CommonStructuredDataDef>();
@@ -196,10 +236,23 @@ namespace structured_data_def
             return;
 
         StructuredDataDefDumper dumper(*assetFile);
+        std::vector<uint32_t> residue;
+        auto hasResidue = false;
         for (auto i = 0u; i < set->defCount; i++)
         {
             const auto def = ConvertDef(&set->defs[i]);
             dumper.DumpDef(*def);
+
+            const auto values = CollectUnsetTypeValues(*def, set->defs[i]);
+            residue.emplace_back(static_cast<uint32_t>(values.size()));
+            residue.insert(residue.end(), values.begin(), values.end());
+            hasResidue = hasResidue || std::ranges::any_of(values, [](const uint32_t value) { return value != 0u; });
+        }
+
+        if (hasResidue)
+        {
+            if (const auto residueFile = context.OpenAssetFile(asset.m_name + ".residue"))
+                residueFile->write(reinterpret_cast<const char*>(residue.data()), static_cast<std::streamsize>(residue.size() * sizeof(uint32_t)));
         }
     }
 } // namespace structured_data_def

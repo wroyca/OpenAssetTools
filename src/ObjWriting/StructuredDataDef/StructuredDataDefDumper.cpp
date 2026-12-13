@@ -265,15 +265,19 @@ void StructuredDataDefDumper::DumpDef(const CommonStructuredDataDef& def)
         DumpEnum(*_enum);
     }
 
-    auto structIndex = 0u;
-    for (const auto& _struct : def.m_structs)
+    const auto rootIndex = def.m_root_type.m_category == CommonStructuredDataTypeCategory::STRUCT ? def.m_root_type.m_info.type_index : def.m_structs.size();
+    for (auto structIndex = 0uz; structIndex <= def.m_structs.size(); structIndex++)
     {
+        const auto dumpIndex = structIndex < def.m_structs.size() ? structIndex : rootIndex;
+        if (dumpIndex >= def.m_structs.size() || (structIndex < def.m_structs.size() && structIndex == rootIndex))
+            continue;
+
         if (insertEmptyLine)
             m_stream << "\n";
         else
             insertEmptyLine = true;
 
-        DumpStruct(def, *_struct, structIndex++);
+        DumpStruct(def, *def.m_structs[dumpIndex], dumpIndex);
     }
 
     DecIndent();

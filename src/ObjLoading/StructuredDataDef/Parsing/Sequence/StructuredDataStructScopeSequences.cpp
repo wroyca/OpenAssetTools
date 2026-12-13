@@ -179,8 +179,20 @@ namespace sdd::struct_scope_sequences
             while (result.HasNextCapture(CAPTURE_ARRAY_SIZE))
                 arrayTokens.emplace_back(result.NextCapture(CAPTURE_ARRAY_SIZE));
 
-            for (auto i = arrayTokens.rbegin(); i != arrayTokens.rend(); ++i)
-                currentType = ProcessArray(state, i->get(), currentType);
+            std::vector<CommonStructuredDataType> arrayTypes;
+            arrayTypes.reserve(arrayTokens.size());
+            for (const auto& arrayToken : arrayTokens)
+                arrayTypes.emplace_back(ProcessArray(state, arrayToken.get(), currentType));
+
+            for (auto i = arrayTypes.rbegin(); i != arrayTypes.rend(); ++i)
+            {
+                if (i->m_category == CommonStructuredDataTypeCategory::INDEXED_ARRAY)
+                    state->m_current_def->m_indexed_arrays[i->m_info.type_index].m_array_type = currentType;
+                else
+                    state->m_current_def->m_enumed_arrays[i->m_info.type_index].m_array_type = currentType;
+
+                currentType = *i;
+            }
 
             state->m_current_struct->m_properties.emplace_back(
                 result.NextCapture(CAPTURE_ENTRY_NAME).IdentifierValue(), currentType, state->m_current_struct_padding_offset);

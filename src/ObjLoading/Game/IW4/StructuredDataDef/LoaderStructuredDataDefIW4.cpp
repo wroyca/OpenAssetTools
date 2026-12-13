@@ -4,8 +4,14 @@
 #include "StructuredDataDef/StructuredDataDefReader.h"
 #include "Utils/Alignment.h"
 
+#include <algorithm>
 #include <cassert>
+#include <cstdint>
 #include <cstring>
+#include <optional>
+#include <string>
+#include <unordered_map>
+#include <vector>
 
 using namespace IW4;
 
@@ -34,10 +40,87 @@ namespace
             if (!readingDefsSuccessful)
                 return AssetCreationResult::Failure();
 
+            m_residue.clear();
+            m_residue_offset = 0uz;
+            if (const auto residueFile = m_search_path.Open(assetName + ".residue"); residueFile.IsOpen())
+            {
+                uint32_t value;
+                while (residueFile.m_stream->read(reinterpret_cast<char*>(&value), sizeof(value)))
+                    m_residue.emplace_back(value);
+            }
+
             return AssetCreationResult::Success(context.AddAsset<AssetStructuredDataDef>(assetName, ConvertSet(assetName, defs)));
         }
 
     private:
+        struct UnsetTypeValues
+        {
+            std::vector<std::unordered_map<std::string, unsigned>> m_properties;
+            std::unordered_map<size_t, unsigned> m_indexed_arrays;
+            std::unordered_map<size_t, unsigned> m_enumed_arrays;
+        };
+
+        static bool IsUnsetCategory(const CommonStructuredDataTypeCategory category)
+        {
+            return category != CommonStructuredDataTypeCategory::ENUM && category != CommonStructuredDataTypeCategory::STRUCT
+                   && category != CommonStructuredDataTypeCategory::STRING && category != CommonStructuredDataTypeCategory::INDEXED_ARRAY
+                   && category != CommonStructuredDataTypeCategory::ENUM_ARRAY;
+        }
+
+        UnsetTypeValues ReadUnsetTypeValues(const CommonStructuredDataDef& def)
+        {
+            UnsetTypeValues result;
+            result.m_properties.resize(def.m_structs.size());
+
+            if (m_residue_offset >= m_residue.size())
+                return result;
+
+            const auto valueCount = m_residue[m_residue_offset++];
+            const auto valuesEnd = std::min(m_residue_offset + valueCount, m_residue.size());
+
+            for (auto structIndex = 0uz; structIndex < def.m_structs.size(); structIndex++)
+            {
+                for (const auto& property : def.m_structs[structIndex]->m_properties)
+                {
+                    auto type = property.m_type;
+                    std::optional<CommonStructuredDataType> innermostArray;
+                    while (type.m_category == CommonStructuredDataTypeCategory::INDEXED_ARRAY || type.m_category == CommonStructuredDataTypeCategory::ENUM_ARRAY)
+                    {
+                        innermostArray = type;
+                        if (type.m_category == CommonStructuredDataTypeCategory::INDEXED_ARRAY)
+                            type = def.m_indexed_arrays[type.m_info.type_index].m_array_type;
+                        else
+                            type = def.m_enumed_arrays[type.m_info.type_index].m_array_type;
+                    }
+
+                    if (!IsUnsetCategory(type.m_category) || m_residue_offset >= valuesEnd)
+                        continue;
+
+                    const auto value = m_residue[m_residue_offset++];
+                    if (!innermostArray)
+                        result.m_properties[structIndex].emplace(property.m_name, value);
+                    else if (innermostArray->m_category == CommonStructuredDataTypeCategory::INDEXED_ARRAY)
+                        result.m_indexed_arrays.emplace(innermostArray->m_info.type_index, value);
+                    else
+                        result.m_enumed_arrays.emplace(innermostArray->m_info.type_index, value);
+                }
+            }
+
+            m_residue_offset = valuesEnd;
+            return result;
+        }
+
+        static StructuredDataType ConvertType(const CommonStructuredDataType inputType, const std::optional<unsigned> unsetValue)
+        {
+            auto result = ConvertType(inputType);
+            if (unsetValue && IsUnsetCategory(inputType.m_category))
+            {
+                result.u.stringDataLength = *unsetValue;
+            }
+
+            return result;
+        }
+
         static StructuredDataType ConvertType(const CommonStructuredDataType inputType)
         {
             switch (inputType.m_category)
@@ -91,13 +174,21 @@ namespace
                 }
             }
             else
-                outputEnum.entries = nullptr;
+                outputEnum.entries = m_memory.Alloc<StructuredDataEnumEntry>(1);
         }
 
-        void ConvertStruct(CommonStructuredDataStruct& inputStruct, StructuredDataStruct& outputStruct) const
+        void ConvertStruct(CommonStructuredDataStruct& inputStruct,
+                           StructuredDataStruct& outputStruct,
+                           const bool isRoot,
+                           const std::unordered_map<std::string, unsigned>& unsetValues) const
         {
-            outputStruct.size = static_cast<int>(inputStruct.m_size_in_byte);
-            outputStruct.bitOffset = static_cast<unsigned>(inputStruct.m_bit_offset);
+            outputStruct.size = isRoot ? 0 : static_cast<int>(inputStruct.m_size_in_byte);
+            outputStruct.bitOffset = 0u;
+            for (const auto& property : inputStruct.m_properties)
+            {
+                if (property.m_type.m_category == CommonStructuredDataTypeCategory::BOOL)
+                    outputStruct.bitOffset = static_cast<unsigned>(property.m_offset_in_bits + 1u - (isRoot ? 64u : 0u));
+            }
 
             outputStruct.propertyCount = static_cast<int>(inputStruct.m_properties.size());
             inputStruct.SortPropertiesByName();
@@ -110,7 +201,9 @@ namespace
                     const auto& inputProperty = inputStruct.m_properties[propertyIndex];
 
                     outputProperty.name = m_memory.Dup(inputProperty.m_name.c_str());
-                    outputProperty.type = ConvertType(inputProperty.m_type);
+                    const auto unsetValue = unsetValues.find(inputProperty.m_name);
+                    outputProperty.type =
+                        ConvertType(inputProperty.m_type, unsetValue != unsetValues.end() ? std::optional(unsetValue->second) : std::nullopt);
 
                     if (outputProperty.type.type != DATA_BOOL)
                     {
@@ -122,25 +215,40 @@ namespace
                 }
             }
             else
-                outputStruct.properties = nullptr;
+                outputStruct.properties = m_memory.Alloc<StructuredDataStructProperty>(1);
         }
 
-        static void ConvertIndexedArray(const CommonStructuredDataIndexedArray& inputIndexedArray, StructuredDataIndexedArray& outputIndexedArray)
+        static void ConvertIndexedArray(const CommonStructuredDataIndexedArray& inputIndexedArray,
+                                        StructuredDataIndexedArray& outputIndexedArray,
+                                        const std::optional<unsigned> unsetValue)
         {
             outputIndexedArray.arraySize = static_cast<int>(inputIndexedArray.m_element_count);
-            outputIndexedArray.elementType = ConvertType(inputIndexedArray.m_array_type);
+            outputIndexedArray.elementType = ConvertType(inputIndexedArray.m_array_type, unsetValue);
             outputIndexedArray.elementSize = static_cast<unsigned>(utils::Align(inputIndexedArray.m_element_size_in_bits, 8uz) / 8uz);
         }
 
-        void ConvertEnumedArray(const CommonStructuredDataEnumedArray& inputEnumedArray, StructuredDataEnumedArray& outputEnumedArray)
+        static void ConvertEnumedArray(const CommonStructuredDataEnumedArray& inputEnumedArray,
+                                       StructuredDataEnumedArray& outputEnumedArray,
+                                       const std::optional<unsigned> unsetValue)
         {
             outputEnumedArray.enumIndex = static_cast<int>(inputEnumedArray.m_enum_index);
-            outputEnumedArray.elementType = ConvertType(inputEnumedArray.m_array_type);
+            outputEnumedArray.elementType = ConvertType(inputEnumedArray.m_array_type, unsetValue);
             outputEnumedArray.elementSize = static_cast<unsigned>(utils::Align(inputEnumedArray.m_element_size_in_bits, 8uz) / 8uz);
         }
 
         void ConvertDef(const CommonStructuredDataDef& inputDef, StructuredDataDef& outputDef)
         {
+            const auto unsetValues = ReadUnsetTypeValues(inputDef);
+
+            const auto findUnsetValue = [](const std::unordered_map<size_t, unsigned>& values, const size_t index) -> std::optional<unsigned>
+            {
+                const auto value = values.find(index);
+                if (value == values.end())
+                    return std::nullopt;
+
+                return value->second;
+            };
+
             outputDef.version = inputDef.m_version;
             outputDef.formatChecksum = static_cast<unsigned>(inputDef.m_checksum);
 
@@ -152,37 +260,45 @@ namespace
                     ConvertEnum(*inputDef.m_enums[enumIndex], outputDef.enums[enumIndex]);
             }
             else
-                outputDef.enums = nullptr;
+                outputDef.enums = m_memory.Alloc<StructuredDataEnum>(1);
 
             outputDef.structCount = static_cast<int>(inputDef.m_structs.size());
             if (!inputDef.m_structs.empty())
             {
                 outputDef.structs = m_memory.Alloc<StructuredDataStruct>(inputDef.m_structs.size());
                 for (auto structIndex = 0u; structIndex < inputDef.m_structs.size(); structIndex++)
-                    ConvertStruct(*inputDef.m_structs[structIndex], outputDef.structs[structIndex]);
+                    ConvertStruct(*inputDef.m_structs[structIndex],
+                                  outputDef.structs[structIndex],
+                                  inputDef.m_root_type.m_category == CommonStructuredDataTypeCategory::STRUCT
+                                      && inputDef.m_root_type.m_info.type_index == structIndex,
+                                  unsetValues.m_properties[structIndex]);
             }
             else
-                outputDef.structs = nullptr;
+                outputDef.structs = m_memory.Alloc<StructuredDataStruct>(1);
 
             outputDef.indexedArrayCount = static_cast<int>(inputDef.m_indexed_arrays.size());
             if (!inputDef.m_indexed_arrays.empty())
             {
                 outputDef.indexedArrays = m_memory.Alloc<StructuredDataIndexedArray>(inputDef.m_indexed_arrays.size());
                 for (auto indexedArrayIndex = 0u; indexedArrayIndex < inputDef.m_indexed_arrays.size(); indexedArrayIndex++)
-                    ConvertIndexedArray(inputDef.m_indexed_arrays[indexedArrayIndex], outputDef.indexedArrays[indexedArrayIndex]);
+                    ConvertIndexedArray(inputDef.m_indexed_arrays[indexedArrayIndex],
+                                        outputDef.indexedArrays[indexedArrayIndex],
+                                        findUnsetValue(unsetValues.m_indexed_arrays, indexedArrayIndex));
             }
             else
-                outputDef.indexedArrays = nullptr;
+                outputDef.indexedArrays = m_memory.Alloc<StructuredDataIndexedArray>(1);
 
             outputDef.enumedArrayCount = static_cast<int>(inputDef.m_enumed_arrays.size());
             if (!inputDef.m_enumed_arrays.empty())
             {
                 outputDef.enumedArrays = m_memory.Alloc<StructuredDataEnumedArray>(inputDef.m_enumed_arrays.size());
                 for (auto enumedArrayIndex = 0u; enumedArrayIndex < inputDef.m_enumed_arrays.size(); enumedArrayIndex++)
-                    ConvertEnumedArray(inputDef.m_enumed_arrays[enumedArrayIndex], outputDef.enumedArrays[enumedArrayIndex]);
+                    ConvertEnumedArray(inputDef.m_enumed_arrays[enumedArrayIndex],
+                                       outputDef.enumedArrays[enumedArrayIndex],
+                                       findUnsetValue(unsetValues.m_enumed_arrays, enumedArrayIndex));
             }
             else
-                outputDef.enumedArrays = nullptr;
+                outputDef.enumedArrays = m_memory.Alloc<StructuredDataEnumedArray>(1);
 
             outputDef.rootType = ConvertType(inputDef.m_root_type);
             outputDef.size = static_cast<unsigned>(inputDef.m_size_in_byte);
@@ -204,6 +320,8 @@ namespace
 
         MemoryManager& m_memory;
         ISearchPath& m_search_path;
+        std::vector<unsigned> m_residue;
+        size_t m_residue_offset = 0uz;
     };
 } // namespace
 
