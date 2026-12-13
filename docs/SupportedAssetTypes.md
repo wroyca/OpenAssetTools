@@ -33,7 +33,7 @@ are supported to be dumped to disk (using `Unlinker`) and loaded from disk (usin
 | LocalizeEntry        | ✅              | ✅              |                                                                              |
 | WeaponDef            | ✅              | ✅              |                                                                              |
 | FxEffectDef          | ✅              | ✅              | Dumped to and loaded from `fx/<name>.json`, not the `.efx` editor format.    |
-| FxImpactTable        | ✅              | ✅              | Dumped to `impactfx/<zone>.csv`; loads the mod tools `fx/iw_impacts.csv` too.|
+| FxImpactTable        | ✅              | ✅              | Dumped to `fx/iw_impacts.csv`; every CSV file in `fx` is loaded in name order. |
 | RawFile              | ✅              | ✅              |                                                                              |
 | StringTable          | ✅              | ✅              |                                                                              |
 
@@ -68,7 +68,7 @@ are supported to be dumped to disk (using `Unlinker`) and loaded from disk (usin
 | LocalizeEntry             | ✅              | ✅              |                                                                                                 |
 | WeaponCompleteDef         | ✅              | ✅              |                                                                                                 |
 | FxEffectDef               | ✅              | ✅              | Dumped to and loaded from `fx/<name>.efx`.                                                      |
-| FxImpactTable             | ✅              | ✅              | Dumped to and loaded from `impactfx/<name>.json`.                                               |
+| FxImpactTable             | ✅              | ✅              | Dumped to `fx/iw_impacts.csv`; every CSV file in `fx` is loaded in name order.                  |
 | RawFile                   | ✅              | ✅              |                                                                                                 |
 | StringTable               | ✅              | ✅              |                                                                                                 |
 | LeaderboardDef            | ✅              | ✅              |                                                                                                 |

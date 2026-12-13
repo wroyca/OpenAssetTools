@@ -1,7 +1,7 @@
 #include "ObjWriterIW4.h"
 
 #include "Game/IW4/FX/EfxDumperIW4.h"
-#include "Game/IW4/FX/ImpactFxJsonDumperIW4.h"
+#include "Game/IW4/FX/ImpactTableDumperIW4.h"
 #include "Game/IW4/Font/FontDumperIW4.h"
 #include "Game/IW4/Image/ImageDumperIW4.h"
 #include "Game/IW4/Maps/MapEntsDumperIW4.h"
@@ -38,7 +38,7 @@ void ObjWriter::RegisterAssetDumpers([[maybe_unused]] AssetDumpingContext& conte
 {
     RegisterAssetDumper(std::make_unique<phys_preset::InfoStringDumperIW4>());
     RegisterAssetDumper(std::make_unique<fx::EfxDumperIW4>());
-    RegisterAssetDumper(std::make_unique<fx::ImpactFxJsonDumperIW4>());
+    RegisterAssetDumper(std::make_unique<fx::ImpactTableDumperIW4>());
     RegisterAssetDumper(std::make_unique<techset::VertexDeclJsonDumperIW4>());
     RegisterAssetDumper(std::make_unique<phys_collmap::DumperIW4>());
     RegisterAssetDumper(std::make_unique<phys_collmap::JsonDumperIW4>());
