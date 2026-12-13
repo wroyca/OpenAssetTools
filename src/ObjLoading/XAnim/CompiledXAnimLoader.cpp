@@ -36,6 +36,12 @@ namespace
         return std::unexpected(std::format("Version {} is not supported", fileVersion));
     }
 
+    [[nodiscard]] int32_t RoundedSquareRoot(const int32_t value)
+    {
+        const auto root = static_cast<float>(std::sqrt(static_cast<long double>(value)));
+        return static_cast<int32_t>(std::floor(static_cast<float>(static_cast<double>(root) + 0.5)));
+    }
+
     CommonXQuat ConsumeQuat(std::istream& stream)
     {
         CommonXQuat quat{};
@@ -47,7 +53,7 @@ namespace
         if (temp <= 0)
             temp = 0;
         else
-            temp = static_cast<int32_t>(std::floor(std::sqrt(static_cast<float>(temp)) + 0.5f));
+            temp = RoundedSquareRoot(temp);
 
         assert(temp >= std::numeric_limits<int16_t>::min() && temp <= std::numeric_limits<int16_t>::max());
         quat.value[3] = static_cast<int16_t>(temp);
@@ -64,7 +70,7 @@ namespace
         if (temp <= 0)
             temp = 0;
         else
-            temp = static_cast<int32_t>(floor(std::sqrt(static_cast<float>(temp)) + 0.5f));
+            temp = RoundedSquareRoot(temp);
 
         assert(temp >= std::numeric_limits<int16_t>::min() && temp <= std::numeric_limits<int16_t>::max());
         quat2.value[1] = static_cast<int16_t>(temp);
