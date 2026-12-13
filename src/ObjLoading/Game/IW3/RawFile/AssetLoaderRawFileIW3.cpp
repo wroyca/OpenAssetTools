@@ -1,8 +1,10 @@
 #include "AssetLoaderRawFileIW3.h"
 
 #include "Game/IW3/IW3.h"
+#include "SearchPath/SearchPathSearchOptions.h"
 
 #include <cstring>
+#include <string>
 
 using namespace IW3;
 
@@ -21,7 +23,22 @@ namespace
         {
             const auto file = m_search_path.Open(assetName);
             if (!file.IsOpen())
-                return AssetCreationResult::NoAction();
+            {
+                auto isDirectory = false;
+                m_search_path.Find(SearchPathSearchOptions().IncludeSubdirectories(true).FilterPrefix(assetName + "/"),
+                                   [&isDirectory](const std::string&)
+                                   {
+                                       isDirectory = true;
+                                   });
+                if (!isDirectory)
+                    return AssetCreationResult::NoAction();
+
+                auto* rawFile = m_memory.Alloc<RawFile>();
+                rawFile->name = m_memory.Dup(assetName.c_str());
+                rawFile->len = 0;
+                rawFile->buffer = m_memory.Alloc<char>(1u);
+                return AssetCreationResult::Success(context.AddAsset<AssetRawFile>(assetName, rawFile));
+            }
 
             auto* rawFile = m_memory.Alloc<RawFile>();
             rawFile->name = m_memory.Dup(assetName.c_str());

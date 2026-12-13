@@ -51,6 +51,10 @@ const std::string& SearchPathFilesystem::GetPath()
 SearchPathOpenFile SearchPathFilesystem::Open(const std::string& fileName)
 {
     const auto filePath = fs::path(m_path).append(fileName);
+    std::error_code ec;
+    if (!fs::is_regular_file(filePath, ec))
+        return SearchPathOpenFile();
+
     std::ifstream file(filePath.string(), std::fstream::in | std::fstream::binary);
 
     if (file.is_open())
