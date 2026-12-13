@@ -33,6 +33,8 @@ namespace menu
         std::unique_ptr<ISimpleExpression> m_sound_loop_exp;
         double m_fade_clamp = 0;
         int m_fade_cycle = 0;
+        unsigned m_linker_address = 0u;
+        unsigned m_linker_dynamic_flags = 0u;
         double m_fade_amount = 0;
         double m_fade_in_amount = 0;
         double m_blur_radius = 0;

@@ -140,10 +140,15 @@ SimpleParserValue SimpleLexer::GetNextToken()
             bool isFloatingPointValue;
             double floatingPointValue;
 
+            const auto start = m_current_line_offset - 1u;
             ReadNumber(isFloatingPointValue, hasSignPrefix, floatingPointValue, integerValue);
 
             if (isFloatingPointValue)
-                return SimpleParserValue::FloatingPoint(pos, floatingPointValue, hasSignPrefix);
+            {
+                auto value = SimpleParserValue::FloatingPoint(pos, floatingPointValue, hasSignPrefix);
+                value.m_text = CurrentLine().m_line.substr(start, m_current_line_offset - start);
+                return value;
+            }
 
             return SimpleParserValue::Integer(pos, integerValue, hasSignPrefix);
         }

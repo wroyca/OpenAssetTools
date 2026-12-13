@@ -167,6 +167,7 @@ namespace
             const auto key = static_cast<int>(static_cast<unsigned char>(keyValue[0]));
 
             auto newEventHandlerSet = std::make_unique<CommonEventHandlerSet>();
+            newEventHandlerSet->m_declaration_index = state->m_current_menu->m_key_handlers.size();
             state->m_current_event_handler_set = newEventHandlerSet.get();
             state->m_current_nested_event_handler_set = newEventHandlerSet.get();
             state->m_current_menu->m_key_handlers.emplace(std::make_pair(key, std::move(newEventHandlerSet)));
@@ -201,6 +202,7 @@ namespace
                 throw ParsingException(keyToken.GetPos(), "Key handler value must be positive");
 
             auto newEventHandlerSet = std::make_unique<CommonEventHandlerSet>();
+            newEventHandlerSet->m_declaration_index = state->m_current_menu->m_key_handlers.size();
             state->m_current_event_handler_set = newEventHandlerSet.get();
             state->m_current_nested_event_handler_set = newEventHandlerSet.get();
             state->m_current_menu->m_key_handlers.emplace(std::make_pair(keyValue, std::move(newEventHandlerSet)));
@@ -405,6 +407,19 @@ void MenuScopeSequences::AddSequences(const FeatureLevel featureLevel, const boo
                                                                        {
                                                                            state->m_current_menu->m_fade_clamp = value;
                                                                        }));
+    if (featureLevel == FeatureLevel::IW3)
+    {
+        AddSequence(std::make_unique<GenericIntPropertySequence>("linkerAddress",
+                                                                 [](const MenuFileParserState* state, const TokenPos&, const int value)
+                                                                 {
+                                                                     state->m_current_menu->m_linker_address = static_cast<unsigned>(value);
+                                                                 }));
+        AddSequence(std::make_unique<GenericIntPropertySequence>("linkerDynamicFlags",
+                                                                 [](const MenuFileParserState* state, const TokenPos&, const int value)
+                                                                 {
+                                                                     state->m_current_menu->m_linker_dynamic_flags = static_cast<unsigned>(value);
+                                                                 }));
+    }
     AddSequence(std::make_unique<GenericIntPropertySequence>("fadeCycle",
                                                              [](const MenuFileParserState* state, const TokenPos&, const int value)
                                                              {

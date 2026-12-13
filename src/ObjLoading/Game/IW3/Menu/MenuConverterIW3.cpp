@@ -13,6 +13,7 @@
 #include <cstring>
 #include <format>
 #include <sstream>
+#include <utility>
 #include <vector>
 
 using namespace IW3;
@@ -31,18 +32,6 @@ namespace
                 .h = static_cast<float>(rect.h),
                 .horzAlign = rect.horizontalAlign,
                 .vertAlign = rect.verticalAlign,
-            };
-        }
-
-        [[nodiscard]] static rectDef_s ConvertRectDefRelativeTo(const rectDef_s& rect, const rectDef_s& relativeTo)
-        {
-            return rectDef_s{
-                .x = relativeTo.x + rect.x,
-                .y = relativeTo.y + rect.y,
-                .w = static_cast<float>(rect.w),
-                .h = static_cast<float>(rect.h),
-                .horzAlign = rect.horzAlign,
-                .vertAlign = rect.vertAlign,
             };
         }
 
@@ -257,14 +246,106 @@ namespace
             }
         }
 
+        void AppendExpressionTokens(std::vector<expressionEntry>& tokens,
+                                    const ISimpleExpression* expression,
+                                    const CommonMenuDef* menu,
+                                    const CommonItemDef* item) const
+        {
+            const auto appendOperator = [&tokens](const operationEnum op)
+            {
+                tokens.emplace_back(expressionEntry{.type = EET_OPERATOR, .data = {.op = op}});
+            };
+
+            for (auto i = 0u; i < expression->m_parenthesis_count; i++)
+                appendOperator(OP_LEFTPAREN);
+
+            if (const auto* value = dynamic_cast<const SimpleExpressionValue*>(expression))
+            {
+                if (value->m_type == SimpleExpressionValue::Type::DOUBLE)
+                {
+                    const auto floatValue = static_cast<float>(value->m_double_value);
+                    const auto intValue = static_cast<int>(floatValue);
+                    if (static_cast<float>(intValue) == floatValue)
+                        ConvertExpressionValue(tokens, SimpleExpressionValue(intValue));
+                    else
+                        ConvertExpressionValue(tokens, *value);
+                }
+                else
+                    ConvertExpressionValue(tokens, *value);
+            }
+            else if (const auto* binary = dynamic_cast<const SimpleExpressionBinaryOperation*>(expression))
+            {
+                AppendExpressionTokens(tokens, binary->m_operand1.get(), menu, item);
+                appendOperator(BINARY_OPERATION_MAPPING[static_cast<unsigned>(binary->m_operation_type->m_id)]);
+                AppendExpressionTokens(tokens, binary->m_operand2.get(), menu, item);
+            }
+            else if (const auto* unary = dynamic_cast<const SimpleExpressionUnaryOperation*>(expression))
+            {
+                appendOperator(UNARY_OPERATION_MAPPING[static_cast<unsigned>(unary->m_operation_type->m_id)]);
+                AppendExpressionTokens(tokens, unary->m_operand.get(), menu, item);
+            }
+            else if (const auto* baseFunction = dynamic_cast<const CommonExpressionBaseFunctionCall*>(expression))
+            {
+                appendOperator(static_cast<operationEnum>(baseFunction->m_function_index));
+                appendOperator(OP_LEFTPAREN);
+                auto firstArg = true;
+                for (const auto& arg : baseFunction->m_args)
+                {
+                    if (!firstArg)
+                        appendOperator(OP_COMMA);
+                    firstArg = false;
+                    AppendExpressionTokens(tokens, arg.get(), menu, item);
+                }
+                appendOperator(OP_RIGHTPAREN);
+            }
+            else if (dynamic_cast<const CommonExpressionCustomFunctionCall*>(expression))
+                throw MenuConversionException("IW3 does not support custom menu functions", menu, item);
+            else if (dynamic_cast<const SimpleExpressionConditionalOperator*>(expression))
+                throw MenuConversionException("Cannot use conditional expression in menu expressions", menu, item);
+            else
+                throw MenuConversionException("Unknown expression entry type in menu expressions", menu, item);
+
+            for (auto i = 0u; i < expression->m_parenthesis_count; i++)
+                appendOperator(OP_RIGHTPAREN);
+        }
+
+        [[nodiscard]] static std::vector<expressionEntry> CompileExpressionTokens(const std::vector<expressionEntry>& tokens)
+        {
+            std::vector<expressionEntry> entries;
+            auto depth = 0;
+            for (const auto& token : tokens)
+            {
+                if (token.type == EET_OPERATOR && token.data.op == OP_LEFTPAREN)
+                {
+                    depth++;
+                    if (!entries.empty() && entries.back().type == EET_OPERATOR
+                        && (entries.back().data.op == OP_NOT || entries.back().data.op >= OP_FIRSTFUNCTIONCALL))
+                        continue;
+                }
+                else if (token.type == EET_OPERATOR && token.data.op == OP_RIGHTPAREN)
+                {
+                    depth--;
+                    if (depth < 0)
+                        break;
+                    if (depth == 0)
+                        break;
+                }
+
+                entries.emplace_back(token);
+            }
+
+            return entries;
+        }
+
         void
             ConvertExpression(statement_s& statement, const ISimpleExpression* expression, const CommonMenuDef* menu, const CommonItemDef* item = nullptr) const
         {
             if (!expression)
                 return;
 
-            std::vector<expressionEntry> entries;
-            ConvertExpressionEntry(entries, expression, menu, item);
+            std::vector<expressionEntry> tokens;
+            AppendExpressionTokens(tokens, expression, menu, item);
+            const auto entries = CompileExpressionTokens(tokens);
 
             statement.numEntries = static_cast<int>(entries.size());
             statement.entries = m_memory.Alloc<expressionEntry*>(entries.size());
@@ -361,7 +442,7 @@ namespace
             if (m_disable_optimizations)
             {
                 const auto* staticValue = dynamic_cast<const SimpleExpressionValue*>(expression);
-                isStatic = staticValue != nullptr;
+                isStatic = staticValue != nullptr && staticValue->m_parenthesis_count == 0u;
                 isTruthy = isStatic && (staticValue->m_type == SimpleExpressionValue::Type::INT || staticValue->m_type == SimpleExpressionValue::Type::DOUBLE)
                            && staticValue->IsTruthy();
             }
@@ -398,8 +479,35 @@ namespace
                 ss << dynamic_cast<const CommonEventHandlerScript*>(element.get())->m_script;
             }
 
-            const auto script = ss.str();
-            return script.empty() ? nullptr : m_memory.Dup(script.c_str());
+            return m_memory.Dup(UnquoteSingleCharacterTokens(ss.str()).c_str());
+        }
+
+        [[nodiscard]] static std::string UnquoteSingleCharacterTokens(const std::string& script)
+        {
+            std::string result;
+            result.reserve(script.size());
+            for (auto i = 0uz; i < script.size(); i++)
+            {
+                if (script[i] == '"' && i + 2uz < script.size() && script[i + 2uz] == '"' && script[i + 1uz] != '"')
+                {
+                    result.push_back(script[i + 1uz]);
+                    i += 2uz;
+                    continue;
+                }
+
+                if (script[i] == '"')
+                {
+                    const auto end = script.find('"', i + 1uz);
+                    const auto tokenEnd = end == std::string::npos ? script.size() : end + 1uz;
+                    result.append(script, i, tokenEnd - i);
+                    i = tokenEnd - 1uz;
+                    continue;
+                }
+
+                result.push_back(script[i]);
+            }
+
+            return result;
         }
 
         [[nodiscard]] ItemKeyHandler* ConvertKeyHandler(const std::multimap<int, std::unique_ptr<CommonEventHandlerSet>>& keyHandlers,
@@ -409,19 +517,26 @@ namespace
             if (keyHandlers.empty())
                 return nullptr;
 
-            const auto keyHandlerCount = keyHandlers.size();
+            std::vector<std::pair<int, const CommonEventHandlerSet*>> ordered;
+            for (const auto& [key, handlerSet] : keyHandlers)
+                ordered.emplace_back(key, handlerSet.get());
+            std::ranges::sort(ordered,
+                              [](const std::pair<int, const CommonEventHandlerSet*>& lhs, const std::pair<int, const CommonEventHandlerSet*>& rhs)
+                              {
+                                  return lhs.second->m_declaration_index < rhs.second->m_declaration_index;
+                              });
+
+            const auto keyHandlerCount = ordered.size();
             auto* output = m_memory.Alloc<ItemKeyHandler>(keyHandlerCount);
-            auto currentKeyHandler = keyHandlers.cbegin();
             for (auto i = 0u; i < keyHandlerCount; i++)
             {
-                output[i].key = currentKeyHandler->first;
-                output[i].action = ConvertEventHandlerSet(currentKeyHandler->second.get(), menu, item);
+                output[i].key = ordered[i].first;
+                output[i].action = ConvertEventHandlerSet(ordered[i].second, menu, item);
 
                 if (i + 1 < keyHandlerCount)
                     output[i].next = &output[i + 1];
                 else
                     output[i].next = nullptr;
-                ++currentKeyHandler;
             }
 
             return output;
@@ -436,7 +551,7 @@ namespace
                 ss << "\"" << element << "\" ";
             }
 
-            return m_memory.Dup(ss.str().c_str());
+            return m_memory.Dup(UnquoteSingleCharacterTokens(ss.str()).c_str());
         }
 
         [[nodiscard]] const char* ConvertEnableDvar(const CommonItemDef& commonItem, int& dvarFlags) const
@@ -512,15 +627,18 @@ namespace
             return listBox;
         }
 
-        [[nodiscard]] editFieldDef_s* ConvertEditFieldFeatures(CommonItemFeaturesEditField* commonEditField) const
+        [[nodiscard]] editFieldDef_s* ConvertEditFieldFeatures(CommonItemFeaturesEditField* commonEditField, const bool hasDvar) const
         {
             if (!commonEditField)
                 return nullptr;
 
             auto* editField = m_memory.Alloc<editFieldDef_s>();
-            editField->defVal = static_cast<float>(commonEditField->m_def_val);
-            editField->minVal = static_cast<float>(commonEditField->m_min_val);
-            editField->maxVal = static_cast<float>(commonEditField->m_max_val);
+            if (hasDvar)
+            {
+                editField->defVal = static_cast<float>(commonEditField->m_def_val);
+                editField->minVal = static_cast<float>(commonEditField->m_min_val);
+                editField->maxVal = static_cast<float>(commonEditField->m_max_val);
+            }
             editField->maxChars = commonEditField->m_max_chars;
             editField->maxCharsGotoNext = commonEditField->m_max_chars_goto_next ? 1 : 0;
             editField->maxPaintChars = commonEditField->m_max_paint_chars;
@@ -539,12 +657,12 @@ namespace
 
             for (auto i = 0; i < multiValue->count; i++)
             {
-                multiValue->dvarList[i] = ConvertString(commonMultiValue->m_step_names[i]);
+                multiValue->dvarList[i] = m_memory.Dup(commonMultiValue->m_step_names[i].c_str());
 
                 if (multiValue->strDef)
                 {
                     if (commonMultiValue->m_string_values.size() > static_cast<unsigned>(i))
-                        multiValue->dvarStr[i] = ConvertString(commonMultiValue->m_string_values[i]);
+                        multiValue->dvarStr[i] = m_memory.Dup(commonMultiValue->m_string_values[i].c_str());
                 }
                 else
                 {
@@ -579,7 +697,7 @@ namespace
             ApplyFlag(item->window.staticFlags, commonItem.m_auto_wrapped, WINDOW_FLAG_AUTO_WRAPPED);
             ApplyFlag(item->window.staticFlags, commonItem.m_horizontal_scroll, WINDOW_FLAG_HORIZONTAL_SCROLL);
             item->type = commonItem.m_type;
-            item->dataType = commonItem.m_type;
+            item->dataType = commonItem.m_data_type;
             item->window.border = commonItem.m_border;
             item->window.borderSize = static_cast<float>(commonItem.m_border_size);
             ConvertVisibleExpression(item->window, item->visibleExp, commonItem.m_visible_expression.get(), &commonParentMenu, &commonItem);
@@ -596,6 +714,7 @@ namespace
 
             ConvertColor(item->window.foreColor, commonItem.m_fore_color);
             ApplyFlag(item->window.dynamicFlags[0], !commonItem.m_fore_color.Equals(CommonColor(1.0, 1.0, 1.0, 1.0)), WINDOW_FLAG_NON_DEFAULT_FORECOLOR);
+            item->window.dynamicFlags[0] |= commonItem.m_linker_dynamic_flags;
 
             ConvertColor(item->window.borderColor, commonItem.m_border_color);
             ConvertColor(item->window.outlineColor, commonItem.m_outline_color);
@@ -609,7 +728,7 @@ namespace
             item->action = ConvertEventHandlerSet(commonItem.m_on_action.get(), &commonParentMenu, &commonItem);
             item->onAccept = ConvertEventHandlerSet(commonItem.m_on_accept.get(), &commonParentMenu, &commonItem);
             item->focusSound = ConvertSound(commonItem.m_focus_sound, &commonParentMenu, &commonItem);
-            item->dvar = ConvertString(commonItem.m_dvar);
+            item->dvar = commonItem.m_has_dvar ? m_memory.Dup(commonItem.m_dvar.c_str()) : nullptr;
             item->dvarTest = ConvertString(commonItem.m_dvar_test);
             item->enableDvar = ConvertEnableDvar(commonItem, item->dvarFlags);
             item->onKey = ConvertKeyHandler(commonItem.m_key_handlers, &commonParentMenu, &commonItem);
@@ -631,7 +750,7 @@ namespace
                 break;
 
             case CommonItemFeatureType::EDIT_FIELD:
-                item->typeData.editField = ConvertEditFieldFeatures(commonItem.m_edit_field_features.get());
+                item->typeData.editField = ConvertEditFieldFeatures(commonItem.m_edit_field_features.get(), !commonItem.m_dvar.empty());
                 break;
 
             case CommonItemFeatureType::MULTI_VALUE:
@@ -647,10 +766,48 @@ namespace
                 break;
             }
 
-            // Do this last so any optimizations are considered
-            item->window.rect = ConvertRectDefRelativeTo(item->window.rectClient, parentMenu.window.rect);
+            switch (item->type)
+            {
+            case ITEM_TYPE_BUTTON:
+            case ITEM_TYPE_RADIOBUTTON:
+            case ITEM_TYPE_CHECKBOX:
+            case ITEM_TYPE_COMBO:
+            case ITEM_TYPE_MODEL:
+            case ITEM_TYPE_OWNERDRAW:
+            case ITEM_TYPE_MENUMODEL:
+            case ITEM_TYPE_GAME_MESSAGE_WINDOW:
+                item->typeData.data = nullptr;
+                item->typeData.linkerAddress = commonItem.m_linker_type_data;
+                break;
 
-            item->parent = &parentMenu;
+            default:
+                break;
+            }
+
+            auto originX = parentMenu.window.rect.x;
+            auto originY = parentMenu.window.rect.y;
+            if (parentMenu.window.border != 0)
+            {
+                originX = parentMenu.window.borderSize + originX;
+                originY = parentMenu.window.borderSize + originY;
+            }
+
+            if (item->window.border != 0)
+            {
+                originX = item->window.borderSize + originX;
+                originY = item->window.borderSize + originY;
+            }
+
+            item->window.rect = item->window.rectClient;
+            item->window.rect.x = item->window.rect.x + originX;
+            item->window.rect.y = item->window.rect.y + originY;
+            if (item->window.rect.horzAlign == 0 && item->window.rect.vertAlign == 0)
+            {
+                item->window.rect.horzAlign = parentMenu.window.rect.horzAlign;
+                item->window.rect.vertAlign = parentMenu.window.rect.vertAlign;
+            }
+
+            item->parent = commonParentMenu.m_linker_address;
 
             return item;
         }
@@ -686,13 +843,14 @@ namespace
                 menu.fullScreen = commonMenu.m_full_screen ? 1 : 0;
                 ApplyFlag(menu.window.staticFlags, commonMenu.m_decoration, WINDOW_FLAG_DECORATION);
                 menu.window.rect = ConvertRectDef(commonMenu.m_rect);
-                menu.window.rectClient = menu.window.rect;
+                menu.cursorItem[0] = -1;
                 menu.window.style = commonMenu.m_style;
                 menu.window.border = commonMenu.m_border;
                 menu.window.borderSize = static_cast<float>(commonMenu.m_border_size);
                 ConvertColor(menu.window.backColor, commonMenu.m_back_color);
                 ConvertColor(menu.window.foreColor, commonMenu.m_fore_color);
                 ApplyFlag(menu.window.dynamicFlags[0], !commonMenu.m_fore_color.Equals(CommonColor(1.0, 1.0, 1.0, 1.0)), WINDOW_FLAG_NON_DEFAULT_FORECOLOR);
+                menu.window.dynamicFlags[0] |= commonMenu.m_linker_dynamic_flags;
                 ConvertColor(menu.window.borderColor, commonMenu.m_border_color);
                 ConvertColor(menu.window.outlineColor, commonMenu.m_outline_color);
                 ConvertColor(menu.focusColor, commonMenu.m_focus_color);

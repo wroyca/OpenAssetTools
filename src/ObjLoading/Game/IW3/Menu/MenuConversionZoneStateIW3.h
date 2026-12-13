@@ -16,5 +16,6 @@ namespace IW3
 
         std::unordered_map<std::string, std::vector<XAssetInfo<menuDef_t>*>> m_menus_by_filename;
         std::unordered_map<std::string, std::vector<std::string>> m_menus_to_load_by_filename;
+        std::unordered_map<std::string, std::vector<size_t>> m_menus_to_load_positions_by_filename;
     };
 } // namespace IW3

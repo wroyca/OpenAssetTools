@@ -43,6 +43,8 @@ public:
         std::string* string_value;
     } m_value;
 
+    std::string m_text;
+
     static SimpleParserValue Invalid(TokenPos pos);
     static SimpleParserValue EndOfFile(TokenPos pos);
     static SimpleParserValue NewLine(TokenPos pos);

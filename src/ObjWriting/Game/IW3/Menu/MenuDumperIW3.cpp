@@ -37,6 +37,13 @@ namespace menu
                 CreateDumpingStateForMenuListIW3(zoneState, menuListAsset->Asset());
         }
 
+        if (ObjWriting::ShouldHandleAssetType(ASSET_TYPE_MENULIST))
+        {
+            const auto menuDumpingState = zoneState->m_menu_dumping_state_map.find(menu);
+            if (menuDumpingState != zoneState->m_menu_dumping_state_map.end() && menuDumpingState->second.m_alias_menu_list)
+                return;
+        }
+
         const auto menuFilePath = GetPathForMenu(zoneState, asset);
         const auto assetFile = context.OpenAssetFile(menuFilePath);
 

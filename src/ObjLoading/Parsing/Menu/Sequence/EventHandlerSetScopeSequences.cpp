@@ -46,8 +46,11 @@ namespace
                                 if (secondToken.m_type == SimpleParserValueType::INTEGER)
                                     return SimpleParserValue::String(firstToken.GetPos(), new std::string(std::to_string(-secondToken.IntegerValue())));
 
+                                if (!secondToken.m_text.empty())
+                                    return SimpleParserValue::String(firstToken.GetPos(), new std::string("-" + secondToken.m_text));
+
                                 std::ostringstream ss;
-                                ss << std::noshowpoint << -firstToken.FloatingPointValue();
+                                ss << std::noshowpoint << -secondToken.FloatingPointValue();
                                 return SimpleParserValue::String(firstToken.GetPos(), new std::string(ss.str()));
                             }
 
@@ -55,6 +58,9 @@ namespace
                                 return SimpleParserValue::String(firstToken.GetPos(), new std::string(std::to_string(firstToken.IntegerValue())));
                             if (firstToken.m_type == SimpleParserValueType::FLOATING_POINT)
                             {
+                                if (!firstToken.m_text.empty())
+                                    return SimpleParserValue::String(firstToken.GetPos(), new std::string(firstToken.m_text));
+
                                 std::ostringstream ss;
                                 ss << std::noshowpoint << firstToken.FloatingPointValue();
                                 return SimpleParserValue::String(firstToken.GetPos(), new std::string(ss.str()));
@@ -249,7 +255,8 @@ namespace
     class SequenceSkipEmptyStatements final : public MenuFileParser::sequence_t
     {
     public:
-        SequenceSkipEmptyStatements()
+        explicit SequenceSkipEmptyStatements(const bool keepEmptyStatements = false)
+            : m_keep_empty_statements(keepEmptyStatements)
         {
             const MenuMatcherFactory create(this);
 
@@ -261,12 +268,15 @@ namespace
     protected:
         void ProcessMatch(MenuFileParserState* state, SequenceResult<SimpleParserValue>& result) const override
         {
-            if (!state->m_current_script_statement_terminated)
+            if (!state->m_current_script_statement_terminated || m_keep_empty_statements)
             {
                 state->m_current_script << "; ";
                 state->m_current_script_statement_terminated = true;
             }
         }
+
+    private:
+        bool m_keep_empty_statements;
     };
 
     class SequenceSkipScriptToken final : public MenuFileParser::sequence_t
@@ -314,7 +324,10 @@ namespace
                 break;
 
             case SimpleParserValueType::FLOATING_POINT:
-                state->m_current_script << "\"" << capture.FloatingPointValue() << "\" ";
+                if (!capture.m_text.empty())
+                    state->m_current_script << "\"" << capture.m_text << "\" ";
+                else
+                    state->m_current_script << "\"" << capture.FloatingPointValue() << "\" ";
                 break;
 
             default:
@@ -927,7 +940,7 @@ EventHandlerSetScopeSequences::EventHandlerSetScopeSequences(std::vector<std::un
 
 void EventHandlerSetScopeSequences::AddSequences(const FeatureLevel featureLevel, const bool permissive) const
 {
-    AddSequence(std::make_unique<SequenceSkipEmptyStatements>());
+    AddSequence(std::make_unique<SequenceSkipEmptyStatements>(featureLevel == FeatureLevel::IW3));
 
     // IW3 and T4 store event handlers as opaque script strings rather than structured handlers.
     if (featureLevel == FeatureLevel::IW3 || featureLevel == FeatureLevel::T4)

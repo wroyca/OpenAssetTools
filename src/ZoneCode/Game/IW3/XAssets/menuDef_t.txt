@@ -39,7 +39,6 @@ set string internals::stringVal;
 // itemDef_s
 use itemDef_s;
 set string text;
-set condition parent never;
 set string mouseEnterText;
 set string mouseExitText;
 set string mouseEnter;
@@ -68,6 +67,14 @@ set condition editField itemDef_s::type == ITEM_TYPE_TEXT
     || itemDef_s::type == ITEM_TYPE_UPREDITFIELD;
 set condition multi itemDef_s::type == ITEM_TYPE_MULTI;
 set condition enumDvarName itemDef_s::type == ITEM_TYPE_DVARENUM;
+set condition linkerAddress itemDef_s::type == ITEM_TYPE_BUTTON
+    || itemDef_s::type == ITEM_TYPE_RADIOBUTTON
+    || itemDef_s::type == ITEM_TYPE_CHECKBOX
+    || itemDef_s::type == ITEM_TYPE_COMBO
+    || itemDef_s::type == ITEM_TYPE_MODEL
+    || itemDef_s::type == ITEM_TYPE_OWNERDRAW
+    || itemDef_s::type == ITEM_TYPE_MENUMODEL
+    || itemDef_s::type == ITEM_TYPE_GAME_MESSAGE_WINDOW;
 
 // listBoxDef_s
 set string listBoxDef_s::onDoubleClick;

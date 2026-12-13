@@ -85,6 +85,9 @@ std::unique_ptr<ISimpleExpression> SimpleExpressionMatchers::ProcessExpressionIn
     if (result.PeekAndRemoveIfTag(TAG_PARENTHESIS_END) != TAG_PARENTHESIS_END)
         throw ParsingException(TokenPos(), "Expected parenthesis end tag @ ExpressionInParenthesis");
 
+    if (processedEvaluation)
+        processedEvaluation->m_parenthesis_count++;
+
     return processedEvaluation;
 }
 

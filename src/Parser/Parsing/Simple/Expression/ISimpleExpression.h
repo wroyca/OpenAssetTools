@@ -31,6 +31,8 @@ public:
     ISimpleExpression& operator=(const ISimpleExpression& other) = default;
     ISimpleExpression& operator=(ISimpleExpression&& other) noexcept = default;
 
+    unsigned m_parenthesis_count = 0u;
+
     [[nodiscard]] virtual bool Equals(const ISimpleExpression* other) const = 0;
     [[nodiscard]] virtual bool IsStatic() const = 0;
     [[nodiscard]] virtual SimpleExpressionValue EvaluateStatic() const = 0;
