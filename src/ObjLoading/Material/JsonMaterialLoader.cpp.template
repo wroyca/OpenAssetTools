@@ -39,6 +39,7 @@
 #endif
 
 #if defined(FEATURE_IW3)
+#include "Game/IW3/Image/ImageDelayLoadIW3.h"
 #include "Game/IW3/LinkerRandomStateIW3.h"
 #endif
 
@@ -231,6 +232,7 @@ namespace
 #endif
 
 #if defined(FEATURE_IW3)
+            const auto newImage = !m_context.GetZone().m_pools.GetAssetOrAssetReference(AssetImage::EnumEntry, jTexture.image);
             auto* imageAsset = jTexture.semantic == TS_WATER_MAP && jTexture.water ? CreateWaterImage(jTexture.image, *jTexture.water)
                                                                                     : m_context.LoadDependency<AssetImage>(jTexture.image);
 #else
@@ -244,13 +246,11 @@ namespace
             m_registration.AddDependency(imageAsset);
 
 #ifdef FEATURE_IW3
-            // The game's zones give each image the semantic of the materials
-            // using it, and only load the pixels of 2D images up front.
-            if (!imageAsset->IsReference())
+            if (newImage && !imageAsset->IsReference())
             {
                 auto* image = imageAsset->Asset();
                 image->semantic = static_cast<char>(jTexture.semantic);
-                image->delayLoadPixels = jTexture.semantic != TS_2D;
+                image->delayLoadPixels = jTexture.semantic != TS_2D && image::LinkerDelaysPixelsIW3(m_context.GetZone());
             }
 #endif
 

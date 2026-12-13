@@ -47,6 +47,8 @@
 #include "Image/IwiTypes.h"
 #include "Utils/Logging/Log.h"
 
+#include <algorithm>
+#include <cstdint>
 #include <cstring>
 
 using namespace GAME;
@@ -78,7 +80,9 @@ namespace
 #ifdef FEATURE_T6
             image->hash = Common::R_HashString(image->name, 0);
 #endif
-#ifndef FEATURE_IW5
+#if defined(FEATURE_IW3)
+            image->delayLoadPixels = false;
+#elif !defined(FEATURE_IW5)
             image->delayLoadPixels = true;
 #endif
 
@@ -114,13 +118,11 @@ namespace
                 break;
             }
 
+#ifndef FEATURE_IW3
             image->texture.loadDef = m_memory.Alloc<GfxImageLoadDef>();
+#endif
 
 #ifdef FEATURE_IW3
-            // The pixels stay in the file, but the game's zones describe them
-            // anyway: the format the game uploads them in, which for 24-bit
-            // images is 32-bit, and the memory that takes, the same for both
-            // platforms.
             const auto* cardFormat = texture->GetFormat()->GetId() == ImageFormatId::B8_G8_R8 ? &format::B8_G8_R8_X8 : texture->GetFormat();
             const auto mipCount = texture->HasMipMaps() ? texture->GetMipMapCount() : 1;
             auto cardSize = 0uz;
@@ -130,11 +132,42 @@ namespace
                             * texture->GetFaceCount();
             }
 
-            image->category = IMG_CATEGORY_LOAD_FROM_FILE;
+            const auto generated = assetName.starts_with('$');
+            const auto dataSize = generated ? cardSize : 0uz;
+
+            image->category = generated ? IMG_CATEGORY_AUTO_GENERATED : IMG_CATEGORY_LOAD_FROM_FILE;
             image->cardMemory.platform[0] = static_cast<int>(cardSize);
             image->cardMemory.platform[1] = static_cast<int>(cardSize);
 
-            auto* loadDef = image->texture.loadDef;
+            auto* loadDef = static_cast<GfxImageLoadDef*>(m_memory.AllocRaw(offsetof(GfxImageLoadDef, data) + std::max(dataSize, 1uz)));
+            image->texture.loadDef = loadDef;
+            loadDef->resourceSize = static_cast<unsigned>(dataSize);
+            if (generated)
+            {
+                auto* cardData = reinterpret_cast<uint8_t*>(loadDef->data);
+                for (auto face = 0; face < texture->GetFaceCount(); face++)
+                {
+                    for (auto mipLevel = 0; mipLevel < mipCount; mipLevel++)
+                    {
+                        const auto* pixels = texture->GetBufferForMipLevel(mipLevel, face);
+                        const auto size = texture->GetSizeOfMipLevel(mipLevel);
+                        if (cardFormat == texture->GetFormat())
+                        {
+                            std::memcpy(cardData, pixels, size);
+                            cardData += size;
+                            continue;
+                        }
+
+                        for (auto offset = 0uz; offset + 3uz <= size; offset += 3uz)
+                        {
+                            std::memcpy(cardData, pixels + offset, 3uz);
+                            cardData[3] = 0xFF;
+                            cardData += 4;
+                        }
+                    }
+                }
+            }
+
             loadDef->format = static_cast<int>(cardFormat->GetD3DFormat());
             loadDef->dimensions[0] = image->width;
             loadDef->dimensions[1] = image->height;
@@ -160,6 +193,7 @@ namespace
 namespace image
 {
 #set LOADER_METHOD "CreateLoaderExternal" + GAME
+
     std::unique_ptr<AssetCreator<AssetImage>> LOADER_METHOD(MemoryManager& memory, ISearchPath& searchPath)
     {
         return std::make_unique<LOADER_CLASS>(memory, searchPath);
