@@ -1,6 +1,7 @@
 #include "LightDefLoaderIW3.h"
 
 #include "Game/IW3/IW3.h"
+#include "Game/IW3/Image/ImageDelayLoadIW3.h"
 #include "Game/IW3/LightDef/LightDefAssetCreationStateIW3.h"
 #include "LightDef/LightDefCommon.h"
 #include "Utils/Logging/Log.h"
@@ -41,6 +42,7 @@ namespace
 
             std::getline(*file.m_stream, imageName, '\0');
 
+            const auto newImage = !context.GetZone().m_pools.GetAssetOrAssetReference(AssetImage::EnumEntry, imageName);
             auto* imageDependency = context.LoadDependency<AssetImage>(imageName);
             if (!imageDependency)
             {
@@ -51,11 +53,10 @@ namespace
 
             lightDef->attenuation.image = imageDependency->Asset();
 
-            // The game's zones give attenuation images the function semantic.
-            if (!imageDependency->IsReference())
+            if (newImage && !imageDependency->IsReference())
             {
                 lightDef->attenuation.image->semantic = TS_FUNCTION;
-                lightDef->attenuation.image->delayLoadPixels = true;
+                lightDef->attenuation.image->delayLoadPixels = image::LinkerDelaysPixelsIW3(context.GetZone());
             }
 
             context.GetZoneAssetCreationState<LightDefAssetCreationState>().SetLightDefLookupStart(lightDef, context);

@@ -39,6 +39,11 @@ class AssetCreationContext : public ZoneAssetCreationStateContainer
 public:
     AssetCreationContext(Zone& zone, const AssetCreatorCollection* creators, const IgnoredAssetLookup* ignoredAssetLookup);
 
+    [[nodiscard]] const Zone& GetZone() const
+    {
+        return m_zone;
+    }
+
     template<AssetDefinition Asset_t> XAssetInfo<typename Asset_t::Type>* AddAsset(AssetRegistration<Asset_t> registration)
     {
         return static_cast<XAssetInfo<typename Asset_t::Type>*>(AddAssetGeneric(std::move(registration)));
