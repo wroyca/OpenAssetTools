@@ -179,21 +179,9 @@ namespace GAME
         std::optional<std::string> sharedParts;
         std::optional<float> radius;
         std::optional<JsonXModelPhysGeoms> physGeoms;
-        // The bone bounds as the exporter had them, from which the linker derives the bone info. They differ slightly from the vertex bounds.
         std::optional<std::vector<JsonXModelBoneBounds>> boneBounds;
-        // The hit location of each bone as the exporter classified it. Which
-        // part classification it used (the multiplayer one for multiplayer
-        // characters) is up to whoever exported the model, so we keep its
-        // result.
-        //
         std::optional<std::vector<unsigned>> partClassification;
-        // The surfaces whose collision trees the linker left as one node
-        // although they have enough leafs to split. When it looks for a split
-        // plane along an axis without flat leafs, it reads the first entry of
-        // a buffer it hasn't written to; that it sometimes finds a NaN there,
-        // which stops it from considering the axis, is our best guess.
-        //
-        std::optional<std::vector<unsigned>> unsplitCollisionTrees;
+        std::optional<std::vector<unsigned>> staleCollisionTrees;
 #endif
 #if defined(FEATURE_IW4) || defined(FEATURE_IW5)
         std::optional<std::string> physCollmap;
@@ -221,7 +209,7 @@ namespace GAME
         physGeoms,
         boneBounds,
         partClassification,
-        unsplitCollisionTrees,
+        staleCollisionTrees,
 #endif
 #if defined(FEATURE_IW4) || defined(FEATURE_IW5)
         physCollmap,

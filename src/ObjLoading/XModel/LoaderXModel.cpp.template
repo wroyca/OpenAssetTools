@@ -781,6 +781,11 @@ namespace
             const auto vertexCount = xmodelToCommonVertexIndexLookup.size();
             const auto triCount = static_cast<size_t>(surface.triCount);
             const auto boneCount = common.m_bones.size();
+#if defined(FEATURE_IW3)
+            auto staleCoplanar = m_stale_collision_trees.contains(m_surfaces.size());
+#else
+            auto staleCoplanar = false;
+#endif
             for (auto boneIndex = 0u; boneIndex < boneCount; boneIndex++)
             {
                 XRigidVertList boneVertList{};
@@ -801,12 +806,7 @@ namespace
                 if (boneVertList.triCount > 0 || boneVertList.vertCount > 0)
                 {
                     RigidVertListAccessor vertListAccessor(surface, boneVertList);
-#if defined(FEATURE_IW3)
-                    const auto split = !m_unsplit_collision_trees.contains(m_surfaces.size());
-#else
-                    constexpr auto split = true;
-#endif
-                    const auto commonCollisionTree = xmodel::CreateCollisionTree(vertListAccessor, split);
+                    const auto commonCollisionTree = xmodel::CreateCollisionTree(vertListAccessor, staleCoplanar);
                     boneVertList.collisionTree = ConvertCollisionTree(*commonCollisionTree);
                     
                     vertLists.emplace_back(boneVertList);
@@ -1402,9 +1402,9 @@ namespace
             }
 
 #if defined(FEATURE_IW3)
-            m_unsplit_collision_trees.clear();
-            if (jXModel.unsplitCollisionTrees)
-                m_unsplit_collision_trees.insert(jXModel.unsplitCollisionTrees->begin(), jXModel.unsplitCollisionTrees->end());
+            m_stale_collision_trees.clear();
+            if (jXModel.staleCollisionTrees)
+                m_stale_collision_trees.insert(jXModel.staleCollisionTrees->begin(), jXModel.staleCollisionTrees->end());
 #endif
 
             auto lodNumber = 0u;
@@ -1627,6 +1627,16 @@ namespace
             return lhs && rhs && std::memcmp(lhs, rhs, sizeof(T) * count) == 0;
         }
 
+        static bool SameBlendData(const XSurface& lhs, const XSurface& rhs)
+        {
+            if (std::memcmp(lhs.vertInfo.vertCount, rhs.vertInfo.vertCount, sizeof(lhs.vertInfo.vertCount)) != 0)
+                return false;
+
+            const auto count = static_cast<size_t>(lhs.vertInfo.vertCount[0]) + 3u * lhs.vertInfo.vertCount[1] + 5u * lhs.vertInfo.vertCount[2]
+                               + 7u * lhs.vertInfo.vertCount[3];
+            return SameData(lhs.vertInfo.vertsBlend, rhs.vertInfo.vertsBlend, count);
+        }
+
         static bool SameCollisionTree(const XSurfaceCollisionTree* lhs, const XSurfaceCollisionTree* rhs)
         {
             if (lhs == rhs)
@@ -1695,7 +1705,7 @@ namespace
                 for (auto surfOffset = 0u; surfOffset < lodInfo.numsurfs; surfOffset++)
                 {
                     auto& surface = xmodel.surfs[lodInfo.surfIndex + surfOffset];
-                    if (!surface.vertList)
+                    if (!surface.vertList && !surface.vertInfo.vertsBlend)
                         continue;
 
                     const auto [existing, inserted] = m_shared_surfs.try_emplace(std::format("{}#{}", surfsName, surfOffset), &surface);
@@ -1703,8 +1713,10 @@ namespace
                         continue;
 
                     const auto& other = *existing->second;
-                    if (SameVertLists(surface, other))
+                    if (surface.vertList && SameVertLists(surface, other))
                         surface.vertList = other.vertList;
+                    else if (!surface.vertList && SameBlendData(surface, other))
+                        surface.vertInfo.vertsBlend = other.vertInfo.vertsBlend;
                     else
                         con::warn("XModel \"{}\" does not have the same surfaces as the lod it shares them with", xmodel.name);
                 }
@@ -1736,7 +1748,7 @@ namespace
         std::unordered_map<std::string, const XModel*> m_shared_parts;
         std::unordered_map<std::string, const XSurface*> m_shared_surfs;
         std::unordered_map<std::string, void*> m_reusable_data;
-        std::unordered_set<size_t> m_unsplit_collision_trees;
+        std::unordered_set<size_t> m_stale_collision_trees;
 #endif
 
         bool m_gltf_bad_rotation_formulas;

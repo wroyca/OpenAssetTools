@@ -96,11 +96,14 @@ namespace
     class AabbTreeBuilder
     {
     public:
-        AabbTreeBuilder(std::vector<GenericAabbTree>& nodes, std::vector<xmodel::CommonCollisionLeaf>& items, std::vector<Bounds>& itemBounds, const bool split)
+        AabbTreeBuilder(std::vector<GenericAabbTree>& nodes,
+                        std::vector<xmodel::CommonCollisionLeaf>& items,
+                        std::vector<Bounds>& itemBounds,
+                        bool& staleCoplanar)
             : m_nodes(nodes),
               m_items(items),
               m_item_bounds(itemBounds),
-              m_split(split)
+              m_stale_coplanar(staleCoplanar)
         {
         }
 
@@ -152,7 +155,7 @@ namespace
             m_nodes[treeIndex].childCount = 0;
 
             size_t midStart, lastStart;
-            if (m_split && m_nodes[treeIndex].itemCount > MAX_ITEMS_PER_LEAF && SplitAabbTree(m_nodes[treeIndex].itemCount, remap, &midStart, &lastStart))
+            if (m_nodes[treeIndex].itemCount > MAX_ITEMS_PER_LEAF && SplitAabbTree(m_nodes[treeIndex].itemCount, remap, &midStart, &lastStart))
             {
                 const auto subTreeStartIndex = m_nodes.size();
                 assert(m_nodes[treeIndex].firstChild == subTreeStartIndex);
@@ -330,6 +333,11 @@ namespace
                     }
                 }
 
+                if (coplanarCount > 0)
+                    m_stale_coplanar = false;
+                else if (m_stale_coplanar)
+                    continue;
+
                 std::sort(m_sorted_mins.data(), m_sorted_mins.data() + minMaxCount);
                 std::sort(m_sorted_maxs.data(), m_sorted_maxs.data() + minMaxCount);
                 std::sort(m_sorted_coplanar.data(), m_sorted_coplanar.data() + coplanarCount);
@@ -469,7 +477,7 @@ namespace
         std::vector<GenericAabbTree>& m_nodes;
         std::vector<xmodel::CommonCollisionLeaf>& m_items;
         std::vector<Bounds>& m_item_bounds;
-        bool m_split;
+        bool& m_stale_coplanar;
 
         // State
         std::vector<float> m_sorted_mins;
@@ -480,7 +488,7 @@ namespace
 
 namespace xmodel
 {
-    std::unique_ptr<CommonCollisionTree> CreateCollisionTree(const IRigidVertListAccessor& vertList, const bool split)
+    std::unique_ptr<CommonCollisionTree> CreateCollisionTree(const IRigidVertListAccessor& vertList, bool& staleCoplanar)
     {
         auto tree = std::make_unique<CommonCollisionTree>();
 
@@ -543,7 +551,7 @@ namespace xmodel
         };
 
         std::vector<GenericAabbTree> nodes;
-        AabbTreeBuilder aabbTreeBuilder(nodes, tree->leafs, leafBounds, split);
+        AabbTreeBuilder aabbTreeBuilder(nodes, tree->leafs, leafBounds, staleCoplanar);
         aabbTreeBuilder.BuildAabbTree();
 
         const auto nodeCount = nodes.size();
