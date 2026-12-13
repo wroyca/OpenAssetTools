@@ -107,6 +107,9 @@ namespace menu
         bool m_auto_wrapped = false;
         bool m_horizontal_scroll = false;
         int m_type = 0;
+
+        int m_data_type = 0;
+
         CommonItemFeatureType m_feature_type = CommonItemFeatureType::NONE;
         int m_border = 0;
         double m_border_size = 0;
@@ -128,6 +131,7 @@ namespace menu
         std::string m_background;
         std::string m_focus_sound;
         std::string m_dvar;
+        bool m_has_dvar = false;
         std::string m_dvar_test;
         std::vector<std::string> m_enable_dvar;
         std::vector<std::string> m_disable_dvar;
@@ -136,6 +140,8 @@ namespace menu
         std::vector<std::string> m_focus_dvar;
         int m_game_message_window_index = 0;
         int m_game_message_window_mode = 0;
+        unsigned m_linker_type_data = 0u;
+        unsigned m_linker_dynamic_flags = 0u;
         int m_fx_letter_time = 0;
         int m_fx_decay_start_time = 0;
         int m_fx_decay_duration = 0;

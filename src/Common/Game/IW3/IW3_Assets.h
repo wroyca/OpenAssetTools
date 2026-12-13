@@ -2778,6 +2778,8 @@ namespace IW3
         multiDef_s* multi;
         const char* enumDvarName;
         void* data;
+
+        unsigned int linkerAddress;
     };
 
     enum ItemDefType
@@ -2836,7 +2838,7 @@ namespace IW3
         int gameMsgWindowMode;
         const char* text;
         unsigned int itemFlags;
-        menuDef_t* parent;
+        unsigned int parent;
         const char* mouseEnterText;
         const char* mouseExitText;
         const char* mouseEnter;

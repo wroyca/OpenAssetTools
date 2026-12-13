@@ -4,11 +4,16 @@
 #include "Menu/AbstractMenuWriter.h"
 #include "ObjWriting.h"
 
+#include <algorithm>
 #include <cassert>
 #include <cmath>
+#include <cstdint>
 #include <cstring>
 #include <limits>
+#include <optional>
 #include <sstream>
+#include <utility>
+#include <vector>
 
 using namespace IW3;
 
@@ -16,6 +21,202 @@ namespace
 {
     // Set this to true to skip interpretative expression dumping
     constexpr auto DUMP_NAIVE = false;
+
+    class HiddenParenthesesFinder
+    {
+    public:
+        explicit HiddenParenthesesFinder(const statement_s& statement)
+            : m_statement(statement),
+              m_entry_count(static_cast<size_t>(std::max(statement.numEntries, 0)))
+        {
+        }
+
+        std::optional<std::vector<unsigned>> Find()
+        {
+            if (m_entry_count == 0u)
+                return std::nullopt;
+
+            for (auto i = 0uz; i < m_entry_count; i++)
+            {
+                if (!m_statement.entries[i])
+                    return std::nullopt;
+            }
+
+            m_leading_parenthesis = IsOperator(0u, OP_LEFTPAREN);
+
+            auto hidden = m_leading_parenthesis ? 1 : 0;
+            for (auto i = 0uz; i < m_entry_count; i++)
+            {
+                if (IsOperator(i, OP_LEFTPAREN) || IsFunction(i))
+                    hidden--;
+                else if (IsOperator(i, OP_RIGHTPAREN))
+                    hidden++;
+
+                if (IsOperator(i, OP_NOT) || IsFunction(i))
+                    m_candidates.emplace_back(i);
+            }
+
+            if (hidden <= 0 || hidden > 3 || m_candidates.empty())
+                return std::nullopt;
+
+            std::vector<unsigned> counts(m_entry_count, 0u);
+            if (Place(counts, static_cast<unsigned>(hidden), 0u))
+                return counts;
+
+            return std::nullopt;
+        }
+
+    private:
+        enum class Token : std::uint8_t
+        {
+            OPERAND,
+            OPEN,
+            CLOSE,
+            COMMA,
+            NEGATION,
+            FUNCTION,
+            BINARY
+        };
+
+        [[nodiscard]] bool IsOperator(const size_t index, const int op) const
+        {
+            const auto* entry = m_statement.entries[index];
+            return entry->type == EET_OPERATOR && entry->data.op == op;
+        }
+
+        [[nodiscard]] bool IsFunction(const size_t index) const
+        {
+            const auto* entry = m_statement.entries[index];
+            return entry->type == EET_OPERATOR && entry->data.op >= OP_FIRSTFUNCTIONCALL;
+        }
+
+        bool Place(std::vector<unsigned>& counts, const unsigned remaining, const size_t firstCandidate)
+        {
+            if (remaining == 0u)
+                return IsExpression(counts);
+
+            for (auto candidate = firstCandidate; candidate < m_candidates.size(); candidate++)
+            {
+                counts[m_candidates[candidate]]++;
+                if (Place(counts, remaining - 1u, candidate))
+                    return true;
+                counts[m_candidates[candidate]]--;
+            }
+
+            return false;
+        }
+
+        bool IsExpression(const std::vector<unsigned>& counts)
+        {
+            m_tokens.clear();
+            for (auto i = 0uz; i < m_entry_count; i++)
+            {
+                const auto* entry = m_statement.entries[i];
+                if (entry->type != EET_OPERATOR)
+                    m_tokens.emplace_back(Token::OPERAND);
+                else if (entry->data.op == OP_LEFTPAREN)
+                    m_tokens.emplace_back(Token::OPEN);
+                else if (entry->data.op == OP_RIGHTPAREN)
+                    m_tokens.emplace_back(Token::CLOSE);
+                else if (entry->data.op == OP_COMMA)
+                    m_tokens.emplace_back(Token::COMMA);
+                else if (entry->data.op == OP_NOT)
+                    m_tokens.emplace_back(Token::NEGATION);
+                else if (entry->data.op >= OP_FIRSTFUNCTIONCALL)
+                    m_tokens.emplace_back(Token::FUNCTION);
+                else
+                    m_tokens.emplace_back(Token::BINARY);
+
+                m_tokens.insert(m_tokens.end(), counts[i], Token::OPEN);
+            }
+
+            if (m_leading_parenthesis)
+                m_tokens.emplace_back(Token::CLOSE);
+
+            if (m_leading_parenthesis)
+            {
+                auto depth = 0;
+                for (auto i = 0uz; i < m_tokens.size(); i++)
+                {
+                    if (m_tokens[i] == Token::OPEN || m_tokens[i] == Token::FUNCTION)
+                        depth++;
+                    else if (m_tokens[i] == Token::CLOSE && --depth == 0 && i + 1u < m_tokens.size())
+                        return false;
+                }
+            }
+
+            m_position = 0u;
+            return ParseExpression() && m_position == m_tokens.size();
+        }
+
+        bool ParseExpression()
+        {
+            if (!ParseUnary())
+                return false;
+
+            while (m_position < m_tokens.size() && m_tokens[m_position] == Token::BINARY)
+            {
+                m_position++;
+                if (!ParseUnary())
+                    return false;
+            }
+
+            return true;
+        }
+
+        bool ParseUnary()
+        {
+            while (m_position < m_tokens.size() && m_tokens[m_position] == Token::NEGATION)
+                m_position++;
+
+            if (m_position >= m_tokens.size())
+                return false;
+
+            switch (m_tokens[m_position++])
+            {
+            case Token::OPERAND:
+                return true;
+
+            case Token::OPEN:
+                return ParseExpression() && Expect(Token::CLOSE);
+
+            case Token::FUNCTION:
+                if (m_position < m_tokens.size() && m_tokens[m_position] == Token::CLOSE)
+                    return Expect(Token::CLOSE);
+
+                if (!ParseExpression())
+                    return false;
+
+                while (m_position < m_tokens.size() && m_tokens[m_position] == Token::COMMA)
+                {
+                    m_position++;
+                    if (!ParseExpression())
+                        return false;
+                }
+
+                return Expect(Token::CLOSE);
+
+            default:
+                return false;
+            }
+        }
+
+        bool Expect(const Token token)
+        {
+            if (m_position >= m_tokens.size() || m_tokens[m_position] != token)
+                return false;
+
+            m_position++;
+            return true;
+        }
+
+        const statement_s& m_statement;
+        size_t m_entry_count;
+        bool m_leading_parenthesis = false;
+        std::vector<size_t> m_candidates;
+        std::vector<Token> m_tokens;
+        size_t m_position = 0u;
+    };
 
     size_t FindStatementClosingParenthesis(const statement_s& statement, const size_t openingParenthesisPosition)
     {
@@ -240,15 +441,39 @@ namespace
             }
         }
 
-        void WriteStatementProperty(const std::string& propertyKey, const statement_s& statement, const bool isBooleanStatement) const
+        void WriteStatementProperty(const std::string& propertyKey, const statement_s& linkedStatement, const bool isBooleanStatement) const
         {
-            if (!HasStatement(statement))
+            if (!HasStatement(linkedStatement))
                 return;
+
+            expressionEntry leftParenthesis{};
+            leftParenthesis.type = EET_OPERATOR;
+            leftParenthesis.data.op = OP_LEFTPAREN;
+
+            auto statement = linkedStatement;
+            std::vector<expressionEntry*> entries;
+            if (const auto hidden = HiddenParenthesesFinder(linkedStatement).Find())
+            {
+                for (auto i = 0uz; i < hidden->size(); i++)
+                {
+                    entries.emplace_back(linkedStatement.entries[i]);
+                    entries.insert(entries.end(), (*hidden)[i], &leftParenthesis);
+                }
+
+                statement.numEntries = static_cast<int>(entries.size());
+                statement.entries = entries.data();
+            }
 
             Indent();
             WriteKey(propertyKey);
 
-            if (isBooleanStatement)
+            if (isBooleanStatement && !DUMP_NAIVE && (statement.entries[0]->type != EET_OPERATOR || statement.entries[0]->data.op != OP_LEFTPAREN))
+            {
+                m_stream << "when ";
+                WriteStatementEntryRange(statement, 0, static_cast<size_t>(statement.numEntries));
+                m_stream << ";\n";
+            }
+            else if (isBooleanStatement)
             {
                 m_stream << "when(";
                 if constexpr (DUMP_NAIVE)
@@ -283,9 +508,12 @@ namespace
             {
                 if (isNewStatement)
                 {
-                    if (token == ";")
-                        continue;
                     Indent();
+                    if (token == ";")
+                    {
+                        m_stream << ";\n";
+                        continue;
+                    }
                 }
 
                 if (token == ";")
@@ -307,12 +535,12 @@ namespace
             }
 
             if (!isNewStatement)
-                m_stream << ";\n";
+                m_stream << "\n";
         }
 
         void WriteScriptProperty(const std::string& propertyKey, const char* script)
         {
-            if (!script || !script[0])
+            if (!script)
                 return;
 
             Indent();
@@ -320,7 +548,8 @@ namespace
             Indent();
             m_stream << "{\n";
             IncIndent();
-            WriteUnconditionalScript(script);
+            if (script[0])
+                WriteUnconditionalScript(script);
             DecIndent();
             Indent();
             m_stream << "}\n";
@@ -473,7 +702,7 @@ namespace
             }
             else
             {
-                WriteStringProperty("dvar", item.dvar);
+                WriteDvarProperty(item);
             }
 
             WriteIntProperty("maxChars", editField.maxChars, 0);
@@ -511,8 +740,80 @@ namespace
             if (item.type != ITEM_TYPE_MULTI || !item.typeData.multi)
                 return;
 
-            WriteStringProperty("dvar", item.dvar);
+            WriteDvarProperty(item);
             WriteMultiValueProperty(*item.typeData.multi);
+        }
+
+        void WriteLinkerTypeData(const itemDef_s& item) const
+        {
+            switch (item.type)
+            {
+            case ITEM_TYPE_BUTTON:
+            case ITEM_TYPE_RADIOBUTTON:
+            case ITEM_TYPE_CHECKBOX:
+            case ITEM_TYPE_COMBO:
+            case ITEM_TYPE_MODEL:
+            case ITEM_TYPE_OWNERDRAW:
+            case ITEM_TYPE_MENUMODEL:
+            case ITEM_TYPE_GAME_MESSAGE_WINDOW:
+                WriteIntProperty("linkerTypeData", static_cast<int>(item.typeData.linkerAddress), 0);
+                break;
+
+            default:
+                break;
+            }
+        }
+
+        void WriteLinkerDynamicFlags(const windowDef_t& window) const
+        {
+            auto declared = static_cast<unsigned>(WINDOW_FLAG_VISIBLE);
+            if (window.foreColor[0] != 1.0f || window.foreColor[1] != 1.0f || window.foreColor[2] != 1.0f || window.foreColor[3] != 1.0f)
+                declared |= WINDOW_FLAG_NON_DEFAULT_FORECOLOR;
+
+            WriteIntProperty("linkerDynamicFlags", static_cast<int>(window.dynamicFlags[0] & ~declared), 0);
+        }
+
+        void WriteDvarProperty(const itemDef_s& item) const
+        {
+            if (!item.dvar)
+                return;
+
+            Indent();
+            WriteKey("dvar");
+            WriteEscapedString(item.dvar);
+            m_stream << "\n";
+        }
+
+        void WriteOtherDvarProperty(const itemDef_s& item) const
+        {
+            switch (item.type)
+            {
+            case ITEM_TYPE_TEXT:
+            case ITEM_TYPE_EDITFIELD:
+            case ITEM_TYPE_NUMERICFIELD:
+            case ITEM_TYPE_SLIDER:
+            case ITEM_TYPE_YESNO:
+            case ITEM_TYPE_BIND:
+            case ITEM_TYPE_VALIDFILEFIELD:
+            case ITEM_TYPE_DECIMALFIELD:
+            case ITEM_TYPE_UPREDITFIELD:
+                if (item.typeData.editField)
+                    return;
+                break;
+
+            case ITEM_TYPE_MULTI:
+                if (item.typeData.multi)
+                    return;
+                break;
+
+            case ITEM_TYPE_DVARENUM:
+                return;
+
+            default:
+                break;
+            }
+
+            WriteDvarProperty(item);
         }
 
         void WriteEnumDvarProperties(const itemDef_s& item) const
@@ -520,7 +821,7 @@ namespace
             if (item.type != ITEM_TYPE_DVARENUM)
                 return;
 
-            WriteStringProperty("dvar", item.dvar);
+            WriteDvarProperty(item);
             WriteStringProperty("dvarEnumList", item.typeData.enumDvarName);
         }
 
@@ -565,7 +866,11 @@ namespace
             WriteKeywordProperty("decoration", item.window.staticFlags & WINDOW_FLAG_DECORATION);
             WriteKeywordProperty("autowrapped", item.window.staticFlags & WINDOW_FLAG_AUTO_WRAPPED);
             WriteKeywordProperty("horizontalscroll", item.window.staticFlags & WINDOW_FLAG_HORIZONTAL_SCROLL);
-            WriteIntProperty("type", item.type, ITEM_TYPE_TEXT);
+            const auto ownerDrawOnly = item.type == ITEM_TYPE_OWNERDRAW && item.dataType != ITEM_TYPE_OWNERDRAW;
+            if (item.type == ITEM_TYPE_TEXT && item.typeData.editField)
+                WriteIntProperty("type", ITEM_TYPE_TEXT, -1);
+            else
+                WriteIntProperty("type", ownerDrawOnly ? item.dataType : item.type, ITEM_TYPE_TEXT);
             WriteIntProperty("border", item.window.border, 0);
             WriteFloatProperty("borderSize", item.window.borderSize, 0.0f);
 
@@ -574,7 +879,10 @@ namespace
             else if (item.window.dynamicFlags[0] & WINDOW_FLAG_VISIBLE)
                 WriteIntProperty("visible", 1, 0);
 
-            WriteIntProperty("ownerdraw", item.window.ownerDraw, 0);
+            if (ownerDrawOnly)
+                WriteIntProperty("ownerdraw", item.window.ownerDraw, -1);
+            else
+                WriteIntProperty("ownerdraw", item.window.ownerDraw, 0);
             WriteFlagsProperty("ownerdrawFlag", item.window.ownerDrawFlags);
             WriteIntProperty("align", item.alignment, 0);
             WriteIntProperty("textalign", item.textAlignMode, 0);
@@ -620,11 +928,14 @@ namespace
             WriteStatementProperty("exp forecolor A", item.forecolorAExp, false);
             WriteIntProperty("gamemsgwindowindex", item.gameMsgWindowIndex, 0);
             WriteIntProperty("gamemsgwindowmode", item.gameMsgWindowMode, 0);
+            WriteLinkerTypeData(item);
+            WriteLinkerDynamicFlags(item.window);
 
             WriteListBoxProperties(item);
             WriteEditFieldProperties(item);
             WriteMultiProperties(item);
             WriteEnumDvarProperties(item);
+            WriteOtherDvarProperty(item);
         }
 
         void WriteItemDefs(const itemDef_s* const* items, const size_t itemCount)
@@ -667,6 +978,10 @@ namespace
             WriteKeywordProperty("popup", menu.window.staticFlags & WINDOW_FLAG_POPUP);
             WriteFloatProperty("fadeClamp", menu.fadeClamp, 0.0f);
             WriteIntProperty("fadeCycle", menu.fadeCycle, 0);
+
+            if (menu.itemCount > 0 && menu.items && menu.items[0] && menu.items[0]->parent != 0u)
+                WriteIntProperty("linkerAddress", static_cast<int>(menu.items[0]->parent), 0);
+            WriteLinkerDynamicFlags(menu.window);
             WriteFloatProperty("fadeAmount", menu.fadeAmount, 0.0f);
             WriteFloatProperty("fadeInAmount", menu.fadeInAmount, 0.0f);
             WriteFloatProperty("blurWorld", menu.blurRadius, 0.0f);

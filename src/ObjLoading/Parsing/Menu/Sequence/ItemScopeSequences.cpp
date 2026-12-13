@@ -146,6 +146,16 @@ namespace
                 throw ParsingException(pos, "Item must have be edit field to use this declaration");
         }
 
+        static void AddEditFieldFeaturesForDvar(CommonItemDef& item, const FeatureLevel featureLevel, const TokenPos& pos)
+        {
+            if (item.m_feature_type == CommonItemFeatureType::NONE
+                && GetFeatureTypeForItemType(featureLevel, pos, item.m_type) == CommonItemFeatureType::EDIT_FIELD)
+            {
+                item.m_feature_type = CommonItemFeatureType::EDIT_FIELD;
+                item.m_edit_field_features = std::make_unique<CommonItemFeaturesEditField>();
+            }
+        }
+
         static void EnsureHasMultiValueFeatures(const CommonItemDef& item, const TokenPos& pos)
         {
             if (item.m_feature_type != CommonItemFeatureType::MULTI_VALUE || !item.m_multi_value_features)
@@ -372,6 +382,7 @@ namespace
 
             ItemScopeOperations::EnsureHasEditFieldFeatures(*state->m_current_item, state->m_feature_level, result.NextCapture(CAPTURE_FIRST_TOKEN).GetPos());
             state->m_current_item->m_dvar = MenuMatcherFactory::TokenTextValue(result.NextCapture(CAPTURE_DVAR_NAME));
+            state->m_current_item->m_has_dvar = true;
             state->m_current_item->m_edit_field_features->m_def_val = MenuMatcherFactory::TokenNumericExpressionValue(state, result);
             state->m_current_item->m_edit_field_features->m_min_val = MenuMatcherFactory::TokenNumericExpressionValue(state, result);
             state->m_current_item->m_edit_field_features->m_max_val = MenuMatcherFactory::TokenNumericExpressionValue(state, result);
@@ -595,6 +606,7 @@ namespace
             const auto key = static_cast<int>(static_cast<unsigned char>(keyValue[0]));
 
             auto newEventHandlerSet = std::make_unique<CommonEventHandlerSet>();
+            newEventHandlerSet->m_declaration_index = state->m_current_item->m_key_handlers.size();
             state->m_current_event_handler_set = newEventHandlerSet.get();
             state->m_current_nested_event_handler_set = newEventHandlerSet.get();
             state->m_current_item->m_key_handlers.emplace(key, std::move(newEventHandlerSet));
@@ -629,6 +641,7 @@ namespace
                 throw ParsingException(keyToken.GetPos(), "Key handler value must be positive");
 
             auto newEventHandlerSet = std::make_unique<CommonEventHandlerSet>();
+            newEventHandlerSet->m_declaration_index = state->m_current_item->m_key_handlers.size();
             state->m_current_event_handler_set = newEventHandlerSet.get();
             state->m_current_nested_event_handler_set = newEventHandlerSet.get();
             state->m_current_item->m_key_handlers.emplace(keyValue, std::move(newEventHandlerSet));
@@ -701,6 +714,7 @@ void ItemScopeSequences::AddSequences(const FeatureLevel featureLevel, const boo
                                                              [](const MenuFileParserState* state, const TokenPos& pos, const int value)
                                                              {
                                                                  ItemScopeOperations::SetItemType(*state->m_current_item, state->m_feature_level, pos, value);
+                                                                 state->m_current_item->m_data_type = value;
                                                              }));
     AddSequence(std::make_unique<GenericIntPropertySequence>("border",
                                                              [](const MenuFileParserState* state, const TokenPos&, const int value)
@@ -854,9 +868,10 @@ void ItemScopeSequences::AddSequences(const FeatureLevel featureLevel, const boo
     AddSequence(std::make_unique<GenericStringPropertySequence>("dvar",
                                                                 [](const MenuFileParserState* state, const TokenPos& pos, const std::string& value)
                                                                 {
-                                                                    ItemScopeOperations::EnsureHasEditFieldFeatures(
+                                                                    ItemScopeOperations::AddEditFieldFeaturesForDvar(
                                                                         *state->m_current_item, state->m_feature_level, pos);
                                                                     state->m_current_item->m_dvar = value;
+                                                                    state->m_current_item->m_has_dvar = true;
                                                                 }));
     AddSequence(std::make_unique<GenericStringPropertySequence>("focusSound",
                                                                 [](const MenuFileParserState* state, const TokenPos&, const std::string& value)
@@ -910,6 +925,19 @@ void ItemScopeSequences::AddSequences(const FeatureLevel featureLevel, const boo
                                                              {
                                                                  state->m_current_item->m_game_message_window_mode = value;
                                                              }));
+    if (featureLevel == FeatureLevel::IW3)
+    {
+        AddSequence(std::make_unique<GenericIntPropertySequence>("linkerTypeData",
+                                                                 [](const MenuFileParserState* state, const TokenPos&, const int value)
+                                                                 {
+                                                                     state->m_current_item->m_linker_type_data = static_cast<unsigned>(value);
+                                                                 }));
+        AddSequence(std::make_unique<GenericIntPropertySequence>("linkerDynamicFlags",
+                                                                 [](const MenuFileParserState* state, const TokenPos&, const int value)
+                                                                 {
+                                                                     state->m_current_item->m_linker_dynamic_flags = static_cast<unsigned>(value);
+                                                                 }));
+    }
     AddSequence(std::make_unique<SequenceDecodeEffect>());
     AddSequence(
         GenericExpressionPropertySequence::WithKeywords({"exp", "disabled"},

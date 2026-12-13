@@ -103,6 +103,7 @@ std::unique_ptr<ParsingResult> MenuFileReader::CreateParsingResult(MenuFileParse
     result->m_menus = std::move(state->m_menus);
     result->m_functions = std::move(state->m_functions);
     result->m_menus_to_load = std::move(state->m_menus_to_load);
+    result->m_menus_to_load_positions = std::move(state->m_menus_to_load_positions);
 
     return result;
 }

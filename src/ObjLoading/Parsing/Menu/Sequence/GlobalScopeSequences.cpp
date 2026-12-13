@@ -96,6 +96,7 @@ namespace
                 throw ParsingException(menuNameToken.GetPos(), "Invalid menu name");
 
             state->m_menus_to_load.emplace_back(menuNameToken.StringValue());
+            state->m_menus_to_load_positions.emplace_back(state->m_menus.size());
         }
     };
 } // namespace

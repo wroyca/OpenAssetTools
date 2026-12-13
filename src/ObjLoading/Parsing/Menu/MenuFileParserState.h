@@ -33,6 +33,7 @@ namespace menu
         const bool m_permissive_mode;
 
         std::vector<std::string> m_menus_to_load;
+        std::vector<size_t> m_menus_to_load_positions;
         std::vector<std::unique_ptr<CommonFunctionDef>> m_functions;
         std::vector<std::unique_ptr<CommonMenuDef>> m_menus;
 

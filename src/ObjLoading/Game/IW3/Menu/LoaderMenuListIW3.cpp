@@ -7,8 +7,10 @@
 #include "Parsing/Menu/MenuFileReader.h"
 #include "Utils/Logging/Log.h"
 
+#include <algorithm>
 #include <deque>
 #include <filesystem>
+#include <functional>
 
 namespace fs = std::filesystem;
 
@@ -45,11 +47,26 @@ namespace
                 const auto menuListResult = ParseMenuFile(*file.m_stream, assetName, zoneState);
                 if (menuListResult)
                 {
-                    if (!ProcessParsedResults(assetName, context, *menuListResult, zoneState, conversionState, menus, registration))
+                    const auto& menusToLoad = menuListResult->m_menus_to_load;
+                    const auto& positions = menuListResult->m_menus_to_load_positions;
+                    auto nextLoad = 0uz;
+                    const auto loadBefore =
+                        [this, &nextLoad, &menusToLoad, &positions, &context, &zoneState, &conversionState, &menus, &registration](const size_t menuIndex)
+                    {
+                        for (; nextLoad < menusToLoad.size() && nextLoad < positions.size() && positions[nextLoad] <= menuIndex; nextLoad++)
+                        {
+                            if (!LoadMenuFileFromQueue(menusToLoad[nextLoad], context, zoneState, conversionState, menus, registration))
+                                return false;
+                        }
+
+                        return true;
+                    };
+
+                    if (!ProcessParsedResults(assetName, context, *menuListResult, zoneState, conversionState, menus, registration, loadBefore))
                         return AssetCreationResult::Failure();
 
-                    for (const auto& menuToLoad : menuListResult->m_menus_to_load)
-                        menuLoadQueue.emplace_back(menuToLoad);
+                    for (; nextLoad < menusToLoad.size(); nextLoad++)
+                        menuLoadQueue.emplace_back(menusToLoad[nextLoad]);
 
                     zoneState.AddMenusToLoad(assetName, std::move(menuListResult->m_menus_to_load));
                 }
@@ -58,18 +75,29 @@ namespace
             }
             else
             {
-                for (auto* menu : alreadyLoadedMenuListFileMenus->second)
+                static const std::vector<std::string> noMenusToLoad;
+                static const std::vector<size_t> noPositions;
+                const auto foundMenusToLoad = conversionState.m_menus_to_load_by_filename.find(assetName);
+                const auto& menusToLoad = foundMenusToLoad != conversionState.m_menus_to_load_by_filename.end() ? foundMenusToLoad->second : noMenusToLoad;
+                const auto foundPositions = conversionState.m_menus_to_load_positions_by_filename.find(assetName);
+                const auto& positions = foundPositions != conversionState.m_menus_to_load_positions_by_filename.end() ? foundPositions->second : noPositions;
+
+                auto nextLoad = 0uz;
+                const auto& fileMenus = alreadyLoadedMenuListFileMenus->second;
+                for (auto menuIndex = 0uz; menuIndex < fileMenus.size(); menuIndex++)
                 {
-                    menus.emplace_back(menu->Asset());
-                    registration.AddDependency(menu);
+                    for (; nextLoad < menusToLoad.size() && nextLoad < positions.size() && positions[nextLoad] <= menuIndex; nextLoad++)
+                    {
+                        if (!LoadMenuFileFromQueue(menusToLoad[nextLoad], context, zoneState, conversionState, menus, registration))
+                            return AssetCreationResult::Failure();
+                    }
+
+                    menus.emplace_back(fileMenus[menuIndex]->Asset());
+                    registration.AddDependency(fileMenus[menuIndex]);
                 }
 
-                if (const auto menusToLoad = conversionState.m_menus_to_load_by_filename.find(assetName);
-                    menusToLoad != conversionState.m_menus_to_load_by_filename.end())
-                {
-                    for (const auto& menuToLoad : menusToLoad->second)
-                        menuLoadQueue.emplace_back(menuToLoad);
-                }
+                for (; nextLoad < menusToLoad.size(); nextLoad++)
+                    menuLoadQueue.emplace_back(menusToLoad[nextLoad]);
             }
 
             while (!menuLoadQueue.empty())
@@ -136,6 +164,7 @@ namespace
                 {
                     con::warn("Menu file has menus to load even though it is not a menu list, ignoring: \"{}\"", menuFilePath);
                     conversionState.m_menus_to_load_by_filename.emplace(menuFilePath, std::move(menuFileResult->m_menus_to_load));
+                    conversionState.m_menus_to_load_positions_by_filename.emplace(menuFilePath, std::move(menuFileResult->m_menus_to_load_positions));
                 }
 
                 return true;
@@ -152,7 +181,8 @@ namespace
                                   menu::MenuAssetZoneState& zoneState,
                                   MenuConversionZoneState& conversionState,
                                   std::vector<menuDef_t*>& menus,
-                                  AssetRegistration<AssetMenuList>& registration) const
+                                  AssetRegistration<AssetMenuList>& registration,
+                                  const std::function<bool(size_t)>& loadBefore = {}) const
         {
             const auto menuCount = parsingResult.m_menus.size();
             const auto menuLoadCount = parsingResult.m_menus_to_load.size();
@@ -167,9 +197,13 @@ namespace
             allMenusOfFile.reserve(parsingResult.m_menus.size());
 
             // Convert all menus and add them as assets
-            for (auto& commonMenu : parsingResult.m_menus)
+            for (auto menuIndex = 0uz; menuIndex < parsingResult.m_menus.size(); menuIndex++)
             {
-                auto converter = IMenuConverter::Create(ObjLoading::Configuration.MenuNoOptimization, m_search_path, m_memory, context);
+                if (loadBefore && !loadBefore(menuIndex))
+                    return false;
+
+                auto& commonMenu = parsingResult.m_menus[menuIndex];
+                auto converter = IMenuConverter::Create(true, m_search_path, m_memory, context);
 
                 auto* menuAsset = m_memory.Alloc<menuDef_t>();
                 AssetRegistration<AssetMenu> menuRegistration(commonMenu->m_name, menuAsset);
@@ -202,14 +236,9 @@ namespace
         {
             menuList.menuCount = static_cast<int>(menus.size());
 
-            if (menuList.menuCount > 0)
-            {
-                menuList.menus = m_memory.Alloc<menuDef_t*>(menuList.menuCount);
-                for (auto i = 0; i < menuList.menuCount; i++)
-                    menuList.menus[i] = menus[i];
-            }
-            else
-                menuList.menus = nullptr;
+            menuList.menus = m_memory.Alloc<menuDef_t*>(std::max(menus.size(), 1uz));
+            for (auto i = 0; i < menuList.menuCount; i++)
+                menuList.menus[i] = menus[i];
         }
 
         std::unique_ptr<menu::ParsingResult>

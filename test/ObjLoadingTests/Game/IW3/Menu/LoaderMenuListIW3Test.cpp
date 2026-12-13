@@ -174,26 +174,29 @@ TEST_CASE("MenuListLoaderIW3: Loads dumped menus and preserves IW3 data", "[iw3]
     REQUIRE(mainMenu->window.dynamicFlags[0] & 0x10000);
     REQUIRE_THAT(mainMenu->disableColor[0], WithinRel(0.2f));
     REQUIRE_THAT(mainMenu->disableColor[3], WithinRel(0.5f));
-    REQUIRE(mainMenu->visibleExp.numEntries == 3);
+    REQUIRE(mainMenu->visibleExp.numEntries == 4);
     REQUIRE(mainMenu->visibleExp.entries[0]->type == EET_OPERATOR);
-    REQUIRE(mainMenu->visibleExp.entries[0]->data.op == OP_DVARBOOL);
-    REQUIRE(mainMenu->visibleExp.entries[1]->data.operand.dataType == VAL_STRING);
-    REQUIRE(mainMenu->visibleExp.entries[1]->data.operand.internals.stringVal == "ui_show_main"s);
-    REQUIRE(mainMenu->visibleExp.entries[2]->data.op == OP_RIGHTPAREN);
-    REQUIRE(mainMenu->onOpen == R"("play" "menu_open" ; "setLocalVarInt" "ui_highlight" "5" ; )"s);
+    REQUIRE(mainMenu->visibleExp.entries[0]->data.op == OP_LEFTPAREN);
+    REQUIRE(mainMenu->visibleExp.entries[1]->type == EET_OPERATOR);
+    REQUIRE(mainMenu->visibleExp.entries[1]->data.op == OP_DVARBOOL);
+    REQUIRE(mainMenu->visibleExp.entries[2]->data.operand.dataType == VAL_STRING);
+    REQUIRE(mainMenu->visibleExp.entries[2]->data.operand.internals.stringVal == "ui_show_main"s);
+    REQUIRE(mainMenu->visibleExp.entries[3]->data.op == OP_RIGHTPAREN);
+    REQUIRE(mainMenu->onOpen == R"("play" "menu_open" ; "setLocalVarInt" "ui_highlight" 5 ; )"s);
 
     REQUIRE(mainMenu->itemCount == 5);
     const auto* emptyTextItem = mainMenu->items[0];
-    REQUIRE(emptyTextItem->parent == mainMenu);
+    REQUIRE(emptyTextItem->parent == 0u);
     REQUIRE(emptyTextItem->text != nullptr);
     REQUIRE(emptyTextItem->text == ""s);
     REQUIRE(emptyTextItem->dvar == "ui_fallback_text"s);
     REQUIRE(emptyTextItem->window.dynamicFlags[0] & 0x4);
     REQUIRE(emptyTextItem->window.dynamicFlags[0] & 0x10000);
     REQUIRE(emptyTextItem->action
-            == R"("setItemColor" "empty_text" "borderColor" "0.1" "0.1" "0.12" "0.5" ; "execondvarstringvalue" "ui_zfeather" "0" "set cg_laserLight 0" ; )"s);
-    REQUIRE(emptyTextItem->materialExp.numEntries == 3);
-    REQUIRE(emptyTextItem->materialExp.entries[0]->data.op == OP_LOCALVARSTRING);
+            == R"("setItemColor" "empty_text" "borderColor" "0.1" "0.1" "0.12" "0.5" ; "execondvarstringvalue" "ui_zfeather" 0 "set cg_laserLight 0" ; )"s);
+    REQUIRE(emptyTextItem->materialExp.numEntries == 4);
+    REQUIRE(emptyTextItem->materialExp.entries[0]->data.op == OP_LEFTPAREN);
+    REQUIRE(emptyTextItem->materialExp.entries[1]->data.op == OP_LOCALVARSTRING);
 
     const auto* saveGameInfoItem = mainMenu->items[1];
     REQUIRE(saveGameInfoItem->text == "savegameinfo"s);
@@ -224,7 +227,7 @@ TEST_CASE("MenuListLoaderIW3: Loads dumped menus and preserves IW3 data", "[iw3]
     REQUIRE(popupMenu->onESC == R"("close" "self" ; )"s);
 }
 
-TEST_CASE("MenuListLoaderIW3: Ensure optimizing item rect considers relative positions", "[iw3][menu][assetloader]")
+TEST_CASE("MenuListLoaderIW3: Keeps item rect expressions as the linker does", "[iw3][menu][assetloader]")
 {
     MenuLoadingTestHelper helper;
 
@@ -248,19 +251,18 @@ TEST_CASE("MenuListLoaderIW3: Ensure optimizing item rect considers relative pos
 
     const auto* testMenu = helper.GetMenu("test");
 
-    REQUIRE(testMenu->window.rectClient.x == Approx(2));
-    REQUIRE(testMenu->window.rectClient.y == Approx(4));
     REQUIRE(testMenu->window.rect.x == Approx(2));
     REQUIRE(testMenu->window.rect.y == Approx(4));
 
     REQUIRE(testMenu->itemCount == 1);
     const auto* item = testMenu->items[0];
-    REQUIRE(item->rectXExp.numEntries == 0);
-    REQUIRE(item->rectYExp.numEntries == 0);
-    REQUIRE(item->window.rectClient.x == Approx(5));
-    REQUIRE(item->window.rectClient.y == Approx(7));
-    REQUIRE(item->window.rect.x == Approx(7));
-    REQUIRE(item->window.rect.y == Approx(11));
+    REQUIRE(item->rectXExp.numEntries == 2);
+    REQUIRE(item->rectXExp.entries[0]->data.op == OP_LEFTPAREN);
+    REQUIRE(item->rectXExp.entries[1]->data.operand.internals.intVal == 5);
+    REQUIRE(item->rectYExp.numEntries == 2);
+    REQUIRE(item->rectYExp.entries[1]->data.operand.internals.intVal == 7);
+    REQUIRE(item->window.rect.x == Approx(3));
+    REQUIRE(item->window.rect.y == Approx(6));
 }
 
 TEST_CASE("MenuParsingIW3IT: Keeps the menus of a menu list loaded by an earlier one", "[parsing][converting][menu][it]")
@@ -299,6 +301,6 @@ TEST_CASE("MenuParsingIW3IT: Keeps the menus of a menu list loaded by an earlier
 
     const auto* menuList = static_cast<const MenuList*>(result.GetAssetInfo()->m_ptr);
     REQUIRE(menuList->menuCount == 2);
-    REQUIRE(menuList->menus[0] == helper.GetMenu("killstreak"));
-    REQUIRE(menuList->menus[1] == helper.GetMenu("killstreak_hint"));
+    REQUIRE(menuList->menus[0] == helper.GetMenu("killstreak_hint"));
+    REQUIRE(menuList->menus[1] == helper.GetMenu("killstreak"));
 }

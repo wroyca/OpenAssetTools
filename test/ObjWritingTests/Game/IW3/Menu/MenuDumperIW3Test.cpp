@@ -56,6 +56,7 @@ namespace
         constexpr auto UI_SHOW_NOT_FAVORITE_SERVERS = 0x00001000;
 
         std::array menuVisibleValues{
+            Operator(OP_LEFTPAREN),
             Operator(OP_DVARBOOL),
             StringOperand("ui_test"),
             Operator(OP_RIGHTPAREN),
@@ -75,7 +76,6 @@ namespace
             Operator(OP_RIGHTPAREN),
             Operator(OP_EQUALS),
             StringOperand("popmenu"),
-            Operator(OP_RIGHTPAREN),
         };
         auto buttonVisibleEntries = EntryPointers(buttonVisibleValues);
 
@@ -451,7 +451,6 @@ namespace
             Operator(OP_LOCALVARSTRING),
             StringOperand("ui_highlight"),
             Operator(OP_RIGHTPAREN),
-            Operator(OP_RIGHTPAREN),
         };
         auto item0Entries = EntryPointers(item0VisibleValues);
 
@@ -466,7 +465,6 @@ namespace
         std::array item1VisibleValues{
             Operator(OP_LEFTPAREN),
             IntOperand(2),
-            Operator(OP_RIGHTPAREN),
         };
         auto item1Entries = EntryPointers(item1VisibleValues);
 
@@ -483,7 +481,6 @@ namespace
             IntOperand(3),
             Operator(OP_ADD),
             IntOperand(7),
-            Operator(OP_RIGHTPAREN),
         };
         auto item2Entries = EntryPointers(item2VisibleValues);
 
@@ -505,7 +502,6 @@ namespace
             Operator(OP_SIN),
             Operator(OP_COS),
             IntOperand(7),
-            Operator(OP_RIGHTPAREN),
             Operator(OP_RIGHTPAREN),
             Operator(OP_RIGHTPAREN),
         };

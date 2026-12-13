@@ -60,7 +60,7 @@ namespace
         REQUIRE(mainMenu);
         REQUIRE(popupMenu);
         REQUIRE(menuList->Asset()->menuCount == 2);
-        REQUIRE(mainMenu->Asset()->visibleExp.numEntries == 3);
+        REQUIRE(mainMenu->Asset()->visibleExp.numEntries == 4);
         REQUIRE(mainMenu->Asset()->window.dynamicFlags[0] & 0x10000);
         REQUIRE(mainMenu->Asset()->items[0]->text != nullptr);
         REQUIRE(mainMenu->Asset()->items[0]->text == ""s);

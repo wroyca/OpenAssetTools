@@ -109,7 +109,8 @@ SimpleParserValue::SimpleParserValue(SimpleParserValue&& other) noexcept
       m_type(other.m_type),
       m_hash(other.m_hash),
       m_has_sign_prefix(other.m_has_sign_prefix),
-      m_value(other.m_value)
+      m_value(other.m_value),
+      m_text(std::move(other.m_text))
 {
     other.m_value = ValueType();
 }
@@ -121,6 +122,7 @@ SimpleParserValue& SimpleParserValue::operator=(SimpleParserValue&& other) noexc
     m_value = other.m_value;
     m_hash = other.m_hash;
     m_has_sign_prefix = other.m_has_sign_prefix;
+    m_text = std::move(other.m_text);
     other.m_value = ValueType();
 
     return *this;
