@@ -46,6 +46,7 @@
 #endif
 #include "Utils/DistinctMapper.h"
 #include "Utils/QuatInt16.h"
+#include "XModel/CollisionTreeCreator.h"
 #include "XModel/Export/XModelBinWriter.h"
 #include "XModel/Export/XModelExportWriter.h"
 #include "XModel/Gltf/GltfBinOutput.h"
@@ -388,6 +389,92 @@ namespace
         return result;
     }
 
+    class RigidVertListAccessor final : public xmodel::IRigidVertListAccessor
+    {
+    public:
+        RigidVertListAccessor(const XSurface& surface, const XRigidVertList& rigidVertList)
+            : m_surface(surface),
+              m_rigid_vert_list(rigidVertList)
+        {
+        }
+
+        [[nodiscard]] size_t GetTriOffset() const override
+        {
+            return m_rigid_vert_list.triOffset;
+        }
+
+        [[nodiscard]] size_t GetTriCount() const override
+        {
+            return m_rigid_vert_list.triCount;
+        }
+
+        [[nodiscard]] std::array<Eigen::Vector3f, 3> GetCoordinatesForTri(const size_t triIndex) const override
+        {
+            std::array<Eigen::Vector3f, 3> result;
+            for (auto i = 0uz; i < 3uz; i++)
+            {
+                const auto& xyz = m_surface.verts0[m_surface.triIndices[triIndex].i[i]].xyz;
+                result[i] = Eigen::Vector3f(xyz.x, xyz.y, xyz.z);
+            }
+
+            return result;
+        }
+
+    private:
+        const XSurface& m_surface;
+        const XRigidVertList& m_rigid_vert_list;
+    };
+
+    bool SameCollisionTree(const xmodel::CommonCollisionTree& built, const XSurfaceCollisionTree& tree)
+    {
+        if (built.nodes.size() != tree.nodeCount || built.leafs.size() != tree.leafCount || !tree.nodes || !tree.leafs)
+            return false;
+
+        for (auto axis = 0; axis < 3; axis++)
+        {
+            if (built.trans[axis] != tree.trans.v[axis] || built.scale[axis] != tree.scale.v[axis])
+                return false;
+        }
+
+        for (auto nodeIndex = 0uz; nodeIndex < built.nodes.size(); nodeIndex++)
+        {
+            const auto& builtNode = built.nodes[nodeIndex];
+            const auto& node = tree.nodes[nodeIndex];
+            if (!std::ranges::equal(builtNode.aabb.mins, node.aabb.mins) || !std::ranges::equal(builtNode.aabb.maxs, node.aabb.maxs)
+                || builtNode.childBeginIndex != node.childBeginIndex || (builtNode.childCount | builtNode.childrenAreLeafs << 15u) != node.childCount)
+                return false;
+        }
+
+        for (auto leafIndex = 0uz; leafIndex < built.leafs.size(); leafIndex++)
+        {
+            const auto& builtLeaf = built.leafs[leafIndex];
+            if ((builtLeaf.triangleBeginIndex | builtLeaf.twoTriangles << 15u) != tree.leafs[leafIndex].triangleBeginIndex)
+                return false;
+        }
+
+        return true;
+    }
+
+    bool SurfaceHasCollisionTrees(const XSurface& surface, bool staleCoplanar)
+    {
+        if (!surface.vertList || !surface.verts0 || !surface.triIndices)
+            return false;
+
+        for (auto vertListIndex = 0u; vertListIndex < surface.vertListCount; vertListIndex++)
+        {
+            const auto& vertList = surface.vertList[vertListIndex];
+            if (!vertList.collisionTree)
+                return false;
+
+            const RigidVertListAccessor accessor(surface, vertList);
+            const auto built = xmodel::CreateCollisionTree(accessor, staleCoplanar);
+            if (!SameCollisionTree(*built, *vertList.collisionTree))
+                return false;
+        }
+
+        return true;
+    }
+
     JsonXModelPhysBrush CreateJsonPhysBrush(const BrushWrapper& brush)
     {
         JsonXModelPhysBrush jBrush;
@@ -519,24 +606,15 @@ namespace
             jXModel.boneBounds = std::move(boneBounds);
         }
 
-        // A tree of one node with more leafs than a leaf node takes is one
-        // the linker didn't manage to split.
-        std::vector<unsigned> unsplitCollisionTrees;
+        std::vector<unsigned> staleCollisionTrees;
         for (auto surfIndex = 0u; model.surfs && surfIndex < model.numsurfs; surfIndex++)
         {
-            const auto& surface = model.surfs[surfIndex];
-            for (auto vertListIndex = 0u; surface.vertList && vertListIndex < surface.vertListCount; vertListIndex++)
-            {
-                const auto* tree = surface.vertList[vertListIndex].collisionTree;
-                if (tree && tree->nodeCount == 1 && tree->leafCount > 16)
-                {
-                    unsplitCollisionTrees.emplace_back(surfIndex);
-                    break;
-                }
-            }
+            if (!SurfaceHasCollisionTrees(model.surfs[surfIndex], false) && SurfaceHasCollisionTrees(model.surfs[surfIndex], true))
+                staleCollisionTrees.emplace_back(surfIndex);
         }
-        if (!unsplitCollisionTrees.empty())
-            jXModel.unsplitCollisionTrees = std::move(unsplitCollisionTrees);
+
+        if (!staleCollisionTrees.empty())
+            jXModel.staleCollisionTrees = std::move(staleCollisionTrees);
 
         if (model.partClassification && model.numBones > 0)
         {

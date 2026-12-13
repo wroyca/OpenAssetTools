@@ -54,10 +54,5 @@ namespace xmodel
         [[nodiscard]] virtual std::array<Eigen::Vector3f, 3> GetCoordinatesForTri(size_t triIndex) const = 0;
     };
 
-    // Create the collision tree of a vertex list. Without split, the tree
-    // is a single node with all of the leafs, which is what the linker ends
-    // up with when it reads garbage while it looks for a split plane (see
-    // the unsplitCollisionTrees of an IW3 model for details).
-    //
-    std::unique_ptr<CommonCollisionTree> CreateCollisionTree(const IRigidVertListAccessor& vertList, bool split = true);
+    std::unique_ptr<CommonCollisionTree> CreateCollisionTree(const IRigidVertListAccessor& vertList, bool& staleCoplanar);
 } // namespace xmodel
