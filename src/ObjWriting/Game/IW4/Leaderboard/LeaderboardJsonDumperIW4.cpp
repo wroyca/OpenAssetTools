@@ -46,7 +46,7 @@ namespace
             if (lbColumnDef.hidden)
                 jColumnDef.hidden = lbColumnDef.hidden;
 
-            if (lbColumnDef.statName && lbColumnDef.statName[0])
+            if (lbColumnDef.statName)
                 jColumnDef.statName = lbColumnDef.statName;
 
             jColumnDef.type = lbColumnDef.type;
