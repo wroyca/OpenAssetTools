@@ -36,13 +36,16 @@ namespace
         return std::unexpected(std::format("Version {} is not supported", fileVersion));
     }
 
-    [[nodiscard]] int32_t RoundedSquareRoot(const int32_t value)
+    [[nodiscard]] int32_t RoundedSquareRoot(const int32_t value, const QuatRounding rounding)
     {
+        if (rounding == QuatRounding::FLOAT_SQUARE)
+            return static_cast<int32_t>(std::floor(std::sqrt(static_cast<float>(value)) + 0.5f));
+
         const auto root = static_cast<float>(std::sqrt(static_cast<long double>(value)));
         return static_cast<int32_t>(std::floor(static_cast<float>(static_cast<double>(root) + 0.5)));
     }
 
-    CommonXQuat ConsumeQuat(std::istream& stream)
+    CommonXQuat ConsumeQuat(std::istream& stream, const QuatRounding rounding)
     {
         CommonXQuat quat{};
         quat.value[0] = stream::ReadValue<int16_t>(stream);
@@ -53,7 +56,7 @@ namespace
         if (temp <= 0)
             temp = 0;
         else
-            temp = RoundedSquareRoot(temp);
+            temp = RoundedSquareRoot(temp, rounding);
 
         assert(temp >= std::numeric_limits<int16_t>::min() && temp <= std::numeric_limits<int16_t>::max());
         quat.value[3] = static_cast<int16_t>(temp);
@@ -61,7 +64,7 @@ namespace
         return quat;
     }
 
-    CommonXQuat2 ConsumeQuat2(std::istream& stream)
+    CommonXQuat2 ConsumeQuat2(std::istream& stream, const QuatRounding rounding)
     {
         CommonXQuat2 quat2{};
         quat2.value[0] = stream::ReadValue<int16_t>(stream);
@@ -70,7 +73,7 @@ namespace
         if (temp <= 0)
             temp = 0;
         else
-            temp = RoundedSquareRoot(temp);
+            temp = RoundedSquareRoot(temp, rounding);
 
         assert(temp >= std::numeric_limits<int16_t>::min() && temp <= std::numeric_limits<int16_t>::max());
         quat2.value[1] = static_cast<int16_t>(temp);
@@ -121,7 +124,7 @@ namespace
     }
 
     std::expected<std::optional<CommonDeltaQuatTrack>, std::string>
-        LoadDeltaQuatTrack(std::istream& stream, const bool useByteIndices, const uint16_t numLoopFrames)
+        LoadDeltaQuatTrack(std::istream& stream, const bool useByteIndices, const uint16_t numLoopFrames, const QuatRounding rounding)
     {
         const auto numQuatIndices = stream::ReadValue<uint16_t>(stream);
         if (numQuatIndices == 0)
@@ -130,7 +133,7 @@ namespace
         CommonDeltaQuatTrack deltaQuatTrack;
         if (numQuatIndices == 1)
         {
-            deltaQuatTrack.m_frames.emplace_back(ConsumeQuat(stream));
+            deltaQuatTrack.m_frames.emplace_back(ConsumeQuat(stream, rounding));
             return deltaQuatTrack;
         }
 
@@ -139,7 +142,7 @@ namespace
         deltaQuatTrack.m_frames.reserve(numQuatIndices);
         for (auto quatIndexNum = 0u; quatIndexNum < numQuatIndices; ++quatIndexNum)
         {
-            auto& curFrame = deltaQuatTrack.m_frames.emplace_back(ConsumeQuat(stream));
+            auto& curFrame = deltaQuatTrack.m_frames.emplace_back(ConsumeQuat(stream, rounding));
 
             if (quatIndexNum > 0)
             {
@@ -155,7 +158,7 @@ namespace
     }
 
     std::expected<std::optional<CommonDeltaQuatTrack>, std::string>
-        LoadDeltaQuat2Track(std::istream& stream, const bool useByteIndices, const uint16_t numLoopFrames)
+        LoadDeltaQuat2Track(std::istream& stream, const bool useByteIndices, const uint16_t numLoopFrames, const QuatRounding rounding)
     {
         const auto numQuatIndices = stream::ReadValue<uint16_t>(stream);
         if (numQuatIndices == 0)
@@ -164,7 +167,7 @@ namespace
         CommonDeltaQuatTrack deltaQuatTrack;
         if (numQuatIndices == 1)
         {
-            deltaQuatTrack.m_frames2.emplace_back(ConsumeQuat2(stream));
+            deltaQuatTrack.m_frames2.emplace_back(ConsumeQuat2(stream, rounding));
             return deltaQuatTrack;
         }
 
@@ -173,7 +176,7 @@ namespace
         deltaQuatTrack.m_frames2.reserve(numQuatIndices);
         for (auto quatIndexNum = 0u; quatIndexNum < numQuatIndices; ++quatIndexNum)
         {
-            auto& curFrame = deltaQuatTrack.m_frames2.emplace_back(ConsumeQuat2(stream));
+            auto& curFrame = deltaQuatTrack.m_frames2.emplace_back(ConsumeQuat2(stream, rounding));
 
             if (quatIndexNum > 0)
             {
@@ -231,12 +234,12 @@ namespace
     }
 
     std::expected<std::unique_ptr<CommonXAnimDeltaTrack>, std::string>
-        LoadDeltaTrack(std::istream& stream, const bool hasDelta3D, const bool useByteIndices, const uint16_t numLoopFrames)
+        LoadDeltaTrack(std::istream& stream, const bool hasDelta3D, const bool useByteIndices, const uint16_t numLoopFrames, const QuatRounding rounding)
     {
         auto delta = std::make_unique<CommonXAnimDeltaTrack>();
 
         auto maybeLoadedDeltaQuat =
-            hasDelta3D ? LoadDeltaQuatTrack(stream, useByteIndices, numLoopFrames) : LoadDeltaQuat2Track(stream, useByteIndices, numLoopFrames);
+            hasDelta3D ? LoadDeltaQuatTrack(stream, useByteIndices, numLoopFrames, rounding) : LoadDeltaQuat2Track(stream, useByteIndices, numLoopFrames, rounding);
         if (!maybeLoadedDeltaQuat.has_value())
             return std::unexpected(std::move(maybeLoadedDeltaQuat).error());
         delta->m_quat = std::move(maybeLoadedDeltaQuat).value();
@@ -249,7 +252,8 @@ namespace
         return delta;
     }
 
-    QuatTrack ReadQuatTrack(std::istream& stream, const uint16_t numLoopFrames, const bool useByteIndices, const bool flipQuat, const bool halfQuat)
+    QuatTrack ReadQuatTrack(
+        std::istream& stream, const uint16_t numLoopFrames, const bool useByteIndices, const bool flipQuat, const bool halfQuat, const QuatRounding rounding)
     {
         QuatTrack quatTrack;
 
@@ -266,7 +270,7 @@ namespace
             quatTrack.m_type = halfQuat ? QuatType::HALF_QUAT_NO_SIZE : QuatType::FULL_QUAT_NO_SIZE;
             if (halfQuat)
             {
-                auto quat2 = ConsumeQuat2(stream);
+                auto quat2 = ConsumeQuat2(stream, rounding);
                 if (flipQuat)
                     FlipQuat2(quat2);
 
@@ -274,7 +278,7 @@ namespace
             }
             else
             {
-                auto quat = ConsumeQuat(stream);
+                auto quat = ConsumeQuat(stream, rounding);
                 if (flipQuat)
                     FlipQuat(quat);
 
@@ -292,7 +296,7 @@ namespace
             quatTrack.m_frames2.reserve(numQuatIndices);
             for (auto quatIndexNum = 0u; quatIndexNum < numQuatIndices; quatIndexNum++)
             {
-                auto& curFrame = quatTrack.m_frames2.emplace_back(ConsumeQuat2(stream));
+                auto& curFrame = quatTrack.m_frames2.emplace_back(ConsumeQuat2(stream, rounding));
 
                 if (quatIndexNum > 0)
                 {
@@ -310,7 +314,7 @@ namespace
             quatTrack.m_frames.reserve(numQuatIndices);
             for (auto quatIndexNum = 0u; quatIndexNum < numQuatIndices; quatIndexNum++)
             {
-                auto& curFrame = quatTrack.m_frames.emplace_back(ConsumeQuat(stream));
+                auto& curFrame = quatTrack.m_frames.emplace_back(ConsumeQuat(stream, rounding));
 
                 if (quatIndexNum > 0)
                 {
@@ -473,7 +477,7 @@ namespace
 
 namespace xanim
 {
-    std::expected<std::unique_ptr<CommonXAnimParts>, std::string> LoadCompiledXAnim(std::istream& stream)
+    std::expected<std::unique_ptr<CommonXAnimParts>, std::string> LoadCompiledXAnim(std::istream& stream, const QuatRounding rounding)
     {
         auto maybeVersion = IdentifyVersion(stream);
         if (!maybeVersion)
@@ -512,7 +516,7 @@ namespace xanim
 
         if (hasDelta || hasDelta3D)
         {
-            auto maybeBoneTrack = LoadDeltaTrack(stream, hasDelta3D, useByteIndices, numLoopFrames);
+            auto maybeBoneTrack = LoadDeltaTrack(stream, hasDelta3D, useByteIndices, numLoopFrames, rounding);
             if (!maybeBoneTrack.has_value())
                 return std::unexpected(std::move(maybeBoneTrack).error());
 
@@ -538,7 +542,7 @@ namespace xanim
                 const bool flipQuat = flipQuatBits[boneIndex / 8u] & static_cast<uint8_t>(1u << (boneIndex % 8u));
                 const bool halfQuat = halfQuatBits[boneIndex / 8u] & static_cast<uint8_t>(1u << (boneIndex % 8u));
 
-                boneTrack.m_quat = ReadQuatTrack(stream, numLoopFrames, useByteIndices, flipQuat, halfQuat);
+                boneTrack.m_quat = ReadQuatTrack(stream, numLoopFrames, useByteIndices, flipQuat, halfQuat, rounding);
                 boneTrack.m_trans = ReadTransTrack(stream, numLoopFrames, useByteIndices);
             }
         }

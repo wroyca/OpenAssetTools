@@ -455,7 +455,11 @@ namespace
             if (!file.IsOpen())
                 return AssetCreationResult::NoAction();
 
-            auto maybeCommonParts = xanim::LoadCompiledXAnim(*file.m_stream);
+#if defined(FEATURE_IW4)
+            auto maybeCommonParts = xanim::LoadCompiledXAnim(*file.m_stream, xanim::QuatRounding::FLOAT_SQUARE);
+#else
+            auto maybeCommonParts = xanim::LoadCompiledXAnim(*file.m_stream, xanim::QuatRounding::DOUBLE_SQUARE);
+#endif
             if (!maybeCommonParts.has_value())
             {
                 con::error("Failed to load xanim \"{}\": {}", assetName, maybeCommonParts.error());
