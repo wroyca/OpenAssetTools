@@ -8,6 +8,7 @@
 #include "Zone/Definition/Parsing/ZoneDefinitionLexer.h"
 #include "Zone/Definition/Parsing/ZoneDefinitionParser.h"
 
+#include <cctype>
 #include <chrono>
 #include <format>
 
@@ -85,7 +86,9 @@ void ZoneDefinitionOutputStream::WriteEntry(const std::string& entryKey, const s
 {
     m_stream << entryKey << ",";
 
-    if (entryValue.find('"') != std::string::npos || entryValue.find("//") != std::string::npos)
+    const auto spaceAtEnds =
+        !entryValue.empty() && (std::isspace(static_cast<unsigned char>(entryValue.front())) || std::isspace(static_cast<unsigned char>(entryValue.back())));
+    if (entryValue.find('"') != std::string::npos || entryValue.find("//") != std::string::npos || spaceAtEnds)
     {
         m_stream << '"';
         for (const auto& c : entryValue)
