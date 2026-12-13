@@ -47,6 +47,7 @@
 
 #include <algorithm>
 #include <cassert>
+#include <cstddef>
 #include <format>
 #include <string>
 #include <unordered_map>
@@ -482,6 +483,45 @@ namespace
     }
 #endif
 
+#if defined(FEATURE_IW4)
+    void AppendResidue(std::vector<char>& residue, const void* object, const size_t offset, const size_t size)
+    {
+        const auto* bytes = static_cast<const char*>(object) + offset;
+        residue.insert(residue.end(), bytes, bytes + size);
+    }
+
+    void DumpTechniqueResidue(const AssetDumpingContext& context, const MaterialTechnique& technique, const std::string& techniqueName)
+    {
+        std::vector<char> residue;
+        AppendResidue(residue, &technique, offsetof(MaterialTechnique, passCount) + sizeof(MaterialTechnique::passCount), 4u);
+
+        for (auto passIndex = 0u; passIndex < technique.passCount; passIndex++)
+        {
+            const auto& pass = technique.passArray[passIndex];
+            AppendResidue(residue, &pass, offsetof(MaterialPass, customSamplerFlags) + sizeof(MaterialPass::customSamplerFlags), 4u);
+
+            const auto argCount = static_cast<size_t>(pass.perPrimArgCount) + pass.perObjArgCount + pass.stableArgCount;
+            for (auto argIndex = 0uz; argIndex < argCount; argIndex++)
+            {
+                const auto& arg = pass.args[argIndex];
+                AppendResidue(residue, &arg, offsetof(MaterialShaderArgument, dest) + sizeof(MaterialShaderArgument::dest), 4u);
+
+                if (arg.type == MTL_ARG_LITERAL_VERTEX_CONST || arg.type == MTL_ARG_LITERAL_PIXEL_CONST)
+                    residue.insert(residue.end(), 4u, '\0');
+                else
+                    AppendResidue(residue, &arg, offsetof(MaterialShaderArgument, u) + sizeof(unsigned), 4u);
+            }
+        }
+
+        if (std::ranges::all_of(residue, [](const char c) { return c == '\0'; }))
+            return;
+
+        const auto file = context.OpenAssetFile(std::format("techniques/{}.residue", techniqueName));
+        if (file)
+            file->write(residue.data(), static_cast<std::streamsize>(residue.size()));
+    }
+#endif
+
     void DumpTechniques(AssetDumpingContext& context, const MaterialTechniqueSet& techset, const bool debug)
     {
         auto* techniqueState = context.GetZoneAssetDumperState<techset::TechniqueDumpingZoneState>();
@@ -504,6 +544,9 @@ namespace
                                              commonRoutingInfos,
                                              *materialConstantState,
                                              debug);
+#if defined(FEATURE_IW4)
+                DumpTechniqueResidue(context, *technique, commonTechnique.m_name);
+#endif
             }
         }
     }

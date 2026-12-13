@@ -39,6 +39,7 @@
 #include "Techset/CommonVertexDeclCreator.h"
 #include "Techset/LiteralConstsZoneState.h"
 #include "Shader/ShaderCommon.h"
+#include "Utils/Logging/Log.h"
 #include "Utils/StringUtils.h"
 
 #if defined(FEATURE_T6)
@@ -47,6 +48,9 @@
 #endif
 
 #include <cassert>
+#include <cstddef>
+#include <cstring>
+#include <format>
 #include <optional>
 #include <sstream>
 #include <vector>
@@ -451,6 +455,54 @@ namespace
         AssetCreationContext& m_context;
     };
 
+#if defined(FEATURE_IW4)
+    bool ApplyTechniqueResidue(MaterialTechnique& technique, const std::string& techniqueName, ISearchPath& searchPath)
+    {
+        const auto file = searchPath.Open(std::format("techniques/{}.residue", techniqueName));
+        if (!file.IsOpen())
+            return true;
+
+        std::vector<char> residue(static_cast<size_t>(file.m_length));
+        file.m_stream->read(residue.data(), static_cast<std::streamsize>(residue.size()));
+
+        auto position = 0uz;
+        const auto apply = [&residue, &position](void* object, const size_t offset)
+        {
+            if (position + 4u > residue.size())
+                return false;
+
+            std::memcpy(static_cast<char*>(object) + offset, &residue[position], 4u);
+            position += 4u;
+            return true;
+        };
+
+        if (!apply(&technique, offsetof(MaterialTechnique, passCount) + sizeof(MaterialTechnique::passCount)))
+            return false;
+
+        for (auto passIndex = 0u; passIndex < technique.passCount; passIndex++)
+        {
+            auto& pass = technique.passArray[passIndex];
+            if (!apply(&pass, offsetof(MaterialPass, customSamplerFlags) + sizeof(MaterialPass::customSamplerFlags)))
+                return false;
+
+            const auto argCount = static_cast<size_t>(pass.perPrimArgCount) + pass.perObjArgCount + pass.stableArgCount;
+            for (auto argIndex = 0uz; argIndex < argCount; argIndex++)
+            {
+                auto& arg = pass.args[argIndex];
+                if (!apply(&arg, offsetof(MaterialShaderArgument, dest) + sizeof(MaterialShaderArgument::dest)))
+                    return false;
+
+                if (arg.type == MTL_ARG_LITERAL_VERTEX_CONST || arg.type == MTL_ARG_LITERAL_PIXEL_CONST)
+                    position += 4u;
+                else if (!apply(&arg, offsetof(MaterialShaderArgument, u) + sizeof(unsigned)))
+                    return false;
+            }
+        }
+
+        return position == residue.size();
+    }
+#endif
+
     class COMPILER_CLASS_NAME final : public SubAssetCreator<SubAssetTechnique>
     {
     public:
@@ -484,6 +536,14 @@ namespace
 
             auto* convertedTechnique = ConvertTechnique(*commonTechnique, context, m_memory);
             assert(convertedTechnique);
+
+#if defined(FEATURE_IW4)
+            if (!ApplyTechniqueResidue(*convertedTechnique, subAssetName, m_search_path))
+            {
+                con::error("Residue of technique \"{}\" does not match its passes", subAssetName);
+                return AssetCreationResult::Failure();
+            }
+#endif
 
             return AssetCreationResult::Success(context.AddSubAsset(AssetRegistration<SubAssetTechnique>(subAssetName, convertedTechnique)));
         }
