@@ -13,6 +13,18 @@ namespace raw_file
     void DumperIW4::DumpAsset(AssetDumpingContext& context, const XAssetInfo<AssetRawFile::Type>& asset)
     {
         const auto* rawFile = asset.Asset();
+
+        if (rawFile->len == 0 && rawFile->compressedLen == 0)
+        {
+            const auto folder = asset.m_name + "/";
+            for (const auto* other : context.m_zone.m_pools)
+            {
+                if ((other->m_type == ASSET_TYPE_RAWFILE || other->m_type == ASSET_TYPE_MENULIST || other->m_type == ASSET_TYPE_STRINGTABLE)
+                    && other->m_name.starts_with(folder))
+                    return;
+            }
+        }
+
         const auto assetFile = context.OpenAssetFile(asset.m_name);
 
         if (!assetFile)

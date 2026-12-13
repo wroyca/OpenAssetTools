@@ -1,12 +1,14 @@
 #include "LoaderRawFileIW4.h"
 
 #include "Game/IW4/IW4.h"
+#include "SearchPath/SearchPathSearchOptions.h"
 #include "Utils/Logging/Log.h"
 
 #include <cstring>
 #include <filesystem>
 #include <format>
 #include <iostream>
+#include <string>
 #include <zlib.h>
 
 using namespace IW4;
@@ -28,7 +30,23 @@ namespace
         {
             const auto file = m_search_path.Open(assetName);
             if (!file.IsOpen())
-                return AssetCreationResult::NoAction();
+            {
+                auto isDirectory = false;
+                m_search_path.Find(SearchPathSearchOptions().IncludeSubdirectories(true).FilterPrefix(assetName + "/"),
+                                   [&isDirectory](const std::string&)
+                                   {
+                                       isDirectory = true;
+                                   });
+                if (!isDirectory)
+                    return AssetCreationResult::NoAction();
+
+                auto* rawFile = m_memory.Alloc<RawFile>();
+                rawFile->name = m_memory.Dup(assetName.c_str());
+                rawFile->len = 0;
+                rawFile->compressedLen = 0;
+                rawFile->data.buffer = m_memory.Alloc<char>(1u);
+                return AssetCreationResult::Success(context.AddAsset<AssetRawFile>(assetName, rawFile));
+            }
 
             const auto uncompressedBuffer = std::make_unique<char[]>(static_cast<size_t>(file.m_length));
             file.m_stream->read(uncompressedBuffer.get(), file.m_length);
@@ -48,7 +66,7 @@ namespace
             zs.next_in = reinterpret_cast<const Bytef*>(uncompressedBuffer.get());
             zs.next_out = reinterpret_cast<Bytef*>(compressedBuffer);
 
-            int ret = deflateInit(&zs, Z_DEFAULT_COMPRESSION);
+            int ret = deflateInit(&zs, Z_BEST_COMPRESSION);
 
             if (ret != Z_OK)
             {
@@ -66,13 +84,26 @@ namespace
 
             const auto compressedSize = compressionBufferSize - zs.avail_out;
 
+            deflateEnd(&zs);
+
             auto* rawFile = m_memory.Alloc<RawFile>();
             rawFile->name = m_memory.Dup(assetName.c_str());
-            rawFile->compressedLen = static_cast<int>(compressedSize);
             rawFile->len = static_cast<int>(file.m_length);
-            rawFile->data.compressedBuffer = static_cast<const char*>(compressedBuffer);
 
-            deflateEnd(&zs);
+            if (compressedSize <= static_cast<size_t>(file.m_length))
+            {
+                rawFile->compressedLen = static_cast<int>(compressedSize);
+                rawFile->data.compressedBuffer = static_cast<const char*>(compressedBuffer);
+            }
+            else
+            {
+                auto* buffer = m_memory.Alloc<char>(static_cast<size_t>(file.m_length) + 1u);
+                std::memcpy(buffer, uncompressedBuffer.get(), static_cast<size_t>(file.m_length));
+                buffer[file.m_length] = '\0';
+
+                rawFile->compressedLen = 0;
+                rawFile->data.buffer = buffer;
+            }
 
             return AssetCreationResult::Success(context.AddAsset<AssetRawFile>(assetName, rawFile));
         }
