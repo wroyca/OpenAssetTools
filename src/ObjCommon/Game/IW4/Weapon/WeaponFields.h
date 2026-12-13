@@ -317,6 +317,7 @@ namespace IW4
         {"quickDropTime",                       offsetof(WeaponFullDef, weapDef.quickDropTime),                             CSPFT_MILLISECONDS       },
         {"quickRaiseTime",                      offsetof(WeaponFullDef, weapDef.quickRaiseTime),                            CSPFT_MILLISECONDS       },
         {"firstRaiseTime",                      offsetof(WeaponFullDef, weapCompleteDef.iFirstRaiseTime),                   CSPFT_MILLISECONDS       },
+        {"fireAnimLength",                      offsetof(WeaponFullDef, weapCompleteDef.fireAnimLength),                    CSPFT_INT                },
         {"breachRaiseTime",                     offsetof(WeaponFullDef, weapDef.iBreachRaiseTime),                          CSPFT_MILLISECONDS       },
         {"emptyRaiseTime",                      offsetof(WeaponFullDef, weapDef.iEmptyRaiseTime),                           CSPFT_MILLISECONDS       },
         {"emptyDropTime",                       offsetof(WeaponFullDef, weapDef.iEmptyDropTime),                            CSPFT_MILLISECONDS       },

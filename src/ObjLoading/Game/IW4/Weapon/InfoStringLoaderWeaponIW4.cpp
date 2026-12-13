@@ -1,17 +1,23 @@
 #include "InfoStringLoaderWeaponIW4.h"
 
+#include "Asset/IZoneAssetCreationState.h"
 #include "Game/IW4/IW4.h"
 #include "Game/IW4/InfoString/EnumStrings.h"
 #include "Game/IW4/InfoString/InfoStringToStructConverter.h"
+#include "Game/IW4/InfoString/SndAliasNameStateIW4.h"
 #include "Game/IW4/Weapon/WeaponFields.h"
 #include "Utils/Logging/Log.h"
 #include "Weapon/WeaponCommon.h"
 
 #include <cassert>
+#include <cstddef>
 #include <cstring>
 #include <format>
 #include <iostream>
 #include <limits>
+#include <string>
+#include <typeinfo>
+#include <unordered_map>
 
 using namespace IW4;
 
@@ -69,14 +75,7 @@ namespace
             }
 
             assert(std::extent_v<decltype(bounceSoundSuffixes)> == SURF_TYPE_NUM);
-            *bounceSound = m_memory.Alloc<SndAliasCustom>(SURF_TYPE_NUM);
-            for (auto i = 0u; i < SURF_TYPE_NUM; i++)
-            {
-                const auto currentBounceSound = value + bounceSoundSuffixes[i];
-
-                (*bounceSound)[i].name = m_memory.Alloc<snd_alias_list_name>();
-                (*bounceSound)[i].name->soundName = m_memory.Dup(currentBounceSound.c_str());
-            }
+            *bounceSound = m_context.GetZoneAssetCreationState<SndAliasNameState>().GetBounceSounds(m_memory, value, bounceSoundSuffixes, SURF_TYPE_NUM);
 
             return true;
         }
@@ -238,6 +237,74 @@ namespace
         }
     };
 
+    class WeaponReusableArrayState final : public IZoneAssetCreationState
+    {
+    public:
+        template<typename T> void Share(T*& array, const size_t count)
+        {
+            if (!array)
+                return;
+
+            std::string key(typeid(T).name());
+            key.push_back('\0');
+            key.append(reinterpret_cast<const char*>(array), sizeof(T) * count);
+            Share(array, std::move(key));
+        }
+
+        void ShareStrings(const char**& array, const size_t count)
+        {
+            if (!array)
+                return;
+
+            std::string key("strings");
+            for (auto i = 0uz; i < count; i++)
+            {
+                key.push_back(array[i] ? '\1' : '\0');
+                if (array[i])
+                    key.append(array[i]);
+                key.push_back('\0');
+            }
+            Share(array, std::move(key));
+        }
+
+    private:
+        template<typename T> void Share(T*& array, std::string key)
+        {
+            const auto [existing, inserted] = m_arrays.emplace(std::move(key), static_cast<const void*>(array));
+            if (!inserted)
+                array = static_cast<T*>(const_cast<void*>(existing->second));
+        }
+
+        std::unordered_map<std::string, const void*> m_arrays;
+    };
+
+    void ShareReusableArrays(WeaponFullDef& weapon, const InfoString& infoString, AssetCreationContext& context)
+    {
+        auto& state = context.GetZoneAssetCreationState<WeaponReusableArrayState>();
+        auto& weaponCompleteDef = weapon.weapCompleteDef;
+        auto& weaponDef = weapon.weapDef;
+
+        state.Share(weaponCompleteDef.hideTags, std::extent_v<decltype(WeaponFullDef::hideTags)>);
+        state.ShareStrings(weaponCompleteDef.szXAnims, std::extent_v<decltype(WeaponFullDef::szXAnims)>);
+        state.Share(weaponDef.gunXModel, std::extent_v<decltype(WeaponFullDef::gunXModel)>);
+        state.ShareStrings(weaponDef.szXAnimsRightHanded, std::extent_v<decltype(WeaponFullDef::szXAnimsRightHanded)>);
+        state.ShareStrings(weaponDef.szXAnimsLeftHanded, std::extent_v<decltype(WeaponFullDef::szXAnimsLeftHanded)>);
+        state.Share(weaponDef.notetrackSoundMapKeys, std::extent_v<decltype(WeaponFullDef::notetrackSoundMapKeys)>);
+        state.Share(weaponDef.notetrackSoundMapValues, std::extent_v<decltype(WeaponFullDef::notetrackSoundMapValues)>);
+        state.Share(weaponDef.notetrackRumbleMapKeys, std::extent_v<decltype(WeaponFullDef::notetrackRumbleMapKeys)>);
+        state.Share(weaponDef.notetrackRumbleMapValues, std::extent_v<decltype(WeaponFullDef::notetrackRumbleMapValues)>);
+        state.Share(weaponDef.worldModel, std::extent_v<decltype(WeaponFullDef::worldModel)>);
+        state.Share(weaponDef.parallelBounce, std::extent_v<decltype(WeaponFullDef::parallelBounce)>);
+        state.Share(weaponDef.perpendicularBounce, std::extent_v<decltype(WeaponFullDef::perpendicularBounce)>);
+        state.Share(weaponDef.locationDamageMultipliers, std::extent_v<decltype(WeaponFullDef::locationDamageMultipliers)>);
+
+        if (const auto& sharedWeaponName = infoString.GetValueForKey("sharedWeaponDef"); !sharedWeaponName.empty())
+        {
+            if (auto* sharedWeapon = context.LoadDependency<AssetWeapon>(sharedWeaponName))
+                weaponCompleteDef.weapDef = sharedWeapon->Asset()->weapDef;
+        }
+    }
+
     void InitWeaponFullDef(WeaponFullDef& weapon)
     {
         weapon.weapCompleteDef.weapDef = &weapon.weapDef;
@@ -310,25 +377,28 @@ namespace
         }
     }
 
-    void CalculateWeaponFields(WeaponFullDef& weapon, MemoryManager& memory)
+    void CalculateWeaponFields(WeaponFullDef& weapon, const InfoString& infoString, MemoryManager& memory)
     {
         auto& weaponCompleteDef = weapon.weapCompleteDef;
         auto& weaponDef = weapon.weapDef;
 
-        if (!weaponDef.viewLastShotEjectEffect)
+        if (!weaponDef.viewLastShotEjectEffect && !infoString.HasKey("viewLastShotEjectEffect"))
             weaponDef.viewLastShotEjectEffect = weaponDef.viewShellEjectEffect;
-        if (!weaponDef.worldLastShotEjectEffect)
+        if (!weaponDef.worldLastShotEjectEffect && !infoString.HasKey("worldLastShotEjectEffect"))
             weaponDef.worldLastShotEjectEffect = weaponDef.worldShellEjectEffect;
 
-        if (weaponCompleteDef.iAdsTransInTime <= 0)
-            weaponDef.fOOPosAnimLength[0] = 0.0033333334f;
-        else
-            weaponDef.fOOPosAnimLength[0] = 1.0f / static_cast<float>(weaponCompleteDef.iAdsTransInTime);
+        if (std::strcmp(weaponCompleteDef.szInternalName, "none") != 0)
+        {
+            if (weaponCompleteDef.iAdsTransInTime <= 0)
+                weaponDef.fOOPosAnimLength[0] = 0.0033333334f;
+            else
+                weaponDef.fOOPosAnimLength[0] = 1.0f / static_cast<float>(weaponCompleteDef.iAdsTransInTime);
 
-        if (weaponCompleteDef.iAdsTransOutTime <= 0)
-            weaponDef.fOOPosAnimLength[1] = 0.0020000001f;
-        else
-            weaponDef.fOOPosAnimLength[1] = 1.0f / static_cast<float>(weaponCompleteDef.iAdsTransOutTime);
+            if (weaponCompleteDef.iAdsTransOutTime <= 0)
+                weaponDef.fOOPosAnimLength[1] = 0.0020000001f;
+            else
+                weaponDef.fOOPosAnimLength[1] = 1.0f / static_cast<float>(weaponCompleteDef.iAdsTransOutTime);
+        }
 
         if (weaponDef.fMaxDamageRange < 0.0f)
             weaponDef.fMaxDamageRange = 999999.0f;
@@ -372,6 +442,7 @@ namespace
                            uint16_t& originalGraphKnotCount,
                            vec2_t*& graphKnots,
                            uint16_t& graphKnotCount,
+                           MemoryManager& memory,
                            AssetCreationContext& context)
     {
         auto* accuracyGraphAsset = context.LoadSubAsset<SubAssetAccuracyGraph>(graphName);
@@ -384,10 +455,17 @@ namespace
         assert(accuracyGraphAsset->m_used_script_strings.empty());
         assert(accuracyGraphAsset->m_indirect_asset_references.empty());
 
-        originalGraphKnots = accuracyGraph->graphKnots;
+        vec2_t* knots = nullptr;
+        if (accuracyGraph->graphKnots && accuracyGraph->graphKnotCount > 0)
+        {
+            knots = memory.Alloc<vec2_t>(static_cast<size_t>(accuracyGraph->graphKnotCount));
+            std::memcpy(knots, accuracyGraph->graphKnots, sizeof(vec2_t) * static_cast<size_t>(accuracyGraph->graphKnotCount));
+        }
+
+        originalGraphKnots = knots;
         originalGraphKnotCount = static_cast<uint16_t>(accuracyGraph->graphKnotCount);
 
-        graphKnots = accuracyGraph->graphKnots;
+        graphKnots = knots;
         graphKnotCount = static_cast<uint16_t>(accuracyGraph->graphKnotCount);
 
         return true;
@@ -395,6 +473,9 @@ namespace
 
     bool LoadAccuracyGraphs(WeaponFullDef& weaponFullDef, MemoryManager& memory, ISearchPath& searchPath, AssetCreationContext& context)
     {
+        if (weaponFullDef.weapDef.weapType == WEAPTYPE_RIOTSHIELD)
+            return true;
+
         if (weaponFullDef.weapDef.aiVsAiAccuracyGraphName && weaponFullDef.weapDef.aiVsAiAccuracyGraphName[0])
         {
             if (!LoadAccuracyGraph(weapon::GetAssetNameForAiVsAiAccuracyGraph(weaponFullDef.weapDef.aiVsAiAccuracyGraphName),
@@ -402,6 +483,7 @@ namespace
                                    weaponFullDef.weapDef.originalAiVsAiAccuracyGraphKnotCount,
                                    weaponFullDef.weapCompleteDef.aiVsAiAccuracyGraphKnots,
                                    weaponFullDef.weapCompleteDef.aiVsAiAccuracyGraphKnotCount,
+                                   memory,
                                    context))
             {
                 return false;
@@ -415,6 +497,7 @@ namespace
                                    weaponFullDef.weapDef.originalAiVsPlayerAccuracyGraphKnotCount,
                                    weaponFullDef.weapCompleteDef.aiVsPlayerAccuracyGraphKnots,
                                    weaponFullDef.weapCompleteDef.aiVsPlayerAccuracyGraphKnotCount,
+                                   memory,
                                    context))
             {
                 return false;
@@ -451,9 +534,10 @@ namespace weapon
             return AssetCreationResult::Failure();
         }
 
-        CalculateWeaponFields(*weaponFullDef, m_memory);
+        CalculateWeaponFields(*weaponFullDef, infoString, m_memory);
 
         LoadAccuracyGraphs(*weaponFullDef, m_memory, m_search_path, context);
+        ShareReusableArrays(*weaponFullDef, infoString, context);
 
         return AssetCreationResult::Success(context.AddAsset(std::move(registration)));
     }

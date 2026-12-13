@@ -8,6 +8,7 @@
 #include "Weapon/AccuracyGraphWriter.h"
 #include "Weapon/WeaponCommon.h"
 
+#include <map>
 #include <cassert>
 #include <cstring>
 #include <sstream>
@@ -405,6 +406,25 @@ namespace
             }
         }
     }
+
+    void SetSharedWeaponDef(InfoString& infoString, const AssetDumpingContext& context, const XAssetInfo<WeaponCompleteDef>& asset)
+    {
+        const auto* weapDef = asset.Asset()->weapDef;
+        if (!weapDef)
+            return;
+
+        for (const auto* other : context.m_zone.m_pools.PoolAssets<AssetWeapon>())
+        {
+            if (other == &asset)
+                return;
+
+            if (other->Asset()->weapDef == weapDef)
+            {
+                infoString.SetValueForKey("sharedWeaponDef", other->m_name);
+                return;
+            }
+        }
+    }
 } // namespace
 
 namespace weapon
@@ -414,7 +434,8 @@ namespace weapon
         // Only dump raw when no gdt available
         if (context.m_gdt)
         {
-            const auto infoString = CreateInfoString(asset);
+            auto infoString = CreateInfoString(asset);
+            SetSharedWeaponDef(infoString, context, asset);
             GdtEntry gdtEntry(asset.m_name, GDF_FILENAME_WEAPON);
             infoString.ToGdtProperties(INFO_STRING_PREFIX_WEAPON, gdtEntry);
             context.m_gdt->WriteEntry(gdtEntry);
@@ -427,7 +448,8 @@ namespace weapon
                 return;
 
             auto& stream = *assetFile;
-            const auto infoString = CreateInfoString(asset);
+            auto infoString = CreateInfoString(asset);
+            SetSharedWeaponDef(infoString, context, asset);
             const auto stringValue = infoString.ToString(INFO_STRING_PREFIX_WEAPON);
             stream.write(stringValue.c_str(), stringValue.size());
         }

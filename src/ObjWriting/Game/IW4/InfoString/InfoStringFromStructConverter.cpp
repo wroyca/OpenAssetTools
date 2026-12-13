@@ -1,8 +1,43 @@
 #include "InfoStringFromStructConverter.h"
 
 #include <cassert>
+#include <cmath>
+#include <cstdlib>
+#include <format>
+#include <limits>
 
 using namespace IW4;
+
+namespace
+{
+    std::string MphString(const float inchesPerSec)
+    {
+        const auto matches = [inchesPerSec](const std::string& value)
+        {
+            return std::strtof(value.c_str(), nullptr) * 17.6f == inchesPerSec;
+        };
+
+        const auto quotient = inchesPerSec / 17.6f;
+        if (auto value = std::to_string(quotient); matches(value))
+            return value;
+
+        auto below = quotient;
+        auto above = quotient;
+        for (auto step = 0; step < 64; step++)
+        {
+            for (const auto candidate : {above, below})
+            {
+                if (auto value = std::format("{}", candidate); matches(value))
+                    return value;
+            }
+
+            below = std::nextafter(below, -std::numeric_limits<float>::infinity());
+            above = std::nextafter(above, std::numeric_limits<float>::infinity());
+        }
+
+        return std::to_string(quotient);
+    }
+} // namespace
 
 void InfoStringFromStructConverter::FillFromBaseField(const cspField_t& field)
 {
@@ -43,7 +78,7 @@ void InfoStringFromStructConverter::FillFromBaseField(const cspField_t& field)
     case CSPFT_MPH_TO_INCHES_PER_SEC:
     {
         const auto* num = reinterpret_cast<float*>(reinterpret_cast<uintptr_t>(m_structure) + field.iOffset);
-        m_info_string.SetValueForKey(std::string(field.szName), std::to_string(*num / 17.6f));
+        m_info_string.SetValueForKey(std::string(field.szName), MphString(*num));
         break;
     }
 
