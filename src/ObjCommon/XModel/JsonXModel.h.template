@@ -41,7 +41,13 @@ namespace GAME
         float distance;
 #if defined(FEATURE_IW3)
         std::optional<std::string> sharedSurfs;
-
+#endif
+#if defined(FEATURE_IW4)
+        std::optional<std::string> surfs;
+        std::optional<std::array<int, 3>> smc;
+        std::optional<std::vector<unsigned>> deformedSurfs;
+#endif
+#if defined(FEATURE_IW3) || defined(FEATURE_IW4)
         std::optional<std::vector<int>> tileModes;
 #endif
     };
@@ -51,7 +57,16 @@ namespace GAME
                                    distance
 #if defined(FEATURE_IW3)
                                    ,
-                                   sharedSurfs,
+                                   sharedSurfs
+#endif
+#if defined(FEATURE_IW4)
+                                   ,
+                                   surfs,
+                                   smc,
+                                   deformedSurfs
+#endif
+#if defined(FEATURE_IW3) || defined(FEATURE_IW4)
+                                   ,
                                    tileModes
 #endif
     );
@@ -155,6 +170,31 @@ namespace GAME
     NLOHMANN_DEFINE_TYPE_EXTENSION(JsonXModelPhysGeoms, geoms, centerOfMass, momentsOfInertia, productsOfInertia);
 #endif
 
+#if defined(FEATURE_IW4)
+    class JsonXModelCollTri
+    {
+    public:
+        std::array<float, 4> plane;
+        std::array<float, 4> svec;
+        std::array<float, 4> tvec;
+    };
+
+    NLOHMANN_DEFINE_TYPE_EXTENSION(JsonXModelCollTri, plane, svec, tvec);
+
+    class JsonXModelCollSurf
+    {
+    public:
+        std::vector<JsonXModelCollTri> tris;
+        std::array<float, 3> midPoint;
+        std::array<float, 3> halfSize;
+        int boneIdx;
+        int contents;
+        int surfFlags;
+    };
+
+    NLOHMANN_DEFINE_TYPE_EXTENSION(JsonXModelCollSurf, tris, midPoint, halfSize, boneIdx, contents, surfFlags);
+#endif
+
 #if defined(FEATURE_IW3)
     class JsonXModelBoneBounds
     {
@@ -164,6 +204,38 @@ namespace GAME
     };
 
     NLOHMANN_DEFINE_TYPE_EXTENSION(JsonXModelBoneBounds, mins, maxs);
+#endif
+
+#if defined(FEATURE_IW4)
+    class JsonXModelBoneInfo
+    {
+    public:
+        std::array<float, 3> midPoint;
+        std::array<float, 3> halfSize;
+        float radiusSquared;
+    };
+
+    NLOHMANN_DEFINE_TYPE_EXTENSION(JsonXModelBoneInfo, midPoint, halfSize, radiusSquared);
+
+    class JsonXModelBounds
+    {
+    public:
+        std::array<float, 3> midPoint;
+        std::array<float, 3> halfSize;
+    };
+
+    NLOHMANN_DEFINE_TYPE_EXTENSION(JsonXModelBounds, midPoint, halfSize);
+
+    class JsonXModelBaseMat
+    {
+    public:
+        unsigned bone;
+        std::array<float, 4> quat;
+        std::array<float, 3> trans;
+        float transWeight;
+    };
+
+    NLOHMANN_DEFINE_TYPE_EXTENSION(JsonXModelBaseMat, bone, quat, trans, transWeight);
 #endif
 
     class JsonXModel
@@ -182,6 +254,19 @@ namespace GAME
         std::optional<std::vector<JsonXModelBoneBounds>> boneBounds;
         std::optional<std::vector<unsigned>> partClassification;
         std::optional<std::vector<unsigned>> staleCollisionTrees;
+#endif
+#if defined(FEATURE_IW4)
+        std::optional<std::string> sharedParts;
+        std::optional<std::vector<unsigned>> partClassification;
+        std::optional<std::vector<JsonXModelCollSurf>> collSurfs;
+        std::optional<float> scale;
+        std::optional<float> radius;
+        std::optional<JsonXModelBounds> bounds;
+        std::optional<int> lodRampType;
+        std::optional<int> memUsage;
+        std::optional<std::vector<unsigned>> collisionTreeSurfs;
+        std::optional<std::vector<JsonXModelBoneInfo>> boneInfo;
+        std::optional<std::vector<JsonXModelBaseMat>> baseMats;
 #endif
 #if defined(FEATURE_IW4) || defined(FEATURE_IW5)
         std::optional<std::string> physCollmap;
@@ -210,6 +295,19 @@ namespace GAME
         boneBounds,
         partClassification,
         staleCollisionTrees,
+#endif
+#if defined(FEATURE_IW4)
+        sharedParts,
+        partClassification,
+        collSurfs,
+        scale,
+        radius,
+        bounds,
+        lodRampType,
+        memUsage,
+        collisionTreeSurfs,
+        boneInfo,
+        baseMats,
 #endif
 #if defined(FEATURE_IW4) || defined(FEATURE_IW5)
         physCollmap,

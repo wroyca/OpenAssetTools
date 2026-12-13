@@ -44,6 +44,10 @@
 #if defined(FEATURE_IW3)
 #include "Game/IW3/XModel/XModelSharingZoneStateIW3.h"
 #endif
+#if defined(FEATURE_IW4)
+#include "Game/IW4/XModel/XModelBaseMatIW4.h"
+#include "Game/IW4/XModel/XModelSharingZoneStateIW4.h"
+#endif
 #include "Utils/DistinctMapper.h"
 #include "Utils/QuatInt16.h"
 #include "XModel/CollisionTreeCreator.h"
@@ -56,6 +60,7 @@
 #include "XModel/XModelWriter.h"
 
 #include <algorithm>
+#include <bit>
 #include <array>
 #include <cassert>
 #include <format>
@@ -376,7 +381,7 @@ namespace
                && ObjWriting::Configuration.ModelOutputFormat != ModelOutputFormat_e::XMODEL_BIN;
     }
     
-#if defined(FEATURE_IW3)
+#if defined(FEATURE_IW3) || defined(FEATURE_IW4)
     template<typename T> std::array<std::array<int, 3>, 2> ToIntArrays(const T (&values)[2][3])
     {
         std::array<std::array<int, 3>, 2> result{};
@@ -432,7 +437,8 @@ namespace
 
         for (auto axis = 0; axis < 3; axis++)
         {
-            if (built.trans[axis] != tree.trans.v[axis] || built.scale[axis] != tree.scale.v[axis])
+            if (std::bit_cast<uint32_t>(built.trans[axis]) != std::bit_cast<uint32_t>(tree.trans.v[axis])
+                || std::bit_cast<uint32_t>(built.scale[axis]) != std::bit_cast<uint32_t>(tree.scale.v[axis]))
                 return false;
         }
 
@@ -474,6 +480,9 @@ namespace
 
         return true;
     }
+
+#endif
+#if defined(FEATURE_IW3)
 
     JsonXModelPhysBrush CreateJsonPhysBrush(const BrushWrapper& brush)
     {
@@ -542,6 +551,60 @@ namespace
     }
 #endif
 
+#if defined(FEATURE_IW4)
+    template<typename T> void AppendResidueValue(std::vector<char>& residue, const T& value)
+    {
+        const auto* bytes = reinterpret_cast<const char*>(&value);
+        residue.insert(residue.end(), bytes, bytes + sizeof(T));
+    }
+
+    void DumpCollisionTreeResidue(const AssetDumpingContext& context, const XModel& model)
+    {
+        std::vector<char> residue;
+        auto surfIndex = 0u;
+        for (auto lodNumber = 0u; lodNumber < model.numLods; lodNumber++)
+        {
+            const auto* modelSurfs = model.lodInfo[lodNumber].modelSurfs;
+            for (auto surfOffset = 0u; modelSurfs && modelSurfs->surfs && surfOffset < modelSurfs->numsurfs; surfOffset++, surfIndex++)
+            {
+                const auto& surface = modelSurfs->surfs[surfOffset];
+                if (!surface.vertList || !surface.verts0 || !surface.triIndices)
+                    continue;
+
+                for (auto vertListIndex = 0u; vertListIndex < surface.vertListCount; vertListIndex++)
+                {
+                    const auto& vertList = surface.vertList[vertListIndex];
+                    const auto* tree = vertList.collisionTree;
+                    if (!tree)
+                        continue;
+
+                    const RigidVertListAccessor accessor(surface, vertList);
+                    auto staleCoplanar = false;
+                    if (SameCollisionTree(*xmodel::CreateCollisionTree(accessor, staleCoplanar), *tree))
+                        continue;
+
+                    AppendResidueValue(residue, static_cast<uint32_t>(surfIndex));
+                    AppendResidueValue(residue, static_cast<uint32_t>(vertListIndex));
+                    AppendResidueValue(residue, tree->trans);
+                    AppendResidueValue(residue, tree->scale);
+                    AppendResidueValue(residue, static_cast<uint32_t>(tree->nodeCount));
+                    for (auto nodeIndex = 0u; tree->nodes && nodeIndex < tree->nodeCount; nodeIndex++)
+                        AppendResidueValue(residue, tree->nodes[nodeIndex]);
+                    AppendResidueValue(residue, static_cast<uint32_t>(tree->leafCount));
+                    for (auto leafIndex = 0u; tree->leafs && leafIndex < tree->leafCount; leafIndex++)
+                        AppendResidueValue(residue, tree->leafs[leafIndex]);
+                }
+            }
+        }
+
+        if (residue.empty())
+            return;
+
+        if (const auto file = context.OpenAssetFile(std::format("xmodel/{}.residue", model.name)))
+            file->write(residue.data(), static_cast<std::streamsize>(residue.size()));
+    }
+#endif
+
     void CreateJsonXModel(AssetDumpingContext& context, JsonXModel& jXModel, const XModel& model)
     {
 #if defined(FEATURE_IW3)
@@ -550,6 +613,13 @@ namespace
             jXModel.sharedParts = partsLoader->name;
 
         jXModel.radius = model.radius;
+#endif
+#if defined(FEATURE_IW4)
+        if (const auto* partsLoader = context.GetZoneAssetDumperState<XModelSharingZoneState>()->GetPartsLoader(&model))
+            jXModel.sharedParts = partsLoader->name;
+
+        if (model.partClassification && model.numBones > 0)
+            jXModel.partClassification = std::vector<unsigned>(model.partClassification, model.partClassification + model.numBones);
 #endif
 
         if (model.collLod >= 0)
@@ -581,6 +651,33 @@ namespace
                 tileModes.emplace_back(model.surfs[lodInfo.surfIndex + surfOffset].tileMode);
             if (std::ranges::any_of(tileModes, [](const int tileMode) { return tileMode != 0; }))
                 lod.tileModes = std::move(tileModes);
+#endif
+#if defined(FEATURE_IW4)
+            if (const auto* modelSurfs = model.lodInfo[lodNumber].modelSurfs; modelSurfs && modelSurfs->name
+                && std::string(modelSurfs->name) != std::format("{}_lod{}", model.name, lodNumber))
+                lod.surfs = modelSurfs->name;
+
+            if (const auto& lodInfo = model.lodInfo[lodNumber]; lodInfo.smcBaseIndexPlusOne || lodInfo.smcSubIndexMask || lodInfo.smcBucket)
+                lod.smc = std::array{static_cast<int>(lodInfo.smcBaseIndexPlusOne), static_cast<int>(lodInfo.smcSubIndexMask), static_cast<int>(lodInfo.smcBucket)};
+
+            if (const auto* modelSurfs = model.lodInfo[lodNumber].modelSurfs; modelSurfs && modelSurfs->surfs)
+            {
+                std::vector<unsigned> deformedSurfs;
+                for (auto surfOffset = 0u; surfOffset < modelSurfs->numsurfs; surfOffset++)
+                {
+                    const auto& surface = modelSurfs->surfs[surfOffset];
+                    if (surface.deformed && surface.vertInfo.vertCount[1] == 0 && surface.vertInfo.vertCount[2] == 0 && surface.vertInfo.vertCount[3] == 0)
+                        deformedSurfs.emplace_back(surfOffset);
+                }
+                if (!deformedSurfs.empty())
+                    lod.deformedSurfs = std::move(deformedSurfs);
+
+                std::vector<int> tileModes;
+                for (auto surfOffset = 0u; surfOffset < modelSurfs->numsurfs; surfOffset++)
+                    tileModes.emplace_back(modelSurfs->surfs[surfOffset].tileMode);
+                if (std::ranges::any_of(tileModes, [](const int tileMode) { return tileMode != 0; }))
+                    lod.tileModes = std::move(tileModes);
+            }
 #endif
 
             jXModel.lods.emplace_back(std::move(lod));
@@ -656,6 +753,35 @@ namespace
             jXModel.physGeoms = CreateJsonPhysGeoms(*model.physGeoms);
 #endif
 
+#if defined(FEATURE_IW4)
+        if (model.collSurfs && model.numCollSurfs > 0)
+        {
+            auto& collSurfs = jXModel.collSurfs.emplace();
+            for (const auto& surf : std::span(model.collSurfs, static_cast<size_t>(model.numCollSurfs)))
+            {
+                JsonXModelCollSurf jSurf;
+                if (surf.collTris)
+                {
+                    for (const auto& tri : std::span(surf.collTris, static_cast<size_t>(std::max(surf.numCollTris, 0))))
+                    {
+                        jSurf.tris.emplace_back(JsonXModelCollTri{
+                            .plane = std::to_array(tri.plane),
+                            .svec = std::to_array(tri.svec),
+                            .tvec = std::to_array(tri.tvec),
+                        });
+                    }
+                }
+
+                jSurf.midPoint = std::to_array(surf.bounds.midPoint.v);
+                jSurf.halfSize = std::to_array(surf.bounds.halfSize.v);
+                jSurf.boneIdx = surf.boneIdx;
+                jSurf.contents = surf.contents;
+                jSurf.surfFlags = surf.surfFlags;
+                collSurfs.emplace_back(std::move(jSurf));
+            }
+        }
+#endif
+
 #if defined(FEATURE_IW4) || defined(FEATURE_IW5)
         if (model.physCollmap && model.physCollmap->name)
             jXModel.physCollmap = AssetName(model.physCollmap->name);
@@ -667,6 +793,101 @@ namespace
 #endif
 
         jXModel.flags = model.flags;
+#if defined(FEATURE_IW4)
+        if (model.scale != 1.0f)
+            jXModel.scale = model.scale;
+
+        jXModel.radius = model.radius;
+        jXModel.bounds = JsonXModelBounds{
+            .midPoint = {model.bounds.midPoint.x, model.bounds.midPoint.y, model.bounds.midPoint.z},
+            .halfSize = {model.bounds.halfSize.x, model.bounds.halfSize.y, model.bounds.halfSize.z},
+        };
+
+        auto lodRampDerivable = true;
+        auto anyDeformed = false;
+        for (auto lodNumber = 0u; lodNumber < model.numLods; lodNumber++)
+        {
+            const auto* modelSurfs = model.lodInfo[lodNumber].modelSurfs;
+            if (!modelSurfs || !modelSurfs->surfs)
+            {
+                lodRampDerivable = false;
+                continue;
+            }
+
+            for (auto surfOffset = 0u; surfOffset < modelSurfs->numsurfs; surfOffset++)
+                anyDeformed = anyDeformed || modelSurfs->surfs[surfOffset].deformed;
+        }
+        if (!lodRampDerivable || (anyDeformed ? 1 : 0) != model.lodRampType)
+            jXModel.lodRampType = model.lodRampType;
+        jXModel.memUsage = model.memUsage;
+
+        std::vector<unsigned> collisionTreeSurfs;
+        auto surfCount = 0u;
+        for (auto lodNumber = 0u; lodNumber < model.numLods; lodNumber++)
+        {
+            const auto* modelSurfs = model.lodInfo[lodNumber].modelSurfs;
+            for (auto surfOffset = 0u; modelSurfs && surfOffset < modelSurfs->numsurfs; surfOffset++, surfCount++)
+            {
+                const auto& surface = modelSurfs->surfs[surfOffset];
+                if (surface.vertList && surface.vertListCount > 0 && surface.vertList[0].collisionTree)
+                    collisionTreeSurfs.emplace_back(surfCount);
+            }
+        }
+
+        if (collisionTreeSurfs.size() != surfCount)
+            jXModel.collisionTreeSurfs = std::move(collisionTreeSurfs);
+
+        DumpCollisionTreeResidue(context, model);
+
+        if (model.boneInfo && model.numBones > 0)
+        {
+            std::vector<JsonXModelBoneInfo> boneInfo(model.numBones);
+            for (auto boneIndex = 0u; boneIndex < static_cast<unsigned>(model.numBones); boneIndex++)
+            {
+                const auto& info = model.boneInfo[boneIndex];
+                for (auto axis = 0uz; axis < 3uz; axis++)
+                {
+                    boneInfo[boneIndex].midPoint[axis] = info.bounds.midPoint.v[axis];
+                    boneInfo[boneIndex].halfSize[axis] = info.bounds.halfSize.v[axis];
+                }
+
+                boneInfo[boneIndex].radiusSquared = info.radiusSquared;
+            }
+
+            jXModel.boneInfo = std::move(boneInfo);
+        }
+
+        if (model.baseMat && model.numBones > 0)
+        {
+            std::vector<JsonXModelBaseMat> baseMats;
+            for (auto boneIndex = 0u; boneIndex < static_cast<unsigned>(model.numBones); boneIndex++)
+            {
+                DObjAnimMat expected;
+                if (boneIndex < model.numRootBones || !model.parentList || !model.quats || !model.trans)
+                    expected = xmodel_base_mat::LinkerRootBaseMat();
+                else
+                {
+                    const auto nonRootIndex = boneIndex - model.numRootBones;
+                    const float trans[3]{model.trans[nonRootIndex * 3u], model.trans[nonRootIndex * 3u + 1u], model.trans[nonRootIndex * 3u + 2u]};
+                    expected = xmodel_base_mat::LinkerBoneBaseMat(model.baseMat[boneIndex - model.parentList[nonRootIndex]], model.quats[nonRootIndex], trans);
+                }
+
+                const auto& baseMat = model.baseMat[boneIndex];
+                if (std::memcmp(&expected, &baseMat, sizeof(DObjAnimMat)) == 0)
+                    continue;
+
+                baseMats.emplace_back(JsonXModelBaseMat{
+                    .bone = boneIndex,
+                    .quat = std::to_array(baseMat.quat.v),
+                    .trans = std::to_array(baseMat.trans.v),
+                    .transWeight = baseMat.transWeight,
+                });
+            }
+
+            if (!baseMats.empty())
+                jXModel.baseMats = std::move(baseMats);
+        }
+#endif
 
 #ifdef FEATURE_T6
         jXModel.lightingOriginOffset.x = model.lightingOriginOffset.x;
