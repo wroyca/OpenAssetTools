@@ -4,6 +4,7 @@
 #include "Pool/GlobalAssetPool.h"
 
 #include <algorithm>
+#include <cctype>
 #include <format>
 #include <limits>
 #include <map>
@@ -99,14 +100,33 @@ void ZoneDefWriter::WriteContent(ZoneDefinitionOutputStream& stream, const Zone&
 {
     const auto* game = IGame::GetGameById(zone.m_game_id);
 
-    // Localized strings are all collected in one string file. So only add this to the zone file.
-    auto localizePoolAssets = zone.m_pools.PoolAssets<AssetLocalize>();
-    if (localizePoolAssets.begin() != localizePoolAssets.end())
-        stream.WriteEntry(*game->GetAssetTypeName(ASSET_TYPE_LOCALIZE_ENTRY), zone.m_name);
+    const auto localizeFileOfKey = [](const std::string& key)
+    {
+        auto fileName = key.substr(0, key.find('_'));
+        std::ranges::transform(fileName,
+                               fileName.begin(),
+                               [](const char c)
+                               {
+                                   return static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                               });
+        return fileName;
+    };
 
-    // References to assets of other zones that the zone doesn't list are
-    // in an asset list of their own, for the linker to know them as such
-    // without listing them either.
+    const auto localizeListed = std::ranges::any_of(zone.m_asset_list,
+                                                    [](const XAssetInfoGeneric* asset)
+                                                    {
+                                                        return asset->m_type == ASSET_TYPE_LOCALIZE_ENTRY;
+                                                    });
+    std::unordered_set<std::string> localizeFilesWritten;
+    if (!localizeListed)
+    {
+        for (const auto* localizeEntry : zone.m_pools.PoolAssets<AssetLocalize>())
+        {
+            if (auto fileName = localizeFileOfKey(localizeEntry->m_name); localizeFilesWritten.emplace(fileName).second)
+                stream.WriteEntry(*game->GetAssetTypeName(ASSET_TYPE_LOCALIZE_ENTRY), fileName);
+        }
+    }
+
     if (!zone.UnlistedReferences().empty())
         stream.WriteEntry("ignore", zone.UnlistedReferencesName());
 
@@ -144,3 +164,5 @@ void ZoneDefWriter::WriteContent(ZoneDefinitionOutputStream& stream, const Zone&
         }
     }
 }
+            if (auto fileName = localizeFileOfKey(asset->m_name); localizeFilesWritten.emplace(fileName).second)
+                stream.WriteEntry(*game->GetAssetTypeName(ASSET_TYPE_LOCALIZE_ENTRY), fileName);

@@ -17,7 +17,11 @@ namespace
 
         AssetCreationResult CreateAsset(const std::string& assetName, AssetCreationContext& context) override
         {
-            return CreateLocalizeAsset(assetName, context);
+            auto result = CreateLocalizeAsset(assetName, context);
+            if (!result.HasTakenAction())
+                result = CreateLocalizeEntryAsset(assetName, context);
+
+            return result;
         }
 
     protected:

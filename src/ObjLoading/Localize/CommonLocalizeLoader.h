@@ -16,6 +16,8 @@ public:
 
     AssetCreationResult CreateLocalizeAsset(const std::string& assetName, AssetCreationContext& context);
 
+    AssetCreationResult CreateLocalizeEntryAsset(const std::string& key, AssetCreationContext& context);
+
 protected:
     virtual AssetCreationResult CreateAssetFromCommonAsset(const CommonLocalizeEntry& localizeEntry, AssetCreationContext& context) = 0;
 
@@ -28,4 +30,5 @@ private:
     Zone& m_zone;
 
     std::unordered_set<std::string> m_keys;
+    std::unordered_set<std::string> m_prefix_files;
 };
