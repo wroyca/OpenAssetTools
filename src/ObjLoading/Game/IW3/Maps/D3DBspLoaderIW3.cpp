@@ -1504,7 +1504,7 @@ namespace
         std::vector<const EntityBlock*> result;
         for (const auto& block : blocks)
         {
-            if (IsDynModel(block))
+            if (IsDynModel(block) || block.classname == "dyn_brushmodel")
                 result.emplace_back(&block);
         }
 
@@ -1521,7 +1521,7 @@ namespace
             DynModelDependency dependency{};
 
             const auto modelName = EntityField(*block, "model");
-            if (!modelName.empty())
+            if (!modelName.empty() && !modelName.starts_with('*'))
                 dependency.model = context.LoadDependency<AssetXModel>(std::string(modelName));
 
             const auto destroyFxName = EntityField(*block, "destroyEfx");
@@ -1681,6 +1681,81 @@ namespace
             std::copy(origin.begin(), origin.end(), dynEnt.pose.origin);
             AxisToQuat(axis, dynEnt.pose.quat);
 
+            if (const auto quat = ParseFloats<4>(EntityField(*entry.block, "quat")))
+                std::copy(quat->begin(), quat->end(), dynEnt.pose.quat);
+
+            PopulateDynModelMass(*entry.block, dynEnt);
+        }
+    }
+
+    [[nodiscard]] uint16_t DynBrushModelIndex(const std::string_view value)
+    {
+        if (!value.starts_with('*'))
+            return 0u;
+
+        return static_cast<uint16_t>(std::strtol(std::string(value.substr(1)).c_str(), nullptr, 10));
+    }
+
+    void PopulateDynBrushEntities(clipMap_t& clipMap,
+                                  const std::vector<const EntityBlock*>& dynBlocks,
+                                  const std::vector<DynModelDependency>& dynDependencies,
+                                  AssetCreationContext& context,
+                                  MemoryManager& memory)
+    {
+        struct DynBrushBuildEntry
+        {
+            const EntityBlock* block;
+            uint16_t brushModel;
+            const DynModelDependency* dependency;
+        };
+
+        std::vector<DynBrushBuildEntry> entries;
+        for (auto i = 0uz; i < dynBlocks.size() && i < dynDependencies.size(); i++)
+        {
+            const auto& block = *dynBlocks[i];
+            if (block.classname != "dyn_brushmodel")
+                continue;
+
+            const auto brushModel = DynBrushModelIndex(EntityField(block, "model"));
+            if (brushModel == 0u || brushModel >= clipMap.numSubModels || DynEntityTypeFromString(EntityField(block, "type")) == DYNENT_TYPE_INVALID)
+                continue;
+
+            entries.emplace_back(&block, brushModel, &dynDependencies[i]);
+        }
+
+        if (entries.empty())
+            return;
+
+        std::ranges::stable_sort(entries, {}, &DynBrushBuildEntry::brushModel);
+
+        const auto count = std::min(entries.size(), static_cast<size_t>(std::numeric_limits<uint16_t>::max()));
+        clipMap.dynEntCount[1] = static_cast<uint16_t>(count);
+        clipMap.dynEntDefList[1] = AllocZeroed<DynEntityDef>(memory, count);
+        clipMap.dynEntPoseList[1] = AllocZeroed<DynEntityPose>(memory, count);
+        clipMap.dynEntClientList[1] = AllocZeroed<DynEntityClient>(memory, count);
+        clipMap.dynEntCollList[1] = AllocZeroed<DynEntityColl>(memory, count);
+
+        for (auto dynEntIndex = 0uz; dynEntIndex < count; dynEntIndex++)
+        {
+            const auto& entry = entries[dynEntIndex];
+            auto& dynEnt = clipMap.dynEntDefList[1][dynEntIndex];
+            const auto origin = ParseFloat3(EntityField(*entry.block, "origin")).value_or(std::array<float, 3>{});
+            const auto angles = ParseFloat3(EntityField(*entry.block, "angles")).value_or(std::array<float, 3>{});
+            float axis[3][3]{};
+            AnglesToAxis(angles, axis);
+
+            dynEnt.type = DynEntityTypeFromString(EntityField(*entry.block, "type"));
+            dynEnt.brushModel = entry.brushModel;
+            dynEnt.physicsBrushModel = DynBrushModelIndex(EntityField(*entry.block, "physicsmodel"));
+            dynEnt.destroyFx = entry.dependency->destroyFx ? entry.dependency->destroyFx->Asset() : nullptr;
+            dynEnt.physPreset = ResolveDynModelPhysPreset(*entry.dependency, context);
+            dynEnt.health = ParseInt(EntityField(*entry.block, "health"));
+
+            const auto& leaf = clipMap.cmodels[entry.brushModel].leaf;
+            dynEnt.contents = leaf.brushContents | leaf.terrainContents;
+
+            std::copy(origin.begin(), origin.end(), dynEnt.pose.origin);
+            AxisToQuat(axis, dynEnt.pose.quat);
             if (const auto quat = ParseFloats<4>(EntityField(*entry.block, "quat")))
                 std::copy(quat->begin(), quat->end(), dynEnt.pose.quat);
 
@@ -2356,7 +2431,7 @@ namespace
         return {};
     }
 
-    [[nodiscard]] BspLoadResult PopulateClipMap(clipMap_t& clipMap, const IW3::d3dbsp::File& bsp, MemoryManager& memory)
+    [[nodiscard]] BspLoadResult PopulateClipMap(clipMap_t& clipMap, const IW3::d3dbsp::File& bsp, const bool withVisibility, MemoryManager& memory)
     {
         if (auto result = PopulateClipMapMaterials(clipMap, bsp, memory); !result)
             return result;
@@ -2374,8 +2449,13 @@ namespace
             return result;
         if (auto result = PopulateClipMapModels(clipMap, bsp, memory); !result)
             return result;
-        if (auto result = PopulateClipMapVisibility(clipMap, bsp, memory); !result)
-            return result;
+        if (withVisibility)
+        {
+            if (auto result = PopulateClipMapVisibility(clipMap, bsp, memory); !result)
+                return result;
+        }
+        else
+            clipMap.numClusters = 0;
 
         return PopulateClipMapLeafSurfaces(clipMap, bsp, memory);
     }
@@ -3840,6 +3920,29 @@ namespace
         return {};
     }
 
+    [[nodiscard]] std::unordered_map<size_t, std::vector<char>> LoadUncorrectedReflectionProbes(ISearchPath& searchPath, const std::string& bspName)
+    {
+        std::unordered_map<size_t, std::vector<char>> probes;
+
+        const auto file = searchPath.Open(std::format("{}.probes", bspName));
+        if (!file.IsOpen())
+            return probes;
+
+        while (true)
+        {
+            uint32_t probeIndex;
+            std::vector<char> pixels(REFLECTION_PROBE_RAW_DATA_SIZE);
+            file.m_stream->read(reinterpret_cast<char*>(&probeIndex), sizeof(probeIndex));
+            file.m_stream->read(pixels.data(), static_cast<std::streamsize>(pixels.size()));
+            if (!*file.m_stream)
+                break;
+
+            probes.insert_or_assign(probeIndex, std::move(pixels));
+        }
+
+        return probes;
+    }
+
     [[nodiscard]] BspLoadResult PopulateWorldReflectionProbes(GfxWorld& world,
                                                               const IW3::d3dbsp::File& bsp,
                                                               ISearchPath& searchPath,
@@ -3847,9 +3950,8 @@ namespace
                                                               AssetRegistration<AssetGfxWorld>& registration,
                                                               MemoryManager& memory)
     {
-        // The default probe has no name, so it gets the "default" row.
-        //
         const auto corrections = LoadReflectionProbeColorCorrections(searchPath);
+        const auto uncorrectedProbes = LoadUncorrectedReflectionProbes(searchPath, world.name ? world.name : "");
         const std::array<std::byte, REFLECTION_PROBE_NAME_SIZE> noName{};
         const auto& defaultCorrection = FindReflectionProbeColorCorrection(corrections, noName.data());
 
@@ -3898,8 +4000,13 @@ namespace
                                                static_cast<char>(image::iwi6::IMG_FLAG_CUBEMAP),
                                                nullptr,
                                                REFLECTION_PROBE_RAW_DATA_SIZE);
-            const auto& correction = FindReflectionProbeColorCorrection(corrections, record + sizeof(float) * 3uz);
-            CopyTransformedReflectionProbePixels(image->texture.loadDef->data, record + sizeof(float) * 3uz + REFLECTION_PROBE_NAME_SIZE, correction);
+            if (const auto uncorrected = uncorrectedProbes.find(probeIndex); uncorrected != uncorrectedProbes.end())
+                std::memcpy(image->texture.loadDef->data, uncorrected->second.data(), REFLECTION_PROBE_RAW_DATA_SIZE);
+            else
+            {
+                const auto& correction = FindReflectionProbeColorCorrection(corrections, record + sizeof(float) * 3uz);
+                CopyTransformedReflectionProbePixels(image->texture.loadDef->data, record + sizeof(float) * 3uz + REFLECTION_PROBE_NAME_SIZE, correction);
+            }
 
             auto* imageInfo = AddGeneratedImage(context, registration, imageName, image);
             if (!imageInfo)
@@ -4098,12 +4205,11 @@ namespace
         }
 
         const auto* colors = bsp.GetLump(LUMP_LIGHTGRID_COLORS);
-        if (colors)
         {
-            if (colors->data.size() % RAW_LIGHTGRID_COLOR_SIZE != 0uz || !FitsUnsigned(RecordCount(*colors, RAW_LIGHTGRID_COLOR_SIZE) + 1uz))
+            if (colors && (colors->data.size() % RAW_LIGHTGRID_COLOR_SIZE != 0uz || !FitsUnsigned(RecordCount(*colors, RAW_LIGHTGRID_COLOR_SIZE) + 1uz)))
                 return std::unexpected("lightgrid color lump has funny size");
 
-            const auto rawColorCount = RecordCount(*colors, RAW_LIGHTGRID_COLOR_SIZE);
+            const auto rawColorCount = colors ? RecordCount(*colors, RAW_LIGHTGRID_COLOR_SIZE) : 0uz;
             // The stock linker appends a runtime fallback color set that is not
             // present in the raw BSP. Keep the raw colors first so dumping can
             // drop the synthesized final entry again.
@@ -7684,11 +7790,10 @@ namespace
         auto* clipMap = AllocZeroed<clipMap_t>(memory);
         clipMap->name = memory.Dup(assetName.c_str());
 
-        // The game marks the clip map in use when it loads it, which the
-        // linker leaves to it.
         clipMap->isInUse = 0;
 
-        if (auto result = PopulateClipMap(*clipMap, bsp, memory); !result)
+        const auto multiplayer = assetName.starts_with("maps/mp/");
+        if (auto result = PopulateClipMap(*clipMap, bsp, multiplayer, memory); !result)
             return std::unexpected(result.error());
 
         std::vector<EntityBlock> entityBlocks;
@@ -7706,6 +7811,7 @@ namespace
         auto dynModelDependencies = LoadDynModelDependencies(dynModelBlocks, context);
         PopulateStaticModels(*clipMap, staticModelBlocks, staticModelDependencies, memory);
         PopulateDynModelEntities(*clipMap, dynModelBlocks, dynModelDependencies, context, memory);
+        PopulateDynBrushEntities(*clipMap, dynModelBlocks, dynModelDependencies, context, memory);
 
         return BuiltClipMap{
             .clipMap = clipMap,
@@ -7855,12 +7961,416 @@ namespace
         return pathVis;
     }
 
+    [[nodiscard]] std::vector<std::vector<std::pair<std::string, std::string>>> SpawnVarEntities(const std::vector<std::byte>& lump)
+    {
+        std::vector<std::vector<std::pair<std::string, std::string>>> entities;
+        const auto* text = reinterpret_cast<const char*>(lump.data());
+        const auto size = lump.size();
+
+        std::vector<std::string> tokens;
+        auto inEntity = false;
+        for (auto i = 0uz; i < size && text[i] != '\0'; i++)
+        {
+            const auto c = text[i];
+            if (c == '{' && !inEntity)
+            {
+                inEntity = true;
+                tokens.clear();
+            }
+            else if (c == '}' && inEntity)
+            {
+                inEntity = false;
+                auto& entity = entities.emplace_back();
+                for (auto token = 0uz; token + 1uz < tokens.size(); token += 2uz)
+                    entity.emplace_back(std::move(tokens[token]), std::move(tokens[token + 1uz]));
+            }
+            else if (c == '"' && inEntity)
+            {
+                const auto close = std::string_view(text + i + 1, size - i - 1).find('"');
+                if (close == std::string_view::npos)
+                    break;
+
+                tokens.emplace_back(text + i + 1, close);
+                i += close + 1uz;
+            }
+        }
+
+        return entities;
+    }
+
+    [[nodiscard]] std::string SpawnVarString(const std::string& value)
+    {
+        std::string result;
+        result.reserve(value.size());
+        for (auto i = 0uz; i < value.size(); i++)
+        {
+            if (value[i] == '\\' && i + 1uz < value.size())
+            {
+                i++;
+                result.push_back(value[i] == 'n' ? '\n' : '\\');
+            }
+            else
+                result.push_back(value[i]);
+        }
+
+        return result;
+    }
+
+    [[nodiscard]] float AngleNormalize360(const float angle)
+    {
+        const auto turns = static_cast<double>(static_cast<float>(static_cast<double>(angle) * 0.0027777778450399637));
+        const auto normalized = static_cast<float>((turns - std::floor(turns)) * 360.0);
+        const auto wrapped = static_cast<float>(static_cast<double>(normalized) - 360.0);
+        return wrapped < 0.0f ? normalized : wrapped;
+    }
+
+    constexpr std::pair<const char*, nodeType> PATH_NODE_CLASSES[]{
+        {"node_pathnode",            NODE_PATHNODE           },
+        {"node_cover_stand",         NODE_COVER_STAND        },
+        {"node_cover_crouch",        NODE_COVER_CROUCH       },
+        {"node_cover_crouch_window", NODE_COVER_CROUCH_WINDOW},
+        {"node_cover_prone",         NODE_COVER_PRONE        },
+        {"node_cover_right",         NODE_COVER_RIGHT        },
+        {"node_cover_left",          NODE_COVER_LEFT         },
+        {"node_cover_wide_right",    NODE_COVER_WIDE_RIGHT   },
+        {"node_cover_wide_left",     NODE_COVER_WIDE_LEFT    },
+        {"node_concealment_stand",   NODE_CONCEALMENT_STAND  },
+        {"node_concealment_crouch",  NODE_CONCEALMENT_CROUCH },
+        {"node_concealment_prone",   NODE_CONCEALMENT_PRONE  },
+        {"node_reacquire",           NODE_REACQUIRE          },
+        {"node_balcony",             NODE_BALCONY            },
+        {"node_scripted",            NODE_SCRIPTED           },
+        {"node_negotiation_begin",   NODE_NEGOTIATION_BEGIN  },
+        {"node_negotiation_end",     NODE_NEGOTIATION_END    },
+        {"node_turret",              NODE_TURRET             },
+        {"node_guard",               NODE_GUARD              },
+    };
+
+    constexpr uint16_t PATH_NODE_DISALLOWED_STANCES[NODE_NUMTYPES]{0u, 0u, 4u, 8u, 8u, 0x10u, 0u, 0u, 0u, 0u, 4u, 8u, 0x10u, 0u, 4u, 0u, 1u, 1u, 8u, 0u};
+
+    constexpr uint16_t PATH_NODE_NOT_CHAIN = 2u;
+    constexpr uint16_t PATH_NODE_STANCES = 0x1Cu;
+    constexpr uint16_t PATH_NODE_TURRET = 0x40u;
+    constexpr uint16_t PATH_NODE_ANGLE_VALID = 0x8000u;
+
+    void SpawnPathNode(pathnode_constant_t& node,
+                       const nodeType type,
+                       const std::vector<std::pair<std::string, std::string>>& entity,
+                       ZoneScriptStrings& scriptStrings,
+                       AssetRegistration<AssetGameWorldSp>& registration)
+    {
+        node.fAngle = -1.0f;
+        for (const auto& [key, value] : entity)
+        {
+            const auto is = [&key](const char* name)
+            {
+                return utils::StringEqualsIgnoreCase(key, name);
+            };
+            const auto scriptString = [&value, &scriptStrings, &registration](uint16_t& field)
+            {
+                const auto string = scriptStrings.AddOrGetScriptString(SpawnVarString(value));
+                registration.AddScriptString(string);
+                field = static_cast<uint16_t>(string);
+            };
+            const auto vector = [&value]()
+            {
+                std::array<float, 3> result{};
+                (void)std::sscanf(value.c_str(), "%f %f %f", &result[0], &result[1], &result[2]);
+                return result;
+            };
+
+            if (is("targetname"))
+                scriptString(node.targetname);
+            else if (is("target"))
+                scriptString(node.target);
+            else if (is("animscript"))
+                scriptString(node.animscript);
+            else if (is("script_noteworthy"))
+                scriptString(node.script_noteworthy);
+            else if (is("script_linkname"))
+                scriptString(node.script_linkName);
+            else if (is("origin"))
+            {
+                const auto origin = vector();
+                std::memcpy(node.vOrigin, origin.data(), sizeof(node.vOrigin));
+            }
+            else if (is("angles"))
+                node.fAngle = AngleNormalize360(vector()[1]);
+            else if (is("radius"))
+                node.fRadius = static_cast<float>(std::atof(value.c_str()));
+            else if (is("minusedistsq"))
+                node.minUseDistSq = static_cast<float>(std::atof(value.c_str()));
+            else if (is("spawnflags"))
+                node.spawnflags = static_cast<uint16_t>(std::atol(value.c_str()));
+        }
+
+        if (node.fAngle == -1.0f)
+            node.fAngle = 0.0f;
+        else
+            node.spawnflags |= PATH_NODE_ANGLE_VALID;
+
+        const auto radians = static_cast<long double>(static_cast<float>(static_cast<double>(node.fAngle) * 0.01745329238474369));
+        node.forward[0] = static_cast<float>(std::cos(radians));
+        node.forward[1] = static_cast<float>(std::sin(radians));
+
+        node.spawnflags &= static_cast<uint16_t>(~PATH_NODE_DISALLOWED_STANCES[type]);
+        if ((node.spawnflags & PATH_NODE_STANCES) == PATH_NODE_STANCES)
+            node.spawnflags &= static_cast<uint16_t>(~PATH_NODE_STANCES);
+
+        if (type == NODE_NEGOTIATION_BEGIN || type == NODE_NEGOTIATION_END)
+            node.spawnflags |= PATH_NODE_NOT_CHAIN;
+        else if (type == NODE_TURRET)
+            node.spawnflags |= PATH_NODE_TURRET;
+
+        node.type = type;
+    }
+
+    void InitPathChain(PathData& path, pathnode_t& node, const int16_t chainId, const int16_t depth)
+    {
+        node.constant.wChainId = chainId;
+        node.constant.wChainDepth = depth;
+        if (node.constant.target == 0u)
+            return;
+
+        for (auto nodeIndex = 0u; nodeIndex < path.nodeCount; nodeIndex++)
+        {
+            auto& other = path.nodes[nodeIndex];
+            if (other.constant.targetname != node.constant.target || (other.constant.spawnflags & PATH_NODE_NOT_CHAIN) != 0u || &other == &node)
+                continue;
+
+            InitPathChain(path, other, chainId, depth != 0 ? static_cast<int16_t>(depth + 1) : int16_t{0});
+        }
+    }
+
+    void InitPathChains(PathData& path, MemoryManager& memory)
+    {
+        const auto nodeCount = path.nodeCount;
+        for (auto nodeIndex = 0u; nodeIndex < nodeCount; nodeIndex++)
+        {
+            auto& node = path.nodes[nodeIndex].constant;
+            node.wChainParent = -1;
+            if (node.targetname == 0u || (node.spawnflags & PATH_NODE_NOT_CHAIN) != 0u)
+                continue;
+
+            for (auto parentIndex = 0u; parentIndex < nodeCount; parentIndex++)
+            {
+                auto& parent = path.nodes[parentIndex].constant;
+                if (parent.target != node.targetname)
+                    continue;
+
+                node.wChainParent = static_cast<int16_t>(parentIndex);
+                parent.wChainId = -1;
+            }
+        }
+
+        std::vector<uint16_t> nodeForChainNode(nodeCount);
+        int16_t nextChainId = 1;
+        for (auto nodeIndex = 0u; nodeIndex < nodeCount; nodeIndex++)
+        {
+            auto& node = path.nodes[nodeIndex];
+            if (node.constant.wChainId < 0 && node.constant.wChainParent < 0)
+            {
+                if ((node.constant.spawnflags & PATH_NODE_NOT_CHAIN) != 0u)
+                    InitPathChain(path, node, 0, 0);
+                else
+                    InitPathChain(path, node, nextChainId++, 1);
+            }
+
+            nodeForChainNode[nodeIndex] = static_cast<uint16_t>(nodeIndex);
+        }
+
+        std::ranges::sort(nodeForChainNode,
+                          [&path](const uint16_t lhsIndex, const uint16_t rhsIndex)
+                          {
+                              const auto& lhs = path.nodes[lhsIndex].constant;
+                              const auto& rhs = path.nodes[rhsIndex].constant;
+                              if (lhs.wChainId != rhs.wChainId)
+                                  return lhs.wChainId > rhs.wChainId;
+                              if (lhs.wChainDepth != rhs.wChainDepth)
+                                  return lhs.wChainDepth < rhs.wChainDepth;
+                              if (lhs.wChainParent != rhs.wChainParent)
+                                  return lhs.wChainParent < rhs.wChainParent;
+                              if (lhs.type != rhs.type)
+                                  return lhs.type > rhs.type;
+                              return lhsIndex < rhsIndex;
+                          });
+
+        path.nodeForChainNode = AllocZeroed<uint16_t>(memory, nodeCount);
+        path.chainNodeForNode = AllocZeroed<uint16_t>(memory, nodeCount);
+        path.chainNodeCount = nodeCount;
+        for (auto chainIndex = 0u; chainIndex < nodeCount; chainIndex++)
+        {
+            path.nodeForChainNode[chainIndex] = nodeForChainNode[chainIndex];
+            path.chainNodeForNode[nodeForChainNode[chainIndex]] = static_cast<uint16_t>(chainIndex);
+            if (path.chainNodeCount == nodeCount && path.nodes[nodeForChainNode[chainIndex]].constant.wChainId == 0)
+                path.chainNodeCount = chainIndex;
+        }
+    }
+
+    void InitPathOverlaps(PathData& path)
+    {
+        for (auto nodeIndex = 0u; nodeIndex < path.nodeCount; nodeIndex++)
+        {
+            path.nodes[nodeIndex].constant.wOverlapNode[0] = -1;
+            path.nodes[nodeIndex].constant.wOverlapNode[1] = -1;
+        }
+
+        const auto addOverlap = [](pathnode_constant_t& node, const unsigned other)
+        {
+            if (node.wOverlapNode[0] < 0)
+                node.wOverlapNode[0] = static_cast<int16_t>(other);
+            else if (node.wOverlapNode[1] < 0)
+                node.wOverlapNode[1] = static_cast<int16_t>(other);
+        };
+
+        constexpr auto MAX_HEIGHT = 73.0f;
+        for (auto nodeIndex = 0u; nodeIndex < path.nodeCount; nodeIndex++)
+        {
+            auto& node = path.nodes[nodeIndex].constant;
+            for (auto otherIndex = 0u; otherIndex < nodeIndex; otherIndex++)
+            {
+                auto& other = path.nodes[otherIndex].constant;
+                const auto dx = node.vOrigin[0] - other.vOrigin[0];
+                const auto dy = node.vOrigin[1] - other.vOrigin[1];
+                const auto dz = node.vOrigin[2] - other.vOrigin[2];
+                const auto distanceSquared = static_cast<float>(static_cast<long double>(dx) * dx + static_cast<long double>(dy) * dy);
+                if (distanceSquared > 961.0f || -MAX_HEIGHT > dz || dz > MAX_HEIGHT)
+                    continue;
+
+                addOverlap(node, otherIndex);
+                addOverlap(other, nodeIndex);
+            }
+        }
+    }
+
+    class PathNodeTreeBuilder
+    {
+    public:
+        PathNodeTreeBuilder(const PathData& path, uint16_t* nodes)
+            : m_path(path),
+              m_nodes(nodes)
+        {
+        }
+
+        void Build(PathData& path, MemoryManager& memory)
+        {
+            const auto root = Build(m_nodes, static_cast<int>(m_path.nodeCount));
+            (void)root;
+
+            const auto count = m_tree.size();
+            path.nodeTreeCount = static_cast<int>(count);
+            path.nodeTree = AllocZeroed<pathnode_tree_t>(memory, count);
+            const auto place = [count](const size_t allocation)
+            {
+                return count - 1uz - allocation;
+            };
+
+            for (auto allocation = 0uz; allocation < count; allocation++)
+            {
+                const auto& tree = m_tree[allocation];
+                auto& out = path.nodeTree[place(allocation)];
+                out.axis = tree.axis;
+                out.dist = tree.dist;
+                if (tree.axis < 0)
+                {
+                    out.u.s.nodeCount = tree.nodeCount;
+                    out.u.s.nodes = tree.nodes;
+                }
+                else
+                {
+                    out.u.child[0] = &path.nodeTree[place(tree.children[0])];
+                    out.u.child[1] = &path.nodeTree[place(tree.children[1])];
+                }
+            }
+        }
+
+    private:
+        struct Tree
+        {
+            int axis;
+            float dist;
+            int nodeCount;
+            uint16_t* nodes;
+            size_t children[2];
+        };
+
+        [[nodiscard]] float Position(const uint16_t node, const int axis) const
+        {
+            return m_path.nodes[node].constant.vOrigin[axis];
+        }
+
+        size_t Leaf(uint16_t* nodes, const int count)
+        {
+            m_tree.emplace_back(Tree{.axis = -1, .dist = 0.0f, .nodeCount = count, .nodes = nodes, .children = {}});
+            return m_tree.size() - 1uz;
+        }
+
+        size_t Build(uint16_t* nodes, const int count)
+        {
+            if (count < 4)
+                return Leaf(nodes, count);
+
+            float mins[2]{Position(nodes[0], 0), Position(nodes[0], 1)};
+            float maxs[2]{mins[0], mins[1]};
+            for (auto i = 1; i < count; i++)
+            {
+                for (auto axis = 0; axis < 2; axis++)
+                {
+                    const auto value = Position(nodes[i], axis);
+                    if (value < mins[axis])
+                        mins[axis] = value;
+                    else if (value > maxs[axis])
+                        maxs[axis] = value;
+                }
+            }
+
+            const auto axis = static_cast<long double>(maxs[1]) - mins[1] > static_cast<long double>(maxs[0]) - mins[0] ? 1 : 0;
+            if (!(static_cast<long double>(maxs[axis]) - mins[axis] > 192.0L))
+                return Leaf(nodes, count);
+
+            const auto dist = static_cast<float>((static_cast<long double>(maxs[axis]) + mins[axis]) * 0.5L);
+
+            auto left = 0;
+            auto right = count - 1;
+            for (;;)
+            {
+                while (Position(nodes[left], axis) < dist)
+                    left++;
+                while (Position(nodes[right], axis) > dist)
+                    right--;
+                if (left >= right)
+                    break;
+
+                std::swap(nodes[left], nodes[right]);
+                left++;
+                right--;
+            }
+
+            while (2 * left < count && Position(nodes[left], axis) == dist)
+                left++;
+            while (2 * left > count && Position(nodes[left - 1], axis) == dist)
+                left--;
+
+            const auto child0 = Build(nodes, left);
+            const auto child1 = Build(nodes + left, count - left);
+            m_tree.emplace_back(Tree{
+                .axis = axis, .dist = dist, .nodeCount = 0, .nodes = nullptr, .children = {child0, child1}
+            });
+            return m_tree.size() - 1uz;
+        }
+
+        const PathData& m_path;
+        uint16_t* m_nodes;
+        std::vector<Tree> m_tree;
+    };
+
     class GameWorldSpLoader final : public AssetCreator<AssetGameWorldSp>
     {
     public:
-        GameWorldSpLoader(MemoryManager& memory, ISearchPath& searchPath)
+        GameWorldSpLoader(MemoryManager& memory, ISearchPath& searchPath, Zone& zone)
             : m_memory(memory),
-              m_search_path(searchPath)
+              m_search_path(searchPath),
+              m_zone(zone)
         {
         }
 
@@ -7870,82 +8380,135 @@ namespace
             if (!bsp)
                 return BspWasInvalid(assetName, m_search_path, context) ? AssetCreationResult::Failure() : AssetCreationResult::NoAction();
 
-            const auto* pathConnections = bsp->GetLump(LUMP_PATHCONNECTIONS);
-            if (!pathConnections)
-                return AssetCreationResult::NoAction();
+            auto* gameWorld = AllocZeroed<GameWorldSp>(m_memory);
+            gameWorld->name = m_memory.Dup(assetName.c_str());
+            AssetRegistration<AssetGameWorldSp> registration(assetName, gameWorld);
+            auto& path = gameWorld->path;
 
-            const auto& data = pathConnections->data;
-            if (data.size() < sizeof(uint32_t) + sizeof(uint16_t))
+            std::vector<pathnode_t> nodes;
+            if (const auto* entityLump = bsp->GetLump(LUMP_ENTITIES))
             {
-                con::error("Could not create GameWorldSp \"{}\" from {}: pathconnections lump is truncated", assetName, bsp->m_file_name);
-                return AssetCreationResult::Failure();
+                const auto entities = SpawnVarEntities(entityLump->data);
+                for (auto entityIndex = 1uz; entityIndex < entities.size(); entityIndex++)
+                {
+                    const auto& entity = entities[entityIndex];
+                    const auto classname = std::ranges::find_if(entity,
+                                                                [](const auto& field)
+                                                                {
+                                                                    return utils::StringEqualsIgnoreCase(field.first, "classname");
+                                                                });
+                    if (classname == entity.end() || !classname->second.starts_with("node_"))
+                        continue;
+
+                    const auto nodeClass = std::ranges::find_if(PATH_NODE_CLASSES,
+                                                                [&classname](const auto& entry)
+                                                                {
+                                                                    return classname->second == entry.first;
+                                                                });
+                    if (nodeClass == std::end(PATH_NODE_CLASSES))
+                    {
+                        con::error("Could not create GameWorldSp \"{}\": {} doesn't have a spawn function", assetName, classname->second);
+                        return AssetCreationResult::Failure();
+                    }
+
+                    SpawnPathNode(nodes.emplace_back().constant, nodeClass->second, entity, m_zone.m_script_strings, registration);
+                }
             }
+
+            path.nodeCount = static_cast<unsigned>(nodes.size());
+            path.nodes = AllocZeroed<pathnode_t>(m_memory, path.nodeCount);
+            std::ranges::copy(nodes, path.nodes);
+            path.basenodes = AllocZeroed<pathbasenode_t>(m_memory, path.nodeCount);
+
+            InitPathChains(path, m_memory);
+
+            if (path.nodeCount > 0u)
+            {
+                const auto* pathConnections = bsp->GetLump(LUMP_PATHCONNECTIONS);
+                if (!pathConnections)
+                {
+                    con::error("Could not create GameWorldSp \"{}\": map does not have paths generated", assetName);
+                    return AssetCreationResult::Failure();
+                }
+
+                if (auto result = ReadPathConnections(path, pathConnections->data); !result)
+                {
+                    con::error("Could not create GameWorldSp \"{}\" from {}: {}", assetName, bsp->m_file_name, result.error());
+                    return AssetCreationResult::Failure();
+                }
+
+                auto* treeNodes = AllocZeroed<uint16_t>(m_memory, path.nodeCount);
+                for (auto nodeIndex = 0u; nodeIndex < path.nodeCount; nodeIndex++)
+                    treeNodes[nodeIndex] = static_cast<uint16_t>(nodeIndex);
+                PathNodeTreeBuilder(path, treeNodes).Build(path, m_memory);
+            }
+
+            InitPathOverlaps(path);
+
+            return AssetCreationResult::Success(context.AddAsset(std::move(registration)));
+        }
+
+    private:
+        [[nodiscard]] BspLoadResult ReadPathConnections(PathData& path, const std::vector<std::byte>& data) const
+        {
+            if (data.size() < sizeof(uint32_t) + sizeof(uint16_t))
+                return std::unexpected("pathconnections lump is truncated");
 
             auto offset = 0uz;
             const auto version = ReadU32(data.data() + offset);
             offset += sizeof(uint32_t);
             if (version != PATHCONNECTIONS_VERSION)
-            {
-                con::error("Could not create GameWorldSp \"{}\" from {}: unsupported pathconnections version {}", assetName, bsp->m_file_name, version);
-                return AssetCreationResult::Failure();
-            }
+                return std::unexpected(std::format("unsupported pathconnections version {}", version));
 
             const auto nodeCount = ReadU16(data.data() + offset);
             offset += sizeof(uint16_t);
-
-            auto* gameWorld = AllocZeroed<GameWorldSp>(m_memory);
-            gameWorld->name = m_memory.Dup(assetName.c_str());
-            gameWorld->path.nodeCount = nodeCount;
-            gameWorld->path.nodes = nodeCount > 0u ? AllocZeroed<pathnode_t>(m_memory, nodeCount) : nullptr;
-            gameWorld->path.basenodes = nodeCount > 0u ? AllocZeroed<pathbasenode_t>(m_memory, nodeCount) : nullptr;
+            if (nodeCount != path.nodeCount)
+                return std::unexpected("path node count mismatch in bsp file");
 
             for (auto nodeIndex = 0uz; nodeIndex < nodeCount; nodeIndex++)
             {
                 if (offset + sizeof(uint16_t) > data.size())
-                {
-                    con::error("Could not create GameWorldSp \"{}\" from {}: path link counts are truncated", assetName, bsp->m_file_name);
-                    return AssetCreationResult::Failure();
-                }
+                    return std::unexpected("path link counts are truncated");
 
-                auto& node = gameWorld->path.nodes[nodeIndex];
+                auto& node = path.nodes[nodeIndex].constant;
                 const auto linkCount = ReadU16(data.data() + offset);
                 offset += sizeof(uint16_t);
-                node.constant.totalLinkCount = linkCount;
-                node.constant.Links = linkCount > 0u ? AllocZeroed<pathlink_s>(m_memory, linkCount) : nullptr;
+                node.totalLinkCount = linkCount;
+                node.Links = linkCount > 0u ? AllocZeroed<pathlink_s>(m_memory, linkCount) : nullptr;
 
                 for (auto linkIndex = 0uz; linkIndex < linkCount; linkIndex++)
                 {
                     if (offset + sizeof(uint16_t) + sizeof(float) > data.size())
-                    {
-                        con::error("Could not create GameWorldSp \"{}\" from {}: path links are truncated", assetName, bsp->m_file_name);
-                        return AssetCreationResult::Failure();
-                    }
+                        return std::unexpected("path links are truncated");
 
-                    auto& link = node.constant.Links[linkIndex];
+                    auto& link = node.Links[linkIndex];
                     link.nodeNum = ReadU16(data.data() + offset);
                     offset += sizeof(uint16_t);
                     link.fDist = ReadFloat(data.data() + offset);
                     offset += sizeof(float);
+                    if (link.nodeNum >= nodeCount)
+                        return std::unexpected("path link to invalid node");
+
+                    const auto& other = path.nodes[link.nodeNum].constant;
+                    link.negotiationLink =
+                        static_cast<char>(node.type == NODE_NEGOTIATION_BEGIN && other.type == NODE_NEGOTIATION_END && node.target == other.targetname);
                 }
             }
 
             const auto visBytes = (static_cast<size_t>(nodeCount) * (static_cast<size_t>(nodeCount) - 1uz) + 7uz) >> 3uz;
-            gameWorld->path.visBytes = static_cast<int>(visBytes);
+            path.visBytes = static_cast<int>(visBytes);
 
             auto pathVisResult = DecodePathVisRle(data, offset, visBytes, m_memory);
             if (!pathVisResult)
-            {
-                con::error("Could not create GameWorldSp \"{}\" from {}: {}", assetName, bsp->m_file_name, pathVisResult.error());
-                return AssetCreationResult::Failure();
-            }
-            gameWorld->path.pathVis = *pathVisResult;
+                return std::unexpected(std::move(pathVisResult.error()));
 
-            return AssetCreationResult::Success(context.AddAsset<AssetGameWorldSp>(assetName, gameWorld));
+            path.pathVis = *pathVisResult;
+            return {};
         }
 
-    private:
         MemoryManager& m_memory;
         ISearchPath& m_search_path;
+        Zone& m_zone;
     };
 
     class GameWorldMpLoader final : public AssetCreator<AssetGameWorldMp>
@@ -8060,14 +8623,313 @@ namespace
         }
     }
 
+    class WorldPointTracer
+    {
+    public:
+        explicit WorldPointTracer(const clipMap_t& clipMap)
+            : m_clip_map(clipMap),
+              m_tree_triangles(static_cast<size_t>(std::max(clipMap.aabbTreeCount, 0))),
+              m_tree_collected(m_tree_triangles.size()),
+              m_trace(nullptr),
+              m_fraction(1.0f)
+        {
+        }
+
+        [[nodiscard]] float Trace(const WorldTrace& trace)
+        {
+            m_trace = &trace;
+            m_fraction = 1.0f;
+
+            const TracePoint p1{
+                .v{trace.start[0], trace.start[1], trace.start[2]},
+                .frac = 0.0f
+            };
+            const TracePoint p2{
+                .v{trace.end[0], trace.end[1], trace.end[2]},
+                .frac = 1.0f
+            };
+            if (m_clip_map.numNodes > 0u)
+                TraceNode(0, p1, p2);
+            else if (m_clip_map.numLeafs > 0u)
+                TraceLeaf(m_clip_map.leafs[0]);
+
+            return m_fraction;
+        }
+
+    private:
+        struct TracePoint
+        {
+            float v[3];
+            float frac;
+        };
+
+        struct TraceSplit
+        {
+            size_t side;
+            float frac;
+            float frac2;
+        };
+
+        [[nodiscard]] static TraceSplit SplitTrace(const float t1, const float t2, const float offset)
+        {
+            const auto absDiff = std::fabs(static_cast<float>(static_cast<double>(t1) - t2));
+            if (absDiff <= 4.76837158e-7f)
+                return TraceSplit{.side = 0uz, .frac = 1.0f, .frac2 = 0.0f};
+
+            const auto side = t1 < t2 ? 1uz : 0uz;
+            const auto distance = side == 0uz ? t1 : -t1;
+            const auto invDist = static_cast<float>(1.0 / absDiff);
+            auto frac = static_cast<float>((static_cast<double>(distance) + offset) * invDist);
+            auto frac2 = static_cast<float>((static_cast<double>(distance) - offset) * invDist);
+            if (1.0f - frac < 0.0f)
+                frac = 1.0f;
+            if (frac2 < 0.0f)
+                frac2 = 0.0f;
+
+            return TraceSplit{.side = side, .frac = frac, .frac2 = frac2};
+        }
+
+        [[nodiscard]] static TracePoint Lerp(const TracePoint& p1, const TracePoint& p2, const float frac)
+        {
+            TracePoint r{};
+            for (auto axis = 0uz; axis < 3uz; axis++)
+                r.v[axis] = static_cast<float>((static_cast<double>(p2.v[axis]) - p1.v[axis]) * frac + p1.v[axis]);
+
+            r.frac = static_cast<float>((static_cast<double>(p2.frac) - p1.frac) * frac + p1.frac);
+            return r;
+        }
+
+        void TraceNode(int node, TracePoint p1, TracePoint p2)
+        {
+            constexpr auto offset = 0.125f;
+
+            while (node >= 0)
+            {
+                const auto& treeNode = m_clip_map.nodes[static_cast<size_t>(node)];
+                const auto& plane = *treeNode.plane;
+
+                float t1;
+                float t2;
+                if (static_cast<unsigned char>(plane.type) < 3u)
+                {
+                    const auto axis = static_cast<size_t>(plane.type);
+                    t1 = static_cast<float>(static_cast<double>(p1.v[axis]) - plane.dist);
+                    t2 = static_cast<float>(static_cast<double>(p2.v[axis]) - plane.dist);
+                }
+                else
+                {
+                    const auto dot = [&plane](const TracePoint& p)
+                    {
+                        return static_cast<float>(static_cast<double>(p.v[1]) * plane.normal[1] + static_cast<double>(p.v[0]) * plane.normal[0]
+                                                  + static_cast<double>(p.v[2]) * plane.normal[2]);
+                    };
+
+                    t1 = static_cast<float>(static_cast<double>(dot(p1)) - plane.dist);
+                    t2 = static_cast<float>(static_cast<double>(dot(p2)) - plane.dist);
+                }
+
+                if (offset <= std::min(t1, t2))
+                {
+                    node = treeNode.children[0];
+                    continue;
+                }
+
+                if (!(-offset < std::max(t1, t2)))
+                {
+                    node = treeNode.children[1];
+                    continue;
+                }
+
+                if (p1.frac >= m_fraction)
+                    return;
+
+                const auto split = SplitTrace(t1, t2, offset);
+                TraceNode(treeNode.children[split.side], p1, Lerp(p1, p2, split.frac));
+                p1 = Lerp(p1, p2, split.frac2);
+                node = treeNode.children[split.side ^ 1uz];
+            }
+
+            const auto leafIndex = static_cast<size_t>(-1 - node);
+            if (leafIndex < m_clip_map.numLeafs)
+                TraceLeaf(m_clip_map.leafs[leafIndex]);
+        }
+
+        void TraceLeaf(const cLeaf_t& leaf)
+        {
+            if (m_fraction == 0.0f)
+                return;
+
+            if ((leaf.brushContents & WORLD_TRACE_CONTENTS) != 0 && !LeafCulled(leaf))
+            {
+                const TracePoint p1{
+                    .v{m_trace->start[0], m_trace->start[1], m_trace->start[2]},
+                    .frac = 0.0f
+                };
+                const TracePoint p2{
+                    .v{m_trace->end[0], m_trace->end[1], m_trace->end[2]},
+                    .frac = m_fraction
+                };
+                TraceLeafBrushNode(static_cast<size_t>(leaf.leafBrushNode), p1, p2);
+                if (m_fraction == 0.0f)
+                    return;
+            }
+
+            if ((leaf.terrainContents & WORLD_TRACE_CONTENTS) == 0)
+                return;
+
+            for (auto i = 0u; i < leaf.collAabbCount && m_fraction != 0.0f; i++)
+            {
+                const auto treeIndex = static_cast<size_t>(leaf.firstCollAabbIndex) + i;
+                if (treeIndex >= m_tree_triangles.size())
+                    continue;
+
+                const auto materialIndex = m_clip_map.aabbTrees[treeIndex].materialIndex;
+                if (materialIndex >= m_clip_map.numMaterials || (m_clip_map.materials[materialIndex].contentFlags & WORLD_TRACE_CONTENTS) == 0)
+                    continue;
+
+                for (const auto triIndex : TreeTriangles(treeIndex))
+                {
+                    const auto* indices = &m_clip_map.triIndices[triIndex * 3uz];
+                    const auto hit = TraceWorldTriangle(
+                        *m_trace, m_clip_map.verts[indices[0]].v, m_clip_map.verts[indices[1]].v, m_clip_map.verts[indices[2]].v, m_fraction);
+                    if (hit && *hit < m_fraction)
+                        m_fraction = *hit;
+                }
+            }
+        }
+
+        [[nodiscard]] bool LeafCulled(const cLeaf_t& leaf) const
+        {
+            auto enterFrac = 0.0f;
+            auto leaveFrac = m_fraction;
+
+            const float* bounds[2]{leaf.mins, leaf.maxs};
+            for (auto side = 0uz; side < 2uz; side++)
+            {
+                const auto sign = side == 0uz ? -1.0f : 1.0f;
+                for (auto axis = 0uz; axis < 3uz; axis++)
+                {
+                    const auto d1 = static_cast<float>((static_cast<double>(m_trace->start[axis]) - bounds[side][axis]) * sign);
+                    const auto d2 = static_cast<float>((static_cast<double>(m_trace->end[axis]) - bounds[side][axis]) * sign);
+                    if (d1 > 0.0f)
+                    {
+                        if (d2 > 0.0f)
+                            return true;
+
+                        const auto f = static_cast<float>(static_cast<double>(d1) * m_trace->invDelta[axis] * sign);
+                        if (f >= leaveFrac)
+                            return true;
+
+                        if (enterFrac - f < 0.0f)
+                            enterFrac = f;
+                    }
+                    else if (d2 > 0.0f)
+                    {
+                        const auto f = static_cast<float>(static_cast<double>(d1) * m_trace->invDelta[axis] * sign);
+                        if (f <= enterFrac)
+                            return true;
+
+                        if (f - leaveFrac < 0.0f)
+                            leaveFrac = f;
+                    }
+                }
+            }
+
+            return false;
+        }
+
+        void TraceLeafBrushNode(size_t nodeIndex, TracePoint p1, TracePoint p2)
+        {
+            if (nodeIndex >= m_clip_map.leafbrushNodesCount)
+                return;
+
+            while ((m_clip_map.leafbrushNodes[nodeIndex].contents & WORLD_TRACE_CONTENTS) != 0)
+            {
+                const auto& node = m_clip_map.leafbrushNodes[nodeIndex];
+                if (node.leafBrushCount > 0)
+                {
+                    for (auto i = 0; i < node.leafBrushCount; i++)
+                    {
+                        const auto& brush = m_clip_map.brushes[node.data.leaf.brushes[i]];
+                        if ((brush.contents & WORLD_TRACE_CONTENTS) == 0)
+                            continue;
+
+                        if (const auto hit = TraceWorldBrush(*m_trace, brush, m_fraction); hit && *hit < m_fraction)
+                            m_fraction = *hit;
+                    }
+
+                    return;
+                }
+
+                if (node.leafBrushCount < 0)
+                    TraceLeafBrushNode(nodeIndex + 1uz, p1, p2);
+
+                const auto axis = static_cast<size_t>(node.axis);
+                const auto t1 = static_cast<float>(static_cast<double>(p1.v[axis]) - node.data.children.dist);
+                const auto t2 = static_cast<float>(static_cast<double>(p2.v[axis]) - node.data.children.dist);
+                const auto offset = static_cast<float>(0.125 - node.data.children.range);
+                const auto lo = std::min(t1, t2);
+                const auto hi = std::max(t1, t2);
+                if (offset <= lo)
+                {
+                    if (-offset >= hi)
+                        return;
+
+                    nodeIndex += node.data.children.childOffset[0];
+                }
+                else if (!(-offset < hi))
+                    nodeIndex += node.data.children.childOffset[1];
+                else
+                {
+                    if (p1.frac >= m_fraction)
+                        return;
+
+                    const auto split = SplitTrace(t1, t2, offset);
+                    TraceLeafBrushNode(nodeIndex + node.data.children.childOffset[split.side], p1, Lerp(p1, p2, split.frac));
+                    p1 = Lerp(p1, p2, split.frac2);
+                    nodeIndex += node.data.children.childOffset[split.side ^ 1uz];
+                }
+
+                if (nodeIndex >= m_clip_map.leafbrushNodesCount)
+                    return;
+            }
+        }
+
+        const std::vector<size_t>& TreeTriangles(const size_t treeIndex)
+        {
+            if (!m_tree_collected[treeIndex])
+            {
+                m_tree_collected[treeIndex] = 1u;
+
+                std::vector<uint8_t> partitionUsed(static_cast<size_t>(std::max(m_clip_map.partitionCount, 0)));
+                CollectTracePartitions(m_clip_map, treeIndex, partitionUsed);
+                for (auto partitionIndex = 0uz; partitionIndex < partitionUsed.size(); partitionIndex++)
+                {
+                    if (!partitionUsed[partitionIndex])
+                        continue;
+
+                    const auto& partition = m_clip_map.partitions[partitionIndex];
+                    for (auto tri = 0u; tri < partition.triCount; tri++)
+                    {
+                        const auto triIndex = static_cast<size_t>(partition.firstTri) + tri;
+                        if (triIndex < static_cast<size_t>(m_clip_map.triCount))
+                            m_tree_triangles[treeIndex].emplace_back(triIndex);
+                    }
+                }
+            }
+
+            return m_tree_triangles[treeIndex];
+        }
+
+        const clipMap_t& m_clip_map;
+        std::vector<std::vector<size_t>> m_tree_triangles;
+        std::vector<uint8_t> m_tree_collected;
+        const WorldTrace* m_trace;
+        float m_fraction;
+    };
+
     void TraceOutdoorHeights(const clipMap_t& clipMap, const float (&mins)[3], const float (&maxs)[3], std::vector<std::byte>& pixels, const unsigned size)
     {
-        const auto candidates = CollectWorldTraceCandidates(clipMap);
-
-        // Work out the texel to world mapping the way R_GenerateOutdoorImage
-        // does: the texel centers span the bounds, and the trace runs from
-        // just above them to just below.
-        //
         constexpr unsigned dims[3]{512u, 512u, 256u};
         float scale[3];
         float invScale[3];
@@ -8082,83 +8944,17 @@ namespace
         const auto startZ = static_cast<float>(static_cast<double>(maxs[2]) + 1.0);
         const auto endZ = static_cast<float>(static_cast<double>(mins[2]) - 1.0);
 
-        // Bucket the candidates on a coarse grid of texels so each trace only
-        // looks at what is near it. A bucket is a superset, the exact tests
-        // reject the rest.
-        //
-        constexpr auto GRID = 64;
-        constexpr auto TEXELS_PER_CELL = 512 / GRID;
-        const auto cellOf = [&scale, &offset](const size_t axis, const float value)
-        {
-            const auto texel = static_cast<double>(value) * scale[axis] + offset[axis];
-            return std::clamp(static_cast<int>(std::floor(texel)) / TEXELS_PER_CELL, 0, GRID - 1);
-        };
-
-        struct Candidate
-        {
-            bool triangle;
-            size_t index;
-        };
-
-        std::vector<std::vector<Candidate>> cells(static_cast<size_t>(GRID) * GRID);
-        const auto addCandidate = [&cells, &cellOf](const float* lo, const float* hi, const Candidate candidate)
-        {
-            const auto x0 = std::max(cellOf(0, lo[0]) - 1, 0);
-            const auto x1 = std::min(cellOf(0, hi[0]) + 1, GRID - 1);
-            const auto y0 = std::max(cellOf(1, lo[1]) - 1, 0);
-            const auto y1 = std::min(cellOf(1, hi[1]) + 1, GRID - 1);
-            for (auto y = y0; y <= y1; y++)
-                for (auto x = x0; x <= x1; x++)
-                    cells[static_cast<size_t>(y) * GRID + x].emplace_back(candidate);
-        };
-
-        for (const auto brushIndex : candidates.brushes)
-        {
-            const auto& brush = clipMap.brushes[brushIndex];
-            addCandidate(brush.mins, brush.maxs, Candidate{.triangle = false, .index = brushIndex});
-        }
-
-        for (const auto triIndex : candidates.triangles)
-        {
-            float lo[3];
-            float hi[3];
-            TriangleBounds(clipMap, triIndex, lo, hi);
-            addCandidate(lo, hi, Candidate{.triangle = true, .index = triIndex});
-        }
-
-        // Trace each texel and quantize the height to a byte.
-        //
+        WorldPointTracer tracer(clipMap);
         for (auto row = 0u; row < size; row++)
         {
             const auto y = static_cast<float>((static_cast<double>(row) + 0.5 - offset[1]) * invScale[1]);
             for (auto column = 0u; column < size; column++)
             {
                 const auto x = static_cast<float>((static_cast<double>(column) + 0.5 - offset[0]) * invScale[0]);
-
-                const auto trace = MakeWorldTrace({x, y, startZ}, {x, y, endZ});
-
-                auto fraction = 1.0f;
-                const auto& cell = cells[static_cast<size_t>(cellOf(1, y)) * GRID + static_cast<size_t>(cellOf(0, x))];
-                for (const auto& candidate : cell)
-                {
-                    std::optional<float> hit;
-                    if (candidate.triangle)
-                    {
-                        const auto* indices = &clipMap.triIndices[candidate.index * 3uz];
-                        hit = TraceWorldTriangle(trace, clipMap.verts[indices[0]].v, clipMap.verts[indices[1]].v, clipMap.verts[indices[2]].v, fraction);
-                    }
-                    else
-                        hit = TraceWorldBrush(trace, clipMap.brushes[candidate.index], fraction);
-
-                    if (hit && *hit < fraction)
-                        fraction = *hit;
-                }
-
+                const auto fraction = tracer.Trace(MakeWorldTrace({x, y, startZ}, {x, y, endZ}));
                 const auto height = static_cast<float>((static_cast<double>(endZ) - startZ) * fraction + startZ);
                 const auto texel = static_cast<float>(static_cast<double>(scale[2]) * height + offset[2]);
-                // The game rounds to nearest here, which with the offset makes
-                // this a floor.
-                //
+
                 const auto value = std::clamp(static_cast<int>(std::nearbyint(static_cast<double>(texel) - 0.4999999990686774)), 0, 255);
                 pixels[static_cast<size_t>(row) * size + column] = static_cast<std::byte>(value);
             }
@@ -8663,9 +9459,9 @@ namespace map_d3dbsp
         return std::make_unique<ComWorldLoader>(memory, searchPath);
     }
 
-    std::unique_ptr<AssetCreator<AssetGameWorldSp>> CreateGameWorldSpLoaderIW3(MemoryManager& memory, ISearchPath& searchPath)
+    std::unique_ptr<AssetCreator<AssetGameWorldSp>> CreateGameWorldSpLoaderIW3(MemoryManager& memory, ISearchPath& searchPath, Zone& zone)
     {
-        return std::make_unique<GameWorldSpLoader>(memory, searchPath);
+        return std::make_unique<GameWorldSpLoader>(memory, searchPath, zone);
     }
 
     std::unique_ptr<AssetCreator<AssetGameWorldMp>> CreateGameWorldMpLoaderIW3(MemoryManager& memory, ISearchPath& searchPath)
