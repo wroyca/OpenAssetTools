@@ -421,7 +421,7 @@ namespace
                 return std::unexpected(std::move(result).error());
         }
 
-        parts.names = memory.Alloc<ScriptString>(commonParts.m_bone_tracks.size());
+        parts.names = commonParts.m_bone_tracks.empty() ? nullptr : memory.Alloc<ScriptString>(commonParts.m_bone_tracks.size());
         for (size_t boneIndex = 0; boneIndex < commonParts.m_bone_tracks.size(); ++boneIndex)
         {
             const auto nameScrString = scriptStrings.AddOrGetScriptString(commonParts.m_bone_tracks[boneIndex].m_name);
