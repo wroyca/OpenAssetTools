@@ -25,6 +25,11 @@
 #include VEHICLE_STRINGS_HEADER
 #include "Utils/Logging/Log.h"
 
+#include "Utils/StringUtils.h"
+#ifndef FEATURE_IW5
+#include "Game/IW4/InfoString/SndAliasNameStateIW4.h"
+#endif
+
 #include <cassert>
 #include <string>
 #include <type_traits>
@@ -37,7 +42,11 @@ namespace
     constexpr const char* SURFACE_SOUND_SUFFIXES[]{
         "_default", "_bark",    "_brick",   "_carpet", "_cloth",   "_concrete", "_dirt",          "_flesh",       "_foliage", "_glass", "_grass",
         "_gravel",  "_ice",     "_metal",   "_mud",    "_paper",   "_plaster",  "_rock",          "_sand",        "_snow",    "_water", "_wood",
+#ifndef FEATURE_IW5
+        "_asphalt", "_ceramic", "_plastic", "_rubber", "_cushion", "_fruit",    "_paintedmetal",  "_riotshield",  "_slush",
+#else
         "_asphalt", "_ceramic", "_plastic", "_rubber", "_cushion", "_fruit",    "_painted_metal", "_riot_shield", "_slush",
+#endif
     };
 
     class InfoStringToVehicleConverter final : public InfoStringToStructConverter
@@ -131,15 +140,27 @@ namespace
 
         if (vehicle.turretWeaponName && vehicle.turretWeaponName[0])
         {
-            auto* weapon = context.LoadDependency<AssetWeapon>(vehicle.turretWeaponName);
+            const std::string turretWeaponName(vehicle.turretWeaponName);
+            auto* weapon = static_cast<XAssetInfo<WeaponCompleteDef>*>(context.LoadDependencyGeneric(AssetWeapon::EnumEntry, turretWeaponName, false));
             if (weapon == nullptr)
             {
-                con::error("Failed to load weapon asset \"{}\"", vehicle.turretWeaponName);
-                return false;
+                if (const auto separator = turretWeaponName.rfind('/'); separator != std::string::npos)
+                {
+                    auto baseName = turretWeaponName.substr(separator + 1);
+                    weapon = static_cast<XAssetInfo<WeaponCompleteDef>*>(context.LoadDependencyGeneric(AssetWeapon::EnumEntry, baseName, false));
+                    if (weapon == nullptr)
+                    {
+                        utils::MakeStringLowerCase(baseName);
+                        weapon = static_cast<XAssetInfo<WeaponCompleteDef>*>(context.LoadDependencyGeneric(AssetWeapon::EnumEntry, baseName, false));
+                    }
+                }
             }
 
-            vehicle.turretWeapon = weapon->Asset();
-            registration.AddDependency(weapon);
+            if (weapon != nullptr)
+            {
+                vehicle.turretWeapon = weapon->Asset();
+                registration.AddDependency(weapon);
+            }
         }
 
         return true;
@@ -154,8 +175,12 @@ namespace
         for (auto i = 0u; i < std::extent_v<decltype(VehicleDef::surfaceSnds)>; i++)
         {
             const auto soundName = std::string(vehicle.surfaceSndPrefix) + SURFACE_SOUND_SUFFIXES[i];
+#ifndef FEATURE_IW5
+            vehicle.surfaceSnds[i].name = context.GetZoneAssetCreationState<SndAliasNameState>().Get(memory, soundName);
+#else
             vehicle.surfaceSnds[i].name = memory.Alloc<snd_alias_list_name>();
             vehicle.surfaceSnds[i].name->soundName = memory.Dup(soundName.c_str());
+#endif
             registration.AddIndirectAssetReference(context.LoadIndirectAssetReference<AssetSound>(soundName));
         }
     }
@@ -185,6 +210,17 @@ namespace vehicle
 
         vehicle->vehPhysDef.topSpeed = vehicle->topSpeed;
         vehicle->vehPhysDef.suspensionTravelFront = vehicle->suspensionTravel;
+#ifndef FEATURE_IW5
+        for (const auto& field : vehicle_fields)
+        {
+            if (field.iFieldType != CSPFT_STRING)
+                continue;
+
+            auto& value = *reinterpret_cast<const char**>(reinterpret_cast<uintptr_t>(vehicle) + field.iOffset);
+            if (value && !value[0])
+                value = nullptr;
+        }
+#endif
         CreateSurfaceSounds(*vehicle, m_memory, context, registration);
         return AssetCreationResult::Success(context.AddAsset(std::move(registration)));
     }
