@@ -2,6 +2,7 @@
 
 #include <cassert>
 #include <cstring>
+#include <format>
 #include <sstream>
 
 InfoStringFromStructConverterBase::InfoStringFromStructConverterBase(const void* structure)
@@ -80,10 +81,7 @@ void InfoStringFromStructConverterBase::FillFromFloat(const std::string& key, co
 {
     const auto* num = reinterpret_cast<float*>(reinterpret_cast<uintptr_t>(m_structure) + offset);
 
-    std::ostringstream ss;
-    ss << *num;
-
-    m_info_string.SetValueForKey(key, ss.str());
+    m_info_string.SetValueForKey(key, std::format("{}", *num));
 }
 
 void InfoStringFromStructConverterBase::FillFromMilliseconds(const std::string& key, const size_t offset)
