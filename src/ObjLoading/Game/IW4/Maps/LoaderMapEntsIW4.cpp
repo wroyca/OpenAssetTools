@@ -68,69 +68,6 @@ namespace
         return false;
     }
 
-    class MapEntsLoader final : public AssetCreator<AssetMapEnts>
-    {
-    public:
-        MapEntsLoader(MemoryManager& memory, ISearchPath& searchPath)
-            : m_memory(memory),
-              m_search_path(searchPath)
-        {
-        }
-
-        AssetCreationResult CreateAsset(const std::string& assetName, AssetCreationContext& context) override
-        {
-            const auto file = m_search_path.Open(map_ents::GetEntsFileNameForAssetName(assetName));
-            if (!file.IsOpen())
-                return AssetCreationResult::NoAction();
-
-            auto* mapEnts = m_memory.Alloc<MapEnts>();
-            mapEnts->name = m_memory.Dup(assetName.c_str());
-
-            if (!LoadEntityString(file, mapEnts->entityString, mapEnts->numEntityChars, m_memory))
-            {
-                con::error("Failed to read entity string of mapents \"{}\"", assetName);
-                return AssetCreationResult::Failure();
-            }
-
-            if (!LoadTriggerFile(m_search_path,
-                                 map_ents::GetTriggersFileNameForAssetName(assetName),
-                                 "mapents",
-                                 assetName,
-                                 [this, mapEnts](const json& jRoot)
-                                 {
-                                     LoadTriggersAndStages(jRoot, *mapEnts);
-                                 }))
-            {
-                return AssetCreationResult::Failure();
-            }
-
-            return AssetCreationResult::Success(context.AddAsset<AssetMapEnts>(assetName, mapEnts));
-        }
-
-    private:
-        void LoadTriggersAndStages(const json& jRoot, MapEnts& mapEnts) const
-        {
-            map_ents::LoadTriggersJsonIW4(jRoot.at("trigger"), mapEnts.trigger, m_memory);
-
-            const auto& jStages = jRoot.at("stages");
-            mapEnts.stageCount = static_cast<char>(jStages.size());
-            mapEnts.stages = world::Array<Stage>(m_memory,
-                                                 jStages,
-                                                 [this](const json& jStage, Stage& stage)
-                                                 {
-                                                     const auto& name = jStage.at("name").get_ref<const std::string&>();
-                                                     stage.name = !name.empty() ? m_memory.Dup(name.c_str()) : nullptr;
-
-                                                     world::Vec(jStage.at("origin"), stage.origin);
-                                                     jStage.at("triggerIndex").get_to(stage.triggerIndex);
-                                                     stage.sunPrimaryLightIndex = static_cast<char>(jStage.at("sunPrimaryLightIndex").get<int>());
-                                                 });
-        }
-
-        MemoryManager& m_memory;
-        ISearchPath& m_search_path;
-    };
-
     class AddonMapEntsLoader final : public AssetCreator<AssetAddonMapEnts>
     {
     public:
@@ -175,14 +112,6 @@ namespace
         ISearchPath& m_search_path;
     };
 } // namespace
-
-namespace map_ents
-{
-    std::unique_ptr<AssetCreator<AssetMapEnts>> CreateLoaderIW4(MemoryManager& memory, ISearchPath& searchPath)
-    {
-        return std::make_unique<MapEntsLoader>(memory, searchPath);
-    }
-} // namespace map_ents
 
 namespace addon_map_ents
 {

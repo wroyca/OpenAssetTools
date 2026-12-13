@@ -24,6 +24,7 @@
 #include "Leaderboard/LoaderLeaderboardIW4.h"
 #include "LightDef/LightDefLoaderIW4.h"
 #include "Localize/LoaderLocalizeIW4.h"
+#include "Maps/D3DBspLoaderIW4.h"
 #include "Maps/LoaderMapEntsIW4.h"
 #include "Material/LoaderMaterialIW4.h"
 #include "Menu/LoaderMenuListIW4.h"
@@ -39,11 +40,6 @@
 #include "StructuredDataDef/LoaderStructuredDataDefIW4.h"
 #include "Weapon/GdtLoaderWeaponIW4.h"
 #include "Weapon/RawLoaderWeaponIW4.h"
-#include "World/LoaderClipMapIW4.h"
-#include "World/LoaderComWorldIW4.h"
-#include "World/LoaderFxWorldIW4.h"
-#include "World/LoaderGameWorldIW4.h"
-#include "World/LoaderGfxWorldIW4.h"
 
 #include <algorithm>
 #include <cassert>
@@ -149,7 +145,7 @@ namespace
         collection.AddAssetCreator(sound::CreateSoundAliasLoaderIW4(memory, searchPath));
         collection.AddAssetCreator(fx::CreateEfxLoaderIW4(memory, searchPath));
         collection.AddAssetCreator(fx::CreateImpactFxLoaderIW4(memory, searchPath));
-        collection.AddAssetCreator(map_ents::CreateLoaderIW4(memory, searchPath));
+        collection.AddAssetCreator(map_d3dbsp::CreateMapEntsLoaderIW4(memory, searchPath));
         collection.AddAssetCreator(addon_map_ents::CreateLoaderIW4(memory, searchPath));
         collection.AddAssetCreator(light_def::CreateLoaderIW4(memory, searchPath));
         collection.AddAssetCreator(menu::CreateMenuListLoaderIW4(memory, searchPath));
@@ -162,13 +158,13 @@ namespace
         collection.AddAssetCreator(string_table::CreateLoaderIW4(memory, searchPath));
         collection.AddAssetCreator(leaderboard::CreateLoaderIW4(memory, searchPath));
         collection.AddAssetCreator(structured_data_def::CreateLoaderIW4(memory, searchPath));
-        collection.AddAssetCreator(world::CreateClipMapSpLoaderIW4(memory, searchPath));
-        collection.AddAssetCreator(world::CreateClipMapMpLoaderIW4(memory, searchPath));
-        collection.AddAssetCreator(world::CreateComWorldLoaderIW4(memory, searchPath));
-        collection.AddAssetCreator(world::CreateFxWorldLoaderIW4(memory, searchPath));
-        collection.AddAssetCreator(world::CreateGameWorldSpLoaderIW4(memory, searchPath, zone));
-        collection.AddAssetCreator(world::CreateGameWorldMpLoaderIW4(memory, searchPath));
-        collection.AddAssetCreator(world::CreateGfxWorldLoaderIW4(memory, searchPath));
+        collection.AddAssetCreator(map_d3dbsp::CreateClipMapSpLoaderIW4(memory, searchPath));
+        collection.AddAssetCreator(map_d3dbsp::CreateClipMapMpLoaderIW4(memory, searchPath));
+        collection.AddAssetCreator(map_d3dbsp::CreateComWorldLoaderIW4(memory, searchPath));
+        collection.AddAssetCreator(map_d3dbsp::CreateFxWorldLoaderIW4(memory, searchPath));
+        collection.AddAssetCreator(map_d3dbsp::CreateGameWorldSpLoaderIW4(memory, searchPath, zone));
+        collection.AddAssetCreator(map_d3dbsp::CreateGameWorldMpLoaderIW4(memory, searchPath));
+        collection.AddAssetCreator(map_d3dbsp::CreateGfxWorldLoaderIW4(memory, searchPath));
 
         collection.AddSubAssetCreator(weapon::CreateAccuracyGraphLoaderIW4(memory, searchPath));
     }

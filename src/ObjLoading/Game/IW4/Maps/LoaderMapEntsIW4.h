@@ -7,11 +7,6 @@
 
 #include <memory>
 
-namespace map_ents
-{
-    std::unique_ptr<AssetCreator<IW4::AssetMapEnts>> CreateLoaderIW4(MemoryManager& memory, ISearchPath& searchPath);
-} // namespace map_ents
-
 namespace addon_map_ents
 {
     std::unique_ptr<AssetCreator<IW4::AssetAddonMapEnts>> CreateLoaderIW4(MemoryManager& memory, ISearchPath& searchPath);

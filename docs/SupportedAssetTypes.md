@@ -54,13 +54,13 @@ are supported to be dumped to disk (using `Unlinker`) and loaded from disk (usin
 | snd_alias_list_t          | ✅              | ✅              |                                                                                                 |
 | SndCurve                  | ✅              | ✅              |                                                                                                 |
 | LoadedSound               | ✅              | ✅              |                                                                                                 |
-| clipMap_t                 | ✅              | ✅              | Dumped to and loaded from `clipmap_mp/<name>.json` (`clipmap_sp` in singleplayer zones).        |
-| ComWorld                  | ✅              | ✅              | Dumped to and loaded from `comworld/<name>.json`.                                               |
-| GameWorldSp               | ✅              | ✅              | Dumped to and loaded from `gameworld_sp/<name>.json`.                                           |
-| GameWorldMp               | ✅              | ✅              | Dumped to and loaded from `gameworld_mp/<name>.json`.                                           |
-| MapEnts                   | ✅              | ✅              | Entity string in `<name>.ents`, triggers and stages in `<name>.ents.json`.                      |
-| FxWorld                   | ✅              | ✅              | Dumped to and loaded from `fxworld/<name>.json`.                                                |
-| GfxWorld                  | ✅              | ✅              | Dumped to and loaded from `gfxworld/<name>.json`.                                               |
+| clipMap_t                 | ✅              | ✅              | Dumped to and loaded from `maps/<name>.d3dbsp` (IBSP v37).                                      |
+| ComWorld                  | ✅              | ✅              | Dumped to and loaded from `maps/<name>.d3dbsp` (IBSP v37).                                      |
+| GameWorldSp               | ✅              | ✅              | Dumped to and loaded from `maps/<name>.d3dbsp` (IBSP v37).                                      |
+| GameWorldMp               | ✅              | ✅              | Dumped to and loaded from `maps/<name>.d3dbsp` (IBSP v37).                                      |
+| MapEnts                   | ✅              | ✅              | Dumped to and loaded from `maps/<name>.d3dbsp` (IBSP v37).                                      |
+| FxWorld                   | ✅              | ✅              | Dumped to and loaded from `maps/<name>.d3dbsp` (IBSP v37).                                      |
+| GfxWorld                  | ✅              | ✅              | Dumped to and loaded from `maps/<name>.d3dbsp` (IBSP v37).                                      |
 | GfxLightDef               | ✅              | ✅              |                                                                                                 |
 | Font_s                    | ✅              | ✅              |                                                                                                 |
 | MenuList                  | ✅              | ✅              | The output is decompiled. The result will not be the same as the input.                         |
@@ -75,7 +75,7 @@ are supported to be dumped to disk (using `Unlinker`) and loaded from disk (usin
 | StructuredDataDefSet      | ✅              | ✅              | The format is custom due to lacking information about original format.                          |
 | TracerDef                 | ✅              | ✅              |                                                                                                 |
 | VehicleDef                | ✅              | ✅              |                                                                                                 |
-| AddonMapEnts              | ✅              | ✅              | See MapEnts.                                                                                    |
+| AddonMapEnts              | ✅              | ✅              | Entity string in `<name>`, triggers in `<name>.json`.                                           |
 
 ## IW5 (Call of Duty: Modern Warfare 3)
 

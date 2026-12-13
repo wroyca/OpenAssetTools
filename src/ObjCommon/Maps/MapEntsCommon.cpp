@@ -8,11 +8,6 @@ namespace map_ents
     {
         return std::format("{}.ents", assetName);
     }
-
-    std::string GetTriggersFileNameForAssetName(const std::string& assetName)
-    {
-        return std::format("{}.ents.json", assetName);
-    }
 } // namespace map_ents
 
 namespace addon_map_ents
