@@ -39,43 +39,43 @@ are supported to be dumped to disk (using `Unlinker`) and loaded from disk (usin
 
 ## IW4 (Call of Duty: Modern Warfare 2)
 
-| Asset Type                | Dumping Support | Loading Support | Notes                                                                        |
-|---------------------------|-----------------|-----------------|------------------------------------------------------------------------------|
-| PhysPreset                | ✅              | ✅              |                                                                              |
-| PhysCollmap               | ❌              | ❌              |                                                                              |
-| XAnimParts                | ✅              | ✅              |                                                                              |
-| XModel                    | ✅              | ✅              | Model data can be exported to `XMODEL_EXPORT/XMODEL_BIN`, `OBJ`, `GLB/GLTF`. |
-| Material                  | ✅              | ✅              |                                                                              |
-| MaterialPixelShader       | ✅              | ✅              | Only dumps/loads shader bytecode.                                            |
-| MaterialVertexShader      | ✅              | ✅              | Only dumps/loads shader bytecode.                                            |
-| MaterialVertexDeclaration | ✅              | ✅              |                                                                              |
-| MaterialTechniqueSet      | ✅              | ✅              |                                                                              |
-| GfxImage                  | ✅              | ❌              |                                                                              |
-| snd_alias_list_t          | ❌              | ❌              |                                                                              |
-| SndCurve                  | ✅              | ✅              |                                                                              |
-| LoadedSound               | ✅              | ❌              |                                                                              |
-| clipMap_t                 | ❌              | ❌              |                                                                              |
-| ComWorld                  | ❌              | ❌              |                                                                              |
-| GameWorldSp               | ❌              | ❌              |                                                                              |
-| GameWorldMp               | ❌              | ❌              |                                                                              |
-| MapEnts                   | ⁉️               | ❌              | Entity string can be exported. Binary data currently not.                    |
-| FxWorld                   | ❌              | ❌              |                                                                              |
-| GfxWorld                  | ❌              | ❌              |                                                                              |
-| GfxLightDef               | ✅              | ✅              |                                                                              |
-| Font_s                    | ✅              | ✅              |                                                                              |
-| MenuList                  | ✅              | ✅              | The output is decompiled. The result will not be the same as the input.      |
-| menuDef_t                 | ✅              | ✅              | See menulist.                                                                |
-| LocalizeEntry             | ✅              | ✅              |                                                                              |
-| WeaponCompleteDef         | ✅              | ✅              |                                                                              |
-| FxEffectDef               | ❌              | ❌              |                                                                              |
-| FxImpactTable             | ❌              | ❌              |                                                                              |
-| RawFile                   | ✅              | ✅              |                                                                              |
-| StringTable               | ✅              | ✅              |                                                                              |
-| LeaderboardDef            | ✅              | ✅              |                                                                              |
-| StructuredDataDefSet      | ✅              | ✅              | The format is custom due to lacking information about original format.       |
-| TracerDef                 | ✅              | ✅              |                                                                              |
-| VehicleDef                | ✅              | ✅              |                                                                              |
-| AddonMapEnts              | ⁉️               | ❌              | MapEnts String can be exported. Binary data currently not.                   |
+| Asset Type                | Dumping Support | Loading Support | Notes                                                                                           |
+|---------------------------|-----------------|-----------------|-------------------------------------------------------------------------------------------------|
+| PhysPreset                | ✅              | ✅              |                                                                                                 |
+| PhysCollmap               | ✅              | ✅              | Dumped to and loaded from `phys_collmaps/<name>.json`. The `.map` export has no brush data yet. |
+| XAnimParts                | ✅              | ✅              |                                                                                                 |
+| XModel                    | ✅              | ✅              | Model data can be exported to `XMODEL_EXPORT/XMODEL_BIN`, `OBJ`, `GLB/GLTF`.                    |
+| Material                  | ✅              | ✅              |                                                                                                 |
+| MaterialPixelShader       | ✅              | ✅              | Only dumps/loads shader bytecode.                                                               |
+| MaterialVertexShader      | ✅              | ✅              | Only dumps/loads shader bytecode.                                                               |
+| MaterialVertexDeclaration | ✅              | ✅              |                                                                                                 |
+| MaterialTechniqueSet      | ✅              | ✅              |                                                                                                 |
+| GfxImage                  | ✅              | ✅              |                                                                                                 |
+| snd_alias_list_t          | ✅              | ✅              |                                                                                                 |
+| SndCurve                  | ✅              | ✅              |                                                                                                 |
+| LoadedSound               | ✅              | ✅              |                                                                                                 |
+| clipMap_t                 | ✅              | ✅              | Dumped to and loaded from `clipmap_mp/<name>.json` (`clipmap_sp` in singleplayer zones).        |
+| ComWorld                  | ✅              | ✅              | Dumped to and loaded from `comworld/<name>.json`.                                               |
+| GameWorldSp               | ✅              | ✅              | Dumped to and loaded from `gameworld_sp/<name>.json`.                                           |
+| GameWorldMp               | ✅              | ✅              | Dumped to and loaded from `gameworld_mp/<name>.json`.                                           |
+| MapEnts                   | ✅              | ✅              | Entity string in `<name>.ents`, triggers and stages in `<name>.ents.json`.                      |
+| FxWorld                   | ✅              | ✅              | Dumped to and loaded from `fxworld/<name>.json`.                                                |
+| GfxWorld                  | ✅              | ✅              | Dumped to and loaded from `gfxworld/<name>.json`.                                               |
+| GfxLightDef               | ✅              | ✅              |                                                                                                 |
+| Font_s                    | ✅              | ✅              |                                                                                                 |
+| MenuList                  | ✅              | ✅              | The output is decompiled. The result will not be the same as the input.                         |
+| menuDef_t                 | ✅              | ✅              | See menulist.                                                                                   |
+| LocalizeEntry             | ✅              | ✅              |                                                                                                 |
+| WeaponCompleteDef         | ✅              | ✅              |                                                                                                 |
+| FxEffectDef               | ✅              | ✅              | Dumped to and loaded from `fx/<name>.efx`.                                                      |
+| FxImpactTable             | ✅              | ✅              | Dumped to and loaded from `impactfx/<name>.json`.                                               |
+| RawFile                   | ✅              | ✅              |                                                                                                 |
+| StringTable               | ✅              | ✅              |                                                                                                 |
+| LeaderboardDef            | ✅              | ✅              |                                                                                                 |
+| StructuredDataDefSet      | ✅              | ✅              | The format is custom due to lacking information about original format.                          |
+| TracerDef                 | ✅              | ✅              |                                                                                                 |
+| VehicleDef                | ✅              | ✅              |                                                                                                 |
+| AddonMapEnts              | ✅              | ✅              | See MapEnts.                                                                                    |
 
 ## IW5 (Call of Duty: Modern Warfare 3)
 
