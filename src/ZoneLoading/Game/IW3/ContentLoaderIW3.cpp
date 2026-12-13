@@ -49,9 +49,6 @@ void ContentLoader::LoadXAsset(const bool atStreamStart) const
             m_zone.m_asset_list.emplace_back(assetInfo);                                                                                                       \
         break;                                                                                                                                                 \
     }
-#define SKIP_ASSET(type_index, typeName, headerEntry)                                                                                                          \
-    case type_index:                                                                                                                                           \
-        break;
 
     assert(varXAsset != nullptr);
 
@@ -82,7 +79,14 @@ void ContentLoader::LoadXAsset(const bool atStreamStart) const
         LOAD_ASSET(ASSET_TYPE_MENU, menuDef_t, menu)
         LOAD_ASSET(ASSET_TYPE_LOCALIZE_ENTRY, LocalizeEntry, localize)
         LOAD_ASSET(ASSET_TYPE_WEAPON, WeaponDef, weapon)
-        SKIP_ASSET(ASSET_TYPE_SNDDRIVER_GLOBALS, SndDriverGlobals, sndDriverGlobals)
+    case ASSET_TYPE_SNDDRIVER_GLOBALS:
+    {
+        auto* globals = m_zone.Memory().Alloc<SndDriverGlobals>();
+        globals->name = m_zone.Memory().Dup("singleton");
+        varXAsset->header.sndDriverGlobals = globals;
+        m_zone.m_asset_list.emplace_back(m_zone.m_pools.AddAsset(ASSET_TYPE_SNDDRIVER_GLOBALS, globals->name, globals, {}, {}, {}));
+        break;
+    }
         LOAD_ASSET(ASSET_TYPE_FX, FxEffectDef, fx)
         LOAD_ASSET(ASSET_TYPE_IMPACT_FX, FxImpactTable, impactFx)
         LOAD_ASSET(ASSET_TYPE_RAWFILE, RawFile, rawfile)

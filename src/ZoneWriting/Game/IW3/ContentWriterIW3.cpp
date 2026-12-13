@@ -5,6 +5,8 @@
 #include "Writing/WritingException.h"
 
 #include <cassert>
+#include <cstdint>
+#include <cstring>
 #include <format>
 #include <optional>
 #include <unordered_set>
@@ -154,11 +156,16 @@ void ContentWriter::CreateXAssetList(XAssetList& xAssetList, MemoryManager& memo
         xAssetList.assetCount = static_cast<int>(assets.size());
         xAssetList.assets = memory.Alloc<XAsset>(assets.size());
 
+        auto gameWorldSp = m_zone.m_pools.PoolAssets<AssetGameWorldSp>();
+        const auto singlePlayer = gameWorldSp.begin() != gameWorldSp.end();
+
         auto index = 0u;
         for (const auto* assetInfo : assets)
         {
             auto& asset = xAssetList.assets[index++];
             asset.type = static_cast<XAssetType>(assetInfo->m_type);
+            if (asset.type == ASSET_TYPE_CLIPMAP_PVS && singlePlayer)
+                asset.type = ASSET_TYPE_CLIPMAP;
             asset.header.data = assetInfo->m_ptr;
         }
     }
@@ -198,9 +205,6 @@ void ContentWriter::WriteXAsset(const bool atStreamStart)
         writer.Write(varXAsset->header.headerEntry, varXAssetWritten.AtOffset(4));                                                                             \
         break;                                                                                                                                                 \
     }
-#define SKIP_ASSET(type_index, typeName, headerEntry)                                                                                                          \
-    case type_index:                                                                                                                                           \
-        break;
 
     assert(varXAsset != nullptr);
 
@@ -231,7 +235,12 @@ void ContentWriter::WriteXAsset(const bool atStreamStart)
         WRITE_ASSET(ASSET_TYPE_MENU, menuDef_t, menu)
         WRITE_ASSET(ASSET_TYPE_LOCALIZE_ENTRY, LocalizeEntry, localize)
         WRITE_ASSET(ASSET_TYPE_WEAPON, WeaponDef, weapon)
-        SKIP_ASSET(ASSET_TYPE_SNDDRIVER_GLOBALS, SndDriverGlobals, sndDriverGlobals)
+    case ASSET_TYPE_SNDDRIVER_GLOBALS:
+    {
+        constexpr uint32_t LINKER_SOUND_DRIVER_GLOBALS = 0x51C354u;
+        std::memcpy(varXAssetWritten.AtOffset(4).Offset(), &LINKER_SOUND_DRIVER_GLOBALS, sizeof(LINKER_SOUND_DRIVER_GLOBALS));
+        break;
+    }
         WRITE_ASSET(ASSET_TYPE_FX, FxEffectDef, fx)
         WRITE_ASSET(ASSET_TYPE_IMPACT_FX, FxImpactTable, impactFx)
         WRITE_ASSET(ASSET_TYPE_RAWFILE, RawFile, rawfile)
@@ -244,7 +253,6 @@ void ContentWriter::WriteXAsset(const bool atStreamStart)
     }
 
 #undef WRITE_ASSET
-#undef SKIP_ASSET
 }
 
 void ContentWriter::WriteXAssetArray(const bool atStreamStart, const size_t count)

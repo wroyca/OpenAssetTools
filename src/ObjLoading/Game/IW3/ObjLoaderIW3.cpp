@@ -108,6 +108,26 @@ namespace
         collection.AddAssetCreator(std::make_unique<GlobalAssetPoolsLoader<AssetStringTable>>(zone));
     }
 
+    class SoundDriverGlobalsLoader final : public AssetCreator<AssetSoundDriverGlobals>
+    {
+    public:
+        explicit SoundDriverGlobalsLoader(MemoryManager& memory)
+            : m_memory(memory)
+        {
+        }
+
+        AssetCreationResult CreateAsset(const std::string& assetName, AssetCreationContext& context) override
+        {
+            auto* globals = m_memory.Alloc<SndDriverGlobals>();
+            globals->name = m_memory.Dup(assetName.c_str());
+
+            return AssetCreationResult::Success(context.AddAsset<AssetSoundDriverGlobals>(assetName, globals));
+        }
+
+    private:
+        MemoryManager& m_memory;
+    };
+
     void ConfigureLoaders(AssetCreatorCollection& collection, Zone& zone, ISearchPath& searchPath, IGdtQueryable& gdt)
     {
         auto& memory = zone.Memory();
@@ -136,7 +156,7 @@ namespace
         collection.AddAssetCreator(localize::CreateLoaderIW3(memory, searchPath, zone));
         collection.AddAssetCreator(weapon::CreateRawLoaderIW3(memory, searchPath, zone));
         collection.AddAssetCreator(weapon::CreateGdtLoaderIW3(memory, searchPath, gdt, zone));
-        // collection.AddAssetCreator(std::make_unique<AssetLoaderSoundDriverGlobals>(memory));
+        collection.AddAssetCreator(std::make_unique<SoundDriverGlobalsLoader>(memory));
         collection.AddAssetCreator(fx::CreateEffectDefLoaderIW3(memory, searchPath));
         collection.AddAssetCreator(fx::CreateImpactTableLoaderIW3(memory, searchPath, zone));
         collection.AddAssetCreator(raw_file::CreateLoaderIW3(memory, searchPath));
