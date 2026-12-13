@@ -1830,11 +1830,7 @@ namespace
         return PackRgba(bytes[0], bytes[1], bytes[2], bytes[3]);
     }
 
-    // Return the index of the first known color correction that every pixel
-    // of the probe image has a source color under, or the default one if
-    // none does.
-    //
-    [[nodiscard]] size_t FindReflectionProbeColorCorrection(const char* imageData)
+    [[nodiscard]] std::optional<size_t> FindReflectionProbeColorCorrection(const char* imageData)
     {
         const auto pixelCount = REFLECTION_PROBE_RAW_DATA_SIZE / REFLECTION_PROBE_PIXEL_SIZE;
         const auto correctionCount = d3dbsp::KnownReflectionProbeColorCorrections().size();
@@ -1850,18 +1846,9 @@ namespace
                 return correctionIndex;
         }
 
-        return 0uz;
+        return std::nullopt;
     }
 
-    // The raw probe data has the layout of the runtime image, which the
-    // loader copies pixel by pixel, so the inverted pixels are written in the
-    // same order.
-    //
-    // Some colors have no source color under the correction when it isn't the
-    // one the probe was made with. For those we estimate one that transforms
-    // into a color that does have one, so the next dump of the linked result
-    // doesn't change it again.
-    //
     void AppendInvertedReflectionProbePixels(std::vector<std::byte>& out, const char* imageData, const size_t correctionIndex)
     {
         const auto& correction = d3dbsp::KnownReflectionProbeColorCorrections()[correctionIndex];
@@ -1887,14 +1874,11 @@ namespace
     {
         std::vector<std::byte> data;
 
-        // The indices of the known color corrections the probes name.
         std::vector<size_t> corrections;
+
+        std::vector<std::pair<size_t, const char*>> uncorrectedProbes;
     };
 
-    // The linker doesn't keep the name of the color correction a probe was
-    // made with, so we find one that makes the same image. A probe with the
-    // default correction gets no name, which the linker reads as "default".
-    //
     [[nodiscard]] ReflectionProbeRecords BuildReflectionProbeRecords(const GfxWorld& world)
     {
         ReflectionProbeRecords records;
@@ -1911,7 +1895,11 @@ namespace
             if (!loadDef || loadDef->resourceSize != REFLECTION_PROBE_RAW_DATA_SIZE)
                 return {};
 
-            const auto correctionIndex = FindReflectionProbeColorCorrection(loadDef->data);
+            const auto foundCorrection = FindReflectionProbeColorCorrection(loadDef->data);
+            if (!foundCorrection)
+                records.uncorrectedProbes.emplace_back(probeIndex, loadDef->data);
+
+            const auto correctionIndex = foundCorrection.value_or(0uz);
             if (std::ranges::find(records.corrections, correctionIndex) == records.corrections.end())
                 records.corrections.emplace_back(correctionIndex);
 
@@ -1958,8 +1946,23 @@ namespace
         }
     }
 
-    // The game's GfxAabbTree is 44 bytes, and the children offset of a node
-    // counts in those, whatever the size of our own structure.
+    void DumpUncorrectedReflectionProbes(AssetDumpingContext& context, const std::string& bspName, const std::vector<std::pair<size_t, const char*>>& probes)
+    {
+        if (probes.empty())
+            return;
+
+        const auto assetFile = context.OpenAssetFile(std::format("{}.probes", bspName));
+        if (!assetFile)
+            return;
+
+        for (const auto& [probeIndex, pixels] : probes)
+        {
+            const auto index = static_cast<uint32_t>(probeIndex);
+            assetFile->write(reinterpret_cast<const char*>(&index), sizeof(index));
+            assetFile->write(pixels, REFLECTION_PROBE_RAW_DATA_SIZE);
+        }
+    }
+
     constexpr auto GAME_AABB_TREE_SIZE = 44;
 
     [[nodiscard]] const GfxAabbTree* AabbTreeChildren(const GfxCell& cell, const GfxAabbTree& tree)
@@ -2584,6 +2587,39 @@ namespace
             }
         }
 
+        {
+            const auto radiantPitches = RadiantAngleCandidates(derived.angles[0]);
+            const auto radiantYaws = RadiantAngleCandidates(derived.angles[1]);
+            const auto radiantRolls = RadiantAngleCandidates(derived.angles[2]);
+            for (const auto scale : scales)
+            {
+                const auto reloadedScale = ReloadedScale(scale);
+                for (const auto pitch : radiantPitches)
+                {
+                    for (const auto yaw : radiantYaws)
+                    {
+                        if (error({pitch, yaw, derived.angles[2]}, reloadedScale, false) != 0u)
+                            continue;
+
+                        for (const auto roll : radiantRolls)
+                        {
+                            const auto candidateError = error({pitch, yaw, roll}, reloadedScale, true);
+                            if (candidateError < bestError)
+                            {
+                                bestError = candidateError;
+                                best = {
+                                    {pitch, yaw, roll},
+                                    scale
+                                };
+                                if (candidateError == 0u)
+                                    return best;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         return best;
     }
 
@@ -2984,9 +3020,40 @@ namespace
         out += "}\n";
     }
 
+    void AppendDynBrushEntity(std::string& out, const DynEntityDef& dynEnt)
+    {
+        const auto typeName = DynEntityTypeName(dynEnt.type);
+        if (typeName.empty())
+            return;
+
+        const auto angles = FindDynEntityAngles(dynEnt);
+        out += "{\n";
+        if (const auto* physPresetName = NameOf(dynEnt.physPreset); physPresetName && *physPresetName && std::string_view(physPresetName) != "default")
+            out += std::format("\"physPreset\" \"{}\"\n", physPresetName);
+        AppendFloat3Field(out, "origin", dynEnt.pose.origin);
+        out += std::format("\"type\" \"{}\"\n", typeName);
+        out += std::format("\"angles\" \"{} {} {}\"\n", FormatAngle(angles[0]), FormatAngle(angles[1]), FormatAngle(angles[2]));
+        if (DynEntityQuatError(dynEnt, angles) != 0u)
+        {
+            const auto& quat = dynEnt.pose.quat;
+            out += std::format("\"quat\" \"{:.9g} {:.9g} {:.9g} {:.9g}\"\n", quat[0], quat[1], quat[2], quat[3]);
+        }
+
+        if (dynEnt.health != 0)
+            out += std::format("\"health\" \"{}\"\n", dynEnt.health);
+        if (const auto* destroyFxName = NameOf(dynEnt.destroyFx); destroyFxName && *destroyFxName)
+            out += std::format("\"destroyEfx\" \"{}\"\n", destroyFxName);
+        AppendDynEntityMassFields(out, dynEnt);
+        if (dynEnt.physicsBrushModel != 0u)
+            out += std::format("\"physicsmodel\" \"*{}\"\n", dynEnt.physicsBrushModel);
+        out += std::format("\"model\" \"*{}\"\n", dynEnt.brushModel);
+        out += "\"classname\" \"dyn_brushmodel\"\n";
+        out += "}\n";
+    }
+
     void AppendDynModelEntities(std::string& out, const clipMap_t* clipMap)
     {
-        if (!clipMap || !clipMap->dynEntDefList[0])
+        if (!clipMap || (!clipMap->dynEntDefList[0] && !clipMap->dynEntDefList[1]))
             return;
 
         if (!out.empty() && out.back() != '\n')
@@ -2995,8 +3062,17 @@ namespace
         // dyn_model source entities are consumed into clipMap dynEnt arrays by
         // linker_pc. Reconstruct the source-side entity blocks from the runtime
         // model dynents so dumped BSPs remain useful in Radiant and relinking.
-        for (auto dynEntIndex = 0uz; dynEntIndex < clipMap->dynEntCount[0]; dynEntIndex++)
-            AppendDynModelEntity(out, clipMap->dynEntDefList[0][dynEntIndex]);
+        if (clipMap->dynEntDefList[0])
+        {
+            for (auto dynEntIndex = 0uz; dynEntIndex < clipMap->dynEntCount[0]; dynEntIndex++)
+                AppendDynModelEntity(out, clipMap->dynEntDefList[0][dynEntIndex]);
+        }
+
+        if (clipMap->dynEntDefList[1])
+        {
+            for (auto dynEntIndex = 0uz; dynEntIndex < clipMap->dynEntCount[1]; dynEntIndex++)
+                AppendDynBrushEntity(out, clipMap->dynEntDefList[1][dynEntIndex]);
+        }
     }
 
     [[nodiscard]] std::vector<std::byte> BuildEntities(const MapEnts& mapEnts, const clipMap_t* clipMap, const GfxWorld* world)
@@ -3369,34 +3445,58 @@ namespace map_d3dbsp
         writeTime(sun::DVAR_GLARE_FADE_IN, flare.glareFadeInTime);
         writeTime(sun::DVAR_GLARE_FADE_OUT, flare.glareFadeOutTime);
 
-        // The flare has the direction of the sun effect, so we look for a
-        // pitch that gives its height, and then a yaw that gives the rest.
         const auto& forward = flare.sunFxPosition;
-        const auto pitches = FindSunDvarTexts(
-            -std::asin(std::clamp(static_cast<double>(forward[2]), -1.0, 1.0)) / 0.01745329238474369,
-            [&forward](const float pitch)
-            {
-                return sun::AnglesToForward(pitch, 0.0f)[2] == forward[2];
-            },
-            32u);
+        const auto pitchCenter = -std::asin(std::clamp(static_cast<double>(forward[2]), -1.0, 1.0)) / 0.01745329238474369;
         const auto yawCenter = std::atan2(static_cast<double>(forward[1]), static_cast<double>(forward[0])) / 0.01745329238474369;
-        std::string position;
-        for (const auto& pitchText : pitches)
+
+        struct SunAngleForm
         {
-            const auto pitch = sun::ParseFloat(pitchText);
-            const auto yaws = FindSunDvarTexts(
-                yawCenter,
-                [pitch, &forward](const float yaw)
+            double pitch;
+            double yaw;
+        };
+
+        const SunAngleForm forms[]{
+            {pitchCenter,          yawCenter        },
+            {-180.0 - pitchCenter, yawCenter + 180.0},
+            {180.0 - pitchCenter,  yawCenter - 180.0},
+            {pitchCenter - 360.0,  yawCenter        },
+            {pitchCenter + 360.0,  yawCenter        },
+        };
+
+        std::string position;
+        for (const auto& form : forms)
+        {
+            const auto pitches = FindSunDvarTexts(
+                form.pitch,
+                [&forward](const float pitch)
                 {
-                    const auto candidate = sun::AnglesToForward(pitch, yaw);
-                    return candidate[0] == forward[0] && candidate[1] == forward[1];
+                    return sun::AnglesToForward(pitch, 0.0f)[2] == forward[2];
                 },
-                1u);
-            if (!yaws.empty())
+                32u);
+
+            for (const auto turn : {0.0, 360.0, -360.0, 720.0})
             {
-                position = std::format("{} {} 0", pitchText, yaws.front());
-                break;
+                for (const auto& pitchText : pitches)
+                {
+                    if (!position.empty())
+                        break;
+
+                    const auto pitch = sun::ParseFloat(pitchText);
+                    const auto yaws = FindSunDvarTexts(
+                        form.yaw + turn,
+                        [pitch, &forward](const float yaw)
+                        {
+                            const auto candidate = sun::AnglesToForward(pitch, yaw);
+                            return candidate[0] == forward[0] && candidate[1] == forward[1];
+                        },
+                        1u);
+                    if (!yaws.empty())
+                        position = std::format("{} {} 0", pitchText, yaws.front());
+                }
             }
+
+            if (!position.empty())
+                break;
         }
 
         if (position.empty())
@@ -3473,12 +3573,8 @@ namespace map_d3dbsp
         auto reflectionProbeRecords = BuildReflectionProbeRecords(*world);
         AddLump(lumps, LUMP_REFLECTION_PROBES, std::move(reflectionProbeRecords.data));
         DumpReflectionProbeColorCorrections(context, reflectionProbeRecords.corrections);
+        DumpUncorrectedReflectionProbes(context, world->name, reflectionProbeRecords.uncorrectedProbes);
 
-        // Keep the vertex layer data even when it's only the 4 bytes linker_pc
-        // puts there for the unlayered geometry. It copies them from a stack
-        // variable it never sets, so they're whatever was left there, and
-        // the loader can only reproduce them from here.
-        //
         if (world->vld.data && world->vertexLayerDataSize > 0u)
         {
             const auto* data = reinterpret_cast<const std::byte*>(world->vld.data);

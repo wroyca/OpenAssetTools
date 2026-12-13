@@ -145,7 +145,7 @@ namespace
         collection.AddAssetCreator(sound::CreateLoadedSoundLoaderIW3(memory, searchPath));
         collection.AddAssetCreator(map_d3dbsp::CreateClipMapPvsLoaderIW3(memory, searchPath));
         collection.AddAssetCreator(map_d3dbsp::CreateComWorldLoaderIW3(memory, searchPath));
-        collection.AddAssetCreator(map_d3dbsp::CreateGameWorldSpLoaderIW3(memory, searchPath));
+        collection.AddAssetCreator(map_d3dbsp::CreateGameWorldSpLoaderIW3(memory, searchPath, zone));
         collection.AddAssetCreator(map_d3dbsp::CreateGameWorldMpLoaderIW3(memory, searchPath));
         collection.AddAssetCreator(map_d3dbsp::CreateMapEntsLoaderIW3(memory, searchPath));
         collection.AddAssetCreator(map_d3dbsp::CreateGfxWorldLoaderIW3(memory, searchPath));
