@@ -8,6 +8,7 @@
 #include "Utils/Logging/Log.h"
 #include "Weapon/WeaponCommon.h"
 
+#include <algorithm>
 #include <array>
 #include <cassert>
 #include <cstring>
@@ -66,13 +67,7 @@ namespace
             }
 
             assert(std::extent_v<decltype(bounceSoundSuffixes)> == SURF_TYPE_NUM);
-            *bounceSound = m_memory.Alloc<SndAliasCustom>(SURF_TYPE_NUM);
-            for (auto i = 0u; i < SURF_TYPE_NUM; i++)
-            {
-                const auto currentBounceSound = value + bounceSoundSuffixes[i];
-
-                (*bounceSound)[i].name = m_context.GetZoneAssetCreationState<SndAliasNameState>().Get(m_memory, currentBounceSound);
-            }
+            *bounceSound = m_context.GetZoneAssetCreationState<SndAliasNameState>().GetBounceSounds(m_memory, value, bounceSoundSuffixes, SURF_TYPE_NUM);
 
             return true;
         }
@@ -129,7 +124,7 @@ namespace
             if (ConvertString(value, field.iOffset))
             {
                 if (!value.empty())
-                    m_registration.AddIndirectAssetReference(m_context.LoadIndirectAssetReference<AssetXAnim>(value));
+                    m_anim_names.emplace_back(value);
 
                 return true;
             }
@@ -226,13 +221,20 @@ namespace
             : InfoStringToStructConverter(infoString, &weaponDef, zoneScriptStrings, memory, context, registration, fields, fieldCount)
         {
         }
+
+        void LoadAnims()
+        {
+            for (auto animName : m_anim_names)
+            {
+                utils::MakeStringLowerCase(animName);
+                m_registration.AddIndirectAssetReference(m_context.LoadIndirectAssetReference<AssetXAnim>(animName));
+            }
+        }
+
+    private:
+        std::vector<std::string> m_anim_names;
     };
 
-    // Set the string fields of a new weapon to empty strings, as linker_pc
-    // does before it parses the weapon file. The animations are left out:
-    // they only get a name from the file, and the root animation, which the
-    // file doesn't name, stays null.
-    //
     void InitWeaponDef(WeaponDef& weapon)
     {
         for (const auto& field : weapon_fields)
@@ -249,6 +251,7 @@ namespace
                            int& originalGraphKnotCount,
                            vec2_t*& graphKnots,
                            int& graphKnotCount,
+                           MemoryManager& memory,
                            AssetCreationContext& context)
     {
         auto* accuracyGraphAsset = context.LoadSubAsset<SubAssetAccuracyGraph>(graphName);
@@ -261,16 +264,21 @@ namespace
         assert(accuracyGraphAsset->m_used_script_strings.empty());
         assert(accuracyGraphAsset->m_indirect_asset_references.empty());
 
-        originalGraphKnots = accuracyGraph->graphKnots;
-        originalGraphKnotCount = accuracyGraph->graphKnotCount;
-
-        graphKnots = accuracyGraph->graphKnots;
         graphKnotCount = accuracyGraph->graphKnotCount;
+        graphKnots = nullptr;
+        if (graphKnotCount > 0)
+        {
+            graphKnots = memory.Alloc<vec2_t>(static_cast<size_t>(graphKnotCount));
+            std::copy_n(accuracyGraph->graphKnots, graphKnotCount, graphKnots);
+        }
+
+        originalGraphKnots = graphKnots;
+        originalGraphKnotCount = graphKnotCount;
 
         return true;
     }
 
-    bool LoadAccuracyGraphs(WeaponDef& weaponDef, AssetCreationContext& context)
+    bool LoadAccuracyGraphs(WeaponDef& weaponDef, MemoryManager& memory, AssetCreationContext& context)
     {
         if (weaponDef.aiVsAiAccuracyGraphName && weaponDef.aiVsAiAccuracyGraphName[0])
         {
@@ -279,6 +287,7 @@ namespace
                                    weaponDef.originalAiVsAiAccuracyGraphKnotCount,
                                    weaponDef.aiVsAiAccuracyGraphKnots,
                                    weaponDef.aiVsAiAccuracyGraphKnotCount,
+                                   memory,
                                    context))
             {
                 return false;
@@ -292,6 +301,7 @@ namespace
                                    weaponDef.originalAiVsPlayerAccuracyGraphKnotCount,
                                    weaponDef.aiVsPlayerAccuracyGraphKnots,
                                    weaponDef.aiVsPlayerAccuracyGraphKnotCount,
+                                   memory,
                                    context))
             {
                 return false;
@@ -338,6 +348,9 @@ namespace
 
     void SetupTransitionTimes(WeaponDef& weapon)
     {
+        if (strcmp(weapon.szInternalName, "none") == 0)
+            return;
+
         if (weapon.iAdsTransInTime <= 0)
             weapon.fOOPosAnimLength[0] = 1.0f / 300.0f; // 0.0033333334f;
         else
@@ -416,7 +429,9 @@ namespace weapon
             return AssetCreationResult::Failure();
         }
 
-        if (!LoadAccuracyGraphs(*weaponDef, context))
+        converter.LoadAnims();
+
+        if (!LoadAccuracyGraphs(*weaponDef, m_memory, context))
         {
             con::error("Failed to load accuracy tables of weapon: \"{}\"", assetName);
             return AssetCreationResult::Failure();

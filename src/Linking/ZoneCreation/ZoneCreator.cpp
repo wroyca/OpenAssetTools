@@ -81,15 +81,12 @@ namespace zone_creator
         const auto scriptStringsAssetEnd = context.m_definition->m_script_strings_assets.end();
         for (auto assetIndex = 0uz; assetIndex < context.m_definition->m_assets.size(); ++assetIndex)
         {
-            // Add the script strings of the assets of other zones that come
-            // before this one, as the game's linker does when it loads them.
-            //
             for (; scriptStringsAsset != scriptStringsAssetEnd && scriptStringsAsset->m_asset_index <= assetIndex; ++scriptStringsAsset)
-                creationContext.AddScriptStringsOfIgnoredAsset(scriptStringsAsset->m_asset_type, scriptStringsAsset->m_asset_name);
+                creationContext.LoadUnreferencedAssetGeneric(scriptStringsAsset->m_asset_type, scriptStringsAsset->m_asset_name);
 
             const auto& assetEntry = context.m_definition->m_assets[assetIndex];
-            auto* createdAsset = creationContext.LoadDependencyGeneric(assetEntry.m_asset_type, assetEntry.m_asset_name);
             const auto assetCountBefore = zone->m_pools.GetTotalAssetCount();
+            auto* createdAsset = creationContext.LoadDependencyGeneric(assetEntry.m_asset_type, assetEntry.m_asset_name);
 
             if (!createdAsset)
                 return nullptr;

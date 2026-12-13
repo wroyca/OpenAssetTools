@@ -164,9 +164,9 @@ namespace IW3
     static_assert(std::extent_v<decltype(weapIconRatioNames)> == WEAPON_ICON_RATIO_NUM);
 
     inline const char* bounceSoundSuffixes[]{
-        "_default", "_bark",   "_brick",   "_carpet",  "_cloth",   "_concrete", "_dirt",    "_flesh", "_foliage",       "_glass",
-        "_grass",   "_gravel", "_ice",     "_metal",   "_mud",     "_paper",    "_plaster", "_rock",  "_sand",          "_snow",
-        "_water",   "_wood",   "_asphalt", "_ceramic", "_plastic", "_rubber",   "_cushion", "_fruit", "_painted_metal",
+        "_default", "_bark",   "_brick",   "_carpet",  "_cloth",   "_concrete", "_dirt",    "_flesh", "_foliage",      "_glass",
+        "_grass",   "_gravel", "_ice",     "_metal",   "_mud",     "_paper",    "_plaster", "_rock",  "_sand",         "_snow",
+        "_water",   "_wood",   "_asphalt", "_ceramic", "_plastic", "_rubber",   "_cushion", "_fruit", "_paintedmetal",
     };
     static_assert(std::extent_v<decltype(bounceSoundSuffixes)> == SURF_TYPE_NUM);
 } // namespace IW3
