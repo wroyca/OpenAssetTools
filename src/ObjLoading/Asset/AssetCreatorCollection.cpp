@@ -59,24 +59,31 @@ AssetCreationResult AssetCreatorCollection::CreateAsset(const asset_type_t asset
     {
         for (const auto& creator : m_asset_creators_by_type[assetType])
         {
-            const auto result = creator->CreateAsset(assetName, context);
+            const auto result = CreateAssetWith(*creator, assetType, assetName, context);
             if (result.HasTakenAction())
-            {
-                // Post process asset if creation was successful
-                if (result.HasBeenSuccessful())
-                {
-                    assert(static_cast<unsigned>(assetType) < m_asset_post_processors_by_type.size());
-                    for (auto* postProcessor : m_asset_post_processors_by_type[assetType])
-                        postProcessor->PostProcessAsset(*result.GetAssetInfo(), context);
-                }
-
-                // Return result that was either successful or failed
                 return result;
-            }
         }
     }
 
     return AssetCreationResult::NoAction();
+}
+
+AssetCreationResult AssetCreatorCollection::CreateAssetWith(IAssetCreator& creator,
+                                                            const asset_type_t assetType,
+                                                            const std::string& assetName,
+                                                            AssetCreationContext& context) const
+{
+    const auto result = creator.CreateAsset(assetName, context);
+
+    // Post process asset if creation was successful
+    if (result.HasBeenSuccessful())
+    {
+        assert(static_cast<unsigned>(assetType) < m_asset_post_processors_by_type.size());
+        for (auto* postProcessor : m_asset_post_processors_by_type[assetType])
+            postProcessor->PostProcessAsset(*result.GetAssetInfo(), context);
+    }
+
+    return result;
 }
 
 AssetCreationResult

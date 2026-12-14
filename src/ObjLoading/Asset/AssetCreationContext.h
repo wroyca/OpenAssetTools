@@ -9,6 +9,8 @@
 #include "Zone/AssetList/AssetList.h"
 #include "Zone/ZoneTypes.h"
 
+#include <cstdint>
+#include <map>
 #include <memory>
 #include <set>
 #include <string>
@@ -17,6 +19,15 @@
 #include <utility>
 
 class AssetCreatorCollection;
+class IAssetCreator;
+
+enum class AssetReservationResult : std::uint8_t
+{
+    RESERVED,
+    ALREADY_EXISTS,
+    IGNORED,
+    ALREADY_RESERVED
+};
 
 class IgnoredAssetLookup
 {
@@ -119,13 +130,24 @@ public:
 
     void AddScriptStringsOfIgnoredAsset(asset_type_t assetType, const std::string& assetName);
 
+    AssetReservationResult ReserveAsset(asset_type_t assetType, const std::string& assetName, IAssetCreator& creator);
+
     template<SubAssetDefinition SubAsset_t> [[nodiscard]] AssetPoolIterators<SubAsset_t> PoolSubAssets() const
     {
         return AssetPoolIterators<SubAsset_t>(*m_sub_asset_pools[SubAsset_t::EnumEntry]);
     }
 
 private:
+    struct AssetReservation
+    {
+        IAssetCreator* m_creator;
+        bool m_creating;
+    };
+
     [[nodiscard]] XAssetInfoGeneric* LoadDefaultAssetDependency(asset_type_t assetType, const std::string& assetName);
+    [[nodiscard]] AssetReservation* FindReservation(asset_type_t assetType, const std::string& assetName);
+    [[nodiscard]] const AssetReservation* FindReservation(asset_type_t assetType, const std::string& assetName) const;
+    XAssetInfoGeneric* CreateReservedAsset(AssetReservation& reservation, asset_type_t assetType, const std::string& assetName);
 
     Zone& m_zone;
     IGame& m_game;
@@ -137,6 +159,7 @@ private:
     unsigned m_forced_load_depth;
 
     std::set<std::pair<asset_type_t, std::string>> m_ignored_assets_with_script_strings;
+    std::map<std::pair<asset_type_t, std::string>, AssetReservation> m_reservations;
 };
 
 #include "AssetCreatorCollection.h"

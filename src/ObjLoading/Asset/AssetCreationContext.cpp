@@ -17,6 +17,15 @@ namespace
 
         return std::format("(src: {})", assetInfo.m_zone->m_name);
     }
+
+    std::string ReservationName(const std::string& assetName)
+    {
+        auto name = XAssetInfoGeneric::NormalizeAssetName(assetName);
+        if (!name.empty() && name[0] == ',')
+            return XAssetInfoGeneric::NormalizeAssetName(name.substr(1));
+
+        return name;
+    }
 } // namespace
 
 IgnoredAssetLookup::IgnoredAssetLookup() = default;
@@ -101,6 +110,12 @@ XAssetInfoGeneric* AssetCreationContext::AddAssetGeneric(GenericAssetRegistratio
     const auto assetType = xAssetInfo->m_type;
     const auto* pAssetName = xAssetInfo->m_name.c_str();
 
+    if (const auto* reservation = FindReservation(assetType, xAssetInfo->m_name); reservation && !reservation->m_creating)
+    {
+        con::error(R"(Cannot add asset of type "{}": "{}" is reserved for another creator)", *m_game.GetAssetTypeName(assetType), pAssetName);
+        return nullptr;
+    }
+
     XAssetInfoGeneric* addedAsset;
     if (m_forced_load_depth > 0)
         addedAsset = m_forced_asset_pools->AddAsset(std::move(xAssetInfo));
@@ -145,6 +160,9 @@ XAssetInfoGeneric* AssetCreationContext::LoadReferenceDependencyGeneric(const as
     if (auto* alreadyLoadedAsset = m_zone.m_pools.GetAssetOrAssetReference(assetType, assetName))
         return alreadyLoadedAsset;
 
+    if (auto* reservation = FindReservation(assetType, assetName))
+        return CreateReservedAsset(*reservation, assetType, assetName);
+
     return LoadDefaultAssetDependency(assetType, std::format(",{}", assetName));
 }
 
@@ -153,6 +171,9 @@ XAssetInfoGeneric* AssetCreationContext::LoadDependencyGeneric(const asset_type_
     auto* alreadyLoadedAsset = m_zone.m_pools.GetAssetOrAssetReference(assetType, assetName);
     if (alreadyLoadedAsset)
         return alreadyLoadedAsset;
+
+    if (auto* reservation = FindReservation(assetType, assetName))
+        return CreateReservedAsset(*reservation, assetType, assetName);
 
     if (m_forced_load_depth > 0)
     {
@@ -197,8 +218,9 @@ void AssetCreationContext::LoadUnreferencedAssetGeneric(const asset_type_t asset
     if (m_zone.m_pools.GetAssetOrAssetReference(assetType, assetName))
         return;
 
-    if (m_ignored_asset_lookup->IsAssetIgnored(assetType, assetName)
-        || GameGlobalAssetPools::GetGlobalPoolsForGame(m_zone.m_game_id)->GetAsset(assetType, assetName))
+    if (!FindReservation(assetType, assetName)
+        && (m_ignored_asset_lookup->IsAssetIgnored(assetType, assetName)
+            || GameGlobalAssetPools::GetGlobalPoolsForGame(m_zone.m_game_id)->GetAsset(assetType, assetName)))
         AddScriptStringsOfIgnoredAsset(assetType, assetName);
     else
         LoadDependencyGeneric(assetType, assetName);
@@ -206,7 +228,7 @@ void AssetCreationContext::LoadUnreferencedAssetGeneric(const asset_type_t asset
 
 void AssetCreationContext::AddScriptStringsOfIgnoredAsset(const asset_type_t assetType, const std::string& assetName)
 {
-    if (m_zone.m_pools.GetAssetOrAssetReference(assetType, assetName))
+    if (m_zone.m_pools.GetAssetOrAssetReference(assetType, assetName) || FindReservation(assetType, assetName))
         return;
 
     if (m_ignored_assets_with_script_strings.emplace(assetType, assetName).second)
@@ -247,6 +269,12 @@ IndirectAssetReference AssetCreationContext::LoadIndirectAssetReferenceGeneric(c
     if (alreadyLoadedAsset)
         return IndirectAssetReference(assetType, assetName);
 
+    if (auto* reservation = FindReservation(assetType, assetName))
+    {
+        CreateReservedAsset(*reservation, assetType, assetName);
+        return IndirectAssetReference(assetType, assetName);
+    }
+
     if (m_ignored_asset_lookup->IsAssetIgnored(assetType, assetName))
     {
         AddScriptStringsOfIgnoredAsset(assetType, assetName);
@@ -283,6 +311,9 @@ XAssetInfoGeneric* AssetCreationContext::ForceLoadDependencyGeneric(const asset_
     if (alreadyLoadedAsset && !alreadyLoadedAsset->IsReference())
         return alreadyLoadedAsset;
 
+    if (auto* reservation = FindReservation(assetType, assetName))
+        return CreateReservedAsset(*reservation, assetType, assetName);
+
     auto result = AssetCreationResult::NoAction();
     if (m_ignored_asset_lookup->IsAssetIgnored(assetType, assetName))
     {
@@ -317,6 +348,94 @@ XAssetInfoGeneric* AssetCreationContext::ForceLoadDependencyGeneric(const asset_
     {
         con::error(R"(Missing asset "{}" of type "{}")", assetName, assetTypeName);
     }
+
+    return nullptr;
+}
+
+AssetReservationResult AssetCreationContext::ReserveAsset(const asset_type_t assetType, const std::string& assetName, IAssetCreator& creator)
+{
+    const auto name = ReservationName(assetName);
+
+    if (m_zone.m_pools.GetAssetOrAssetReference(assetType, name) || m_forced_asset_pools->GetAssetOrAssetReference(assetType, name))
+        return AssetReservationResult::ALREADY_EXISTS;
+
+    if (m_ignored_asset_lookup->IsAssetIgnored(assetType, name))
+        return AssetReservationResult::IGNORED;
+
+    const auto [_, inserted] = m_reservations.try_emplace(std::make_pair(assetType, name),
+                                                          AssetReservation{
+                                                              .m_creator = &creator,
+                                                              .m_creating = false,
+                                                          });
+
+    return inserted ? AssetReservationResult::RESERVED : AssetReservationResult::ALREADY_RESERVED;
+}
+
+AssetCreationContext::AssetReservation* AssetCreationContext::FindReservation(const asset_type_t assetType, const std::string& assetName)
+{
+    if (m_reservations.empty())
+        return nullptr;
+
+    const auto foundReservation = m_reservations.find(std::make_pair(assetType, ReservationName(assetName)));
+    if (foundReservation == m_reservations.end())
+        return nullptr;
+
+    return &foundReservation->second;
+}
+
+const AssetCreationContext::AssetReservation* AssetCreationContext::FindReservation(const asset_type_t assetType, const std::string& assetName) const
+{
+    if (m_reservations.empty())
+        return nullptr;
+
+    const auto foundReservation = m_reservations.find(std::make_pair(assetType, ReservationName(assetName)));
+    if (foundReservation == m_reservations.end())
+        return nullptr;
+
+    return &foundReservation->second;
+}
+
+XAssetInfoGeneric* AssetCreationContext::CreateReservedAsset(AssetReservation& reservation, const asset_type_t assetType, const std::string& assetName)
+{
+    const auto assetTypeName = m_game.GetAssetTypeName(assetType).value_or("unknown");
+    const auto name = ReservationName(assetName);
+
+    if (auto* existingAsset = m_zone.m_pools.GetAsset(assetType, name))
+        return existingAsset;
+
+    if (m_forced_load_depth > 0)
+    {
+        con::error(R"(Cannot create reserved asset "{}" of type "{}" while force loading)", name, assetTypeName);
+        return nullptr;
+    }
+
+    if (reservation.m_creating)
+    {
+        con::error(R"(Reserved asset "{}" of type "{}" was requested while it is being created)", name, assetTypeName);
+        return nullptr;
+    }
+
+    reservation.m_creating = true;
+    const auto result = m_creators->CreateAssetWith(*reservation.m_creator, assetType, name, *this);
+    reservation.m_creating = false;
+
+    if (result.HasBeenSuccessful())
+    {
+        auto* assetInfo = result.GetAssetInfo();
+        if (assetInfo != m_zone.m_pools.GetAsset(assetType, name))
+        {
+            con::error(R"(Creator of reserved asset "{}" of type "{}" did not add it to the zone)", name, assetTypeName);
+            return nullptr;
+        }
+
+        con::info(R"(Loaded {} "{}" {})", assetTypeName, name, GetAssetSourceDescription(m_zone, *assetInfo));
+        return assetInfo;
+    }
+
+    if (result.HasTakenAction())
+        con::error(R"(Could not load asset "{}" of type "{}")", name, assetTypeName);
+    else
+        con::error(R"(Reserved asset "{}" of type "{}" was not created by its creator)", name, assetTypeName);
 
     return nullptr;
 }
