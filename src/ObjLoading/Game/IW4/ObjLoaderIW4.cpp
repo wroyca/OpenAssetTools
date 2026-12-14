@@ -4,7 +4,7 @@
 
 #ifdef ARCH_x64
 #include "Asset/GlobalAssetPoolsLoader.h"
-#include "FX/LoaderEfxIW4.h"
+#include "FX/LoaderFxEffectDefIW4.h"
 #include "FX/LoaderImpactFxIW4.h"
 #include "Game/IW4/AssetMarkerIW4.h"
 #include "Game/IW4/Font/FontLoaderIW4.h"
@@ -143,7 +143,7 @@ namespace
         collection.AddAssetCreator(sound_curve::CreateLoaderIW4(memory, searchPath));
         collection.AddAssetCreator(sound::CreateLoadedSoundLoaderIW4(memory, searchPath));
         collection.AddAssetCreator(sound::CreateSoundAliasLoaderIW4(memory, searchPath));
-        collection.AddAssetCreator(fx::CreateEfxLoaderIW4(memory, searchPath));
+        collection.AddAssetCreator(fx::CreateEffectDefLoaderIW4(memory, searchPath));
         collection.AddAssetCreator(fx::CreateImpactFxLoaderIW4(memory, searchPath));
         collection.AddAssetCreator(map_d3dbsp::CreateMapEntsLoaderIW4(memory, searchPath));
         collection.AddAssetCreator(addon_map_ents::CreateLoaderIW4(memory, searchPath));

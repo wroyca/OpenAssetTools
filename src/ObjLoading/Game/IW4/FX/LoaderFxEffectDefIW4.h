@@ -9,5 +9,5 @@
 
 namespace fx
 {
-    std::unique_ptr<AssetCreator<IW4::AssetFx>> CreateEfxLoaderIW4(MemoryManager& memory, ISearchPath& searchPath);
+    std::unique_ptr<AssetCreator<IW4::AssetFx>> CreateEffectDefLoaderIW4(MemoryManager& memory, ISearchPath& searchPath);
 } // namespace fx
