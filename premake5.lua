@@ -151,6 +151,7 @@ include "src/ObjCommon.lua"
 include "src/ObjCompiling.lua"
 include "src/ObjImage.lua"
 include "src/ObjLoading.lua"
+include "src/ObjPorting.lua"
 include "src/ObjWriting.lua"
 include "tools/scripts/raw.lua"
 
@@ -171,6 +172,7 @@ group "Components"
     ObjCompiling:project()
     ObjImage:project()
     ObjLoading:project()
+    ObjPorting:project()
     ObjWriting:project()
     Linking:project()
     Unlinking:project()
@@ -206,6 +208,7 @@ include "test/ObjCommonTestUtils.lua"
 include "test/ObjCommonTests.lua"
 include "test/ObjCompilingTests.lua"
 include "test/ObjLoadingTests.lua"
+include "test/ObjPortingTests.lua"
 include "test/ObjWritingTests.lua"
 include "test/ParserTestUtils.lua"
 include "test/ParserTests.lua"
@@ -223,6 +226,7 @@ group "Tests"
     ObjCommonTests:project()
     ObjCompilingTests:project()
     ObjLoadingTests:project()
+    ObjPortingTests:project()
     ObjWritingTests:project()
     ParserTestUtils:project()
     ParserTests:project()
