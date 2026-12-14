@@ -25,7 +25,6 @@
 #include "LightDef/LightDefLoaderIW4.h"
 #include "Localize/LoaderLocalizeIW4.h"
 #include "Maps/D3DBspLoaderIW4.h"
-#include "Maps/LoaderMapEntsIW4.h"
 #include "Material/LoaderMaterialIW4.h"
 #include "Menu/LoaderMenuListIW4.h"
 #include "ObjLoading.h"
@@ -146,7 +145,7 @@ namespace
         collection.AddAssetCreator(fx::CreateEffectDefLoaderIW4(memory, searchPath));
         collection.AddAssetCreator(fx::CreateImpactFxLoaderIW4(memory, searchPath));
         collection.AddAssetCreator(map_d3dbsp::CreateMapEntsLoaderIW4(memory, searchPath));
-        collection.AddAssetCreator(addon_map_ents::CreateLoaderIW4(memory, searchPath));
+        collection.AddAssetCreator(map_d3dbsp::CreateAddonMapEntsLoaderIW4(memory, searchPath));
         collection.AddAssetCreator(light_def::CreateLoaderIW4(memory, searchPath));
         collection.AddAssetCreator(menu::CreateMenuListLoaderIW4(memory, searchPath));
         collection.AddAssetCreator(menu::CreateMenuLoaderIW4(memory, searchPath));

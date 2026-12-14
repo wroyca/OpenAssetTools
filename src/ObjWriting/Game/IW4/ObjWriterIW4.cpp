@@ -18,7 +18,6 @@
 #include "Leaderboard/LeaderboardJsonDumperIW4.h"
 #include "LightDef/LightDefDumperIW4.h"
 #include "Localize/LocalizeDumperIW4.h"
-#include "Maps/AddonMapEntsDumperIW4.h"
 #include "Maps/D3DBspDumperIW4.h"
 #include "Menu/MenuDumperIW4.h"
 #include "Menu/MenuListDumperIW4.h"
@@ -66,5 +65,5 @@ void ObjWriter::RegisterAssetDumpers([[maybe_unused]] AssetDumpingContext& conte
     RegisterAssetDumper(std::make_unique<structured_data_def::DumperIW4>());
     RegisterAssetDumper(std::make_unique<tracer::DumperIW4>());
     RegisterAssetDumper(std::make_unique<vehicle::DumperIW4>());
-    RegisterAssetDumper(std::make_unique<addon_map_ents::DumperIW4>());
+    RegisterAssetDumper(std::make_unique<map_d3dbsp::AddonMapEntsDumperIW4>());
 }

@@ -18,4 +18,5 @@ namespace map_d3dbsp
     std::unique_ptr<AssetCreator<IW4::AssetGameWorldMp>> CreateGameWorldMpLoaderIW4(MemoryManager& memory, ISearchPath& searchPath);
     std::unique_ptr<AssetCreator<IW4::AssetGfxWorld>> CreateGfxWorldLoaderIW4(MemoryManager& memory, ISearchPath& searchPath);
     std::unique_ptr<AssetCreator<IW4::AssetMapEnts>> CreateMapEntsLoaderIW4(MemoryManager& memory, ISearchPath& searchPath);
+    std::unique_ptr<AssetCreator<IW4::AssetAddonMapEnts>> CreateAddonMapEntsLoaderIW4(MemoryManager& memory, ISearchPath& searchPath);
 } // namespace map_d3dbsp

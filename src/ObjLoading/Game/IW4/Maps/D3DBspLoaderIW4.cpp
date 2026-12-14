@@ -3,6 +3,7 @@
 #include "D3DBspAssetCreationStateIW4.h"
 #include "Game/IW4/Image/ImageDelayLoadIW4.h"
 #include "Game/IW4/Maps/D3DBspCommonIW4.h"
+#include "Maps/MapEntsCommon.h"
 #include "Utils/Logging/Log.h"
 
 #include <cstddef>
@@ -1632,6 +1633,58 @@ namespace
         ISearchPath& m_search_path;
     };
 
+    class AddonMapEntsLoader final : public AssetCreator<AssetAddonMapEnts>
+    {
+    public:
+        AddonMapEntsLoader(MemoryManager& memory, ISearchPath& searchPath)
+            : m_memory(memory),
+              m_search_path(searchPath)
+        {
+        }
+
+        AssetCreationResult CreateAsset(const std::string& assetName, AssetCreationContext& context) override
+        {
+            const auto bspName = addon_map_ents::GetBspFileNameForAssetName(assetName);
+            const auto* bsp = GetBspForAsset(bspName, m_search_path, context);
+            if (!bsp)
+                return NoBsp(bspName, m_search_path, context);
+
+            auto* addonMapEnts = m_memory.Alloc<AddonMapEnts>();
+            addonMapEnts->name = m_memory.Dup(assetName.c_str());
+            AssetRegistration<AssetAddonMapEnts> registration(assetName, addonMapEnts);
+
+            try
+            {
+                const BspReader reader(*bsp, m_memory, context, registration);
+                const auto entities = reader.Records<char>(LumpType::LUMP_ENTITIES);
+                if (entities.empty())
+                    return AssetCreationResult::NoAction();
+
+                addonMapEnts->entityString = reader.Alloc(entities.data(), entities.size());
+                addonMapEnts->numEntityChars = static_cast<int>(entities.size());
+
+                size_t count;
+                addonMapEnts->trigger.models = reader.AllocLump<TriggerModel>(LumpType::LUMP_TRIGGER_MODELS, count);
+                addonMapEnts->trigger.count = static_cast<unsigned>(count);
+                addonMapEnts->trigger.hulls = reader.AllocLump<TriggerHull>(LumpType::LUMP_TRIGGER_HULLS, count);
+                addonMapEnts->trigger.hullCount = static_cast<unsigned>(count);
+                addonMapEnts->trigger.slabs = reader.AllocLump<TriggerSlab>(LumpType::LUMP_TRIGGER_SLABS, count);
+                addonMapEnts->trigger.slabCount = static_cast<unsigned>(count);
+            }
+            catch (const BspLoadException& e)
+            {
+                con::error("Could not create addonmapents \"{}\" from {}: {}", assetName, bsp->m_file_name, e.what());
+                return AssetCreationResult::Failure();
+            }
+
+            return AssetCreationResult::Success(context.AddAsset(std::move(registration)));
+        }
+
+    private:
+        MemoryManager& m_memory;
+        ISearchPath& m_search_path;
+    };
+
     class MapEntsLoader final : public AssetCreator<AssetMapEnts>
     {
     public:
@@ -1739,5 +1792,10 @@ namespace map_d3dbsp
     std::unique_ptr<AssetCreator<AssetMapEnts>> CreateMapEntsLoaderIW4(MemoryManager& memory, ISearchPath& searchPath)
     {
         return std::make_unique<MapEntsLoader>(memory, searchPath);
+    }
+
+    std::unique_ptr<AssetCreator<AssetAddonMapEnts>> CreateAddonMapEntsLoaderIW4(MemoryManager& memory, ISearchPath& searchPath)
+    {
+        return std::make_unique<AddonMapEntsLoader>(memory, searchPath);
     }
 } // namespace map_d3dbsp

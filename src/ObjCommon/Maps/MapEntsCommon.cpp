@@ -1,6 +1,7 @@
 #include "MapEntsCommon.h"
 
 #include <format>
+#include <string_view>
 
 namespace map_ents
 {
@@ -12,13 +13,12 @@ namespace map_ents
 
 namespace addon_map_ents
 {
-    std::string GetEntsFileNameForAssetName(const std::string& assetName)
+    std::string GetBspFileNameForAssetName(const std::string& assetName)
     {
-        return assetName;
-    }
+        constexpr std::string_view extension = ".mapents";
+        if (assetName.ends_with(extension))
+            return std::format("{}.d3dbsp", std::string_view(assetName).substr(0, assetName.size() - extension.size()));
 
-    std::string GetTriggersFileNameForAssetName(const std::string& assetName)
-    {
-        return std::format("{}.json", assetName);
+        return std::format("{}.d3dbsp", assetName);
     }
 } // namespace addon_map_ents

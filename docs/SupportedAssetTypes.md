@@ -75,7 +75,7 @@ are supported to be dumped to disk (using `Unlinker`) and loaded from disk (usin
 | StructuredDataDefSet      | ✅              | ✅              | The format is custom due to lacking information about original format.                          |
 | TracerDef                 | ✅              | ✅              |                                                                                                 |
 | VehicleDef                | ✅              | ✅              |                                                                                                 |
-| AddonMapEnts              | ✅              | ✅              | Entity string in `<name>`, triggers in `<name>.json`.                                           |
+| AddonMapEnts              | ✅              | ✅              | Dumped to and loaded from `maps/<name>.d3dbsp` (IBSP v37, entities and triggers only).          |
 
 ## IW5 (Call of Duty: Modern Warfare 3)
 

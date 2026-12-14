@@ -2,6 +2,7 @@
 
 #include "Dumping/ReferencedAssetName.h"
 #include "Game/IW4/Maps/D3DBspCommonIW4.h"
+#include "Maps/MapEntsCommon.h"
 #include "Utils/Logging/Log.h"
 #include "Utils/StreamUtils.h"
 
@@ -1024,21 +1025,30 @@ namespace
             AddRecords(LumpType::LUMP_GFX_SMODEL_DRAW_INSTS, drawInsts);
         }
 
-        void AddMapEnts(const MapEnts& mapEnts)
+        void AddTriggers(const MapTriggers& trigger)
+        {
+            AddArray(LumpType::LUMP_TRIGGER_MODELS, trigger.models, trigger.count);
+            AddArray(LumpType::LUMP_TRIGGER_HULLS, trigger.hulls, trigger.hullCount);
+            AddArray(LumpType::LUMP_TRIGGER_SLABS, trigger.slabs, trigger.slabCount);
+        }
+
+        void AddEntities(const char* entityString, const int numEntityChars)
         {
             std::vector<std::byte> entities;
-            if (mapEnts.entityString && mapEnts.numEntityChars > 0)
+            if (entityString && numEntityChars > 0)
             {
-                const auto* bytes = reinterpret_cast<const std::byte*>(mapEnts.entityString);
-                entities.assign(bytes, bytes + mapEnts.numEntityChars);
+                const auto* bytes = reinterpret_cast<const std::byte*>(entityString);
+                entities.assign(bytes, bytes + numEntityChars);
             }
             else
                 entities.emplace_back(std::byte{0});
             Add(LumpType::LUMP_ENTITIES, std::move(entities));
+        }
 
-            AddArray(LumpType::LUMP_TRIGGER_MODELS, mapEnts.trigger.models, mapEnts.trigger.count);
-            AddArray(LumpType::LUMP_TRIGGER_HULLS, mapEnts.trigger.hulls, mapEnts.trigger.hullCount);
-            AddArray(LumpType::LUMP_TRIGGER_SLABS, mapEnts.trigger.slabs, mapEnts.trigger.slabCount);
+        void AddMapEnts(const MapEnts& mapEnts)
+        {
+            AddEntities(mapEnts.entityString, mapEnts.numEntityChars);
+            AddTriggers(mapEnts.trigger);
 
             const auto stageCount = mapEnts.stages ? static_cast<unsigned char>(mapEnts.stageCount) : 0u;
             std::vector<DiskStage> stages(stageCount);
@@ -1125,6 +1135,21 @@ namespace map_d3dbsp
         writer.AddGfxWorld(*asset.Asset(), clipMap);
 
         const auto assetFile = context.OpenAssetFile(asset.m_name);
+        if (!assetFile)
+            return;
+
+        writer.Write(*assetFile);
+    }
+
+    void AddonMapEntsDumperIW4::DumpAsset(AssetDumpingContext& context, const XAssetInfo<AddonMapEnts>& asset)
+    {
+        const auto* addonMapEnts = asset.Asset();
+
+        BspWriter writer(context.m_zone);
+        writer.AddEntities(addonMapEnts->entityString, addonMapEnts->numEntityChars);
+        writer.AddTriggers(addonMapEnts->trigger);
+
+        const auto assetFile = context.OpenAssetFile(addon_map_ents::GetBspFileNameForAssetName(asset.m_name));
         if (!assetFile)
             return;
 
