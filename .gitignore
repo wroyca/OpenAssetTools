@@ -1,5 +1,7 @@
 /local/
 /build/
+/docs/
+/bugs/
 
 .vscode
 .idea

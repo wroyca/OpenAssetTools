@@ -6,6 +6,7 @@
 #include "Game/IW3/Techset/TechsetCompilerIW3.h"
 #include "Game/IW3/Techset/VertexDeclCompilerIW3.h"
 #include "Image/ImageIwdPostProcessor.h"
+#include "Sound/SoundIwdPostProcessor.h"
 
 #include <memory>
 
@@ -34,7 +35,12 @@ namespace
         auto& memory = zone.Memory();
 
         if (image::IwdPostProcessor<AssetImage>::AppliesToZoneDefinition(zoneDefinition))
-            collection.AddAssetPostProcessor(std::make_unique<image::IwdPostProcessor<AssetImage>>(zoneDefinition, searchPath, zoneStates, outDir));
+        {
+            collection.AddAssetPostProcessor(
+                std::make_unique<image::GeneratedWaterIwdPostProcessor<AssetImage, IMG_CATEGORY_WATER>>(zoneDefinition, searchPath, zoneStates, outDir));
+            collection.AddAssetPostProcessor(
+                std::make_unique<sound::GeneratedStreamIwdPostProcessor<AssetSound>>(zoneDefinition, searchPath, zoneStates, outDir));
+        }
     }
 } // namespace
 

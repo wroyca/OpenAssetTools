@@ -1,3 +1,4 @@
+#include "OatTestPaths.h"
 #include "Utils/Logging/Log.h"
 
 #include <catch2/catch_session.hpp>
@@ -5,6 +6,7 @@
 #include <filesystem>
 #include <format>
 #include <iostream>
+#include <string_view>
 
 namespace fs = std::filesystem;
 
@@ -54,9 +56,23 @@ int main(const int argc, char* argv[])
 
     fs::current_path(expectedRootDir);
 
-    const auto result = Catch::Session().run(argc, argv);
+    Catch::Session session;
+    if (const auto parsed = session.applyCommandLine(argc, argv); parsed != 0)
+        return parsed;
 
-    const auto tempDir = expectedBuildDir / ".tmp";
+    auto orderGiven = false;
+    for (auto index = 1; index < argc; index++)
+    {
+        const std::string_view argument(argv[index]);
+        if (argument == "--order" || argument.starts_with("--order="))
+            orderGiven = true;
+    }
+    if (!orderGiven)
+        session.configData().runOrder = Catch::TestRunOrder::Declared;
+
+    const auto result = session.run();
+
+    const auto tempDir = oat::paths::GetTempRoot();
     if (ShouldClearTempFolder())
     {
         con::info("Clearing tmp folder. Define env var OAT_KEEP_TMP_DIR=1 to keep it.");

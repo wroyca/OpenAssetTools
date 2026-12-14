@@ -68,11 +68,15 @@ StateMapVars StateMapHandler::BuildVars(const uint32_t* baseStateBits) const
 
     for (const auto& var : m_state_map_layout.m_var_layout.m_vars)
     {
-        const auto baseStateBitField = baseStateBits[var.m_state_bits_index];
+        auto fieldMask = 0uz;
+        for (const auto& value : var.m_values)
+            fieldMask |= value.m_state_bits_mask;
+
+        const auto baseStateBitField = baseStateBits[var.m_state_bits_index] & fieldMask;
         const auto matchingValue = std::ranges::find_if(var.m_values,
                                                         [&baseStateBitField](const StateMapLayoutVarValue& value)
                                                         {
-                                                            return (baseStateBitField & value.m_state_bits_mask) == value.m_state_bits_mask;
+                                                            return baseStateBitField == value.m_state_bits_mask;
                                                         });
 
         if (matchingValue != var.m_values.end())
