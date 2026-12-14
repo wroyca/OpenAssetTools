@@ -9,6 +9,12 @@
 
 bool ZoneWriting::WriteZone(std::ostream& stream, const Zone& zone)
 {
+    if (!zone.IsValid())
+    {
+        con::error("Cannot write zone \"{}\" as it is invalid: {}", zone.m_name, zone.InvalidationReason());
+        return false;
+    }
+
     const auto start = std::chrono::high_resolution_clock::now();
 
     const auto factory = IZoneWriterFactory::GetZoneWriterFactoryForGame(zone.m_game_id);

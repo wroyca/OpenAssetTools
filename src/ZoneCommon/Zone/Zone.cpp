@@ -58,3 +58,21 @@ std::string Zone::UnlistedReferencesName() const
 {
     return m_name + "_references";
 }
+
+void Zone::Invalidate(std::string reason)
+{
+    if (!m_invalidation_reason)
+        m_invalidation_reason = std::move(reason);
+}
+
+bool Zone::IsValid() const
+{
+    return !m_invalidation_reason.has_value();
+}
+
+const std::string& Zone::InvalidationReason() const
+{
+    static const std::string noReason;
+
+    return m_invalidation_reason ? *m_invalidation_reason : noReason;
+}

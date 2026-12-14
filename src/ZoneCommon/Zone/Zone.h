@@ -9,6 +9,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -30,6 +31,10 @@ public:
 
     [[nodiscard]] std::string UnlistedReferencesName() const;
 
+    void Invalidate(std::string reason);
+    [[nodiscard]] bool IsValid() const;
+    [[nodiscard]] const std::string& InvalidationReason() const;
+
     std::string m_name;
     zone_priority_t m_priority;
     GameLanguage m_language;
@@ -47,4 +52,5 @@ private:
     std::unique_ptr<ZoneMemory> m_memory;
 
     bool m_registered;
+    std::optional<std::string> m_invalidation_reason;
 };
