@@ -49,6 +49,7 @@ namespace porting::iw3_iw4
             ReferenceFunction{"setmodel",             ScriptAssetKind::XMODEL,      0u},
             ReferenceFunction{"setshader",            ScriptAssetKind::MATERIAL,    0u},
             ReferenceFunction{"setspawnweapon",       ScriptAssetKind::WEAPON,      0u},
+            ReferenceFunction{"setviewmodel",         ScriptAssetKind::XMODEL,      0u},
             ReferenceFunction{"setweaponammoclip",    ScriptAssetKind::WEAPON,      0u},
             ReferenceFunction{"setweaponammostock",   ScriptAssetKind::WEAPON,      0u},
             ReferenceFunction{"shellshock",           ScriptAssetKind::SHELLSHOCK,  0u},
