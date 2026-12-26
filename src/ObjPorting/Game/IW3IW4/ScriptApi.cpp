@@ -116,6 +116,14 @@ namespace porting::iw3_iw4
                                false,                           BuiltinCorrespondence::SAME,
                                "IW3 0x51E6C0 and IW4 0x140227A40 allocate an empty struct object and return a reference to it"                                                          },
             EstablishedBuiltin{"setmodel",               true,  BuiltinCorrespondence::SAME,    "IW3 0x4C8D00 and IW4 0x140179E50 read a model name (string 0)"                         },
+            EstablishedBuiltin{"attach",
+                               true,                            BuiltinCorrespondence::SAME,
+                               "IW3 0x4C7910 and IW4 0x14017A080 (body 0x140181680) read a model name (string 0), an optional tag (lowercase string 1, "
+                               "else empty) and an optional ignore collision flag (int 2, else 0), refuse a model already attached to the tag and attach it"                            },
+            EstablishedBuiltin{"setviewmodel",
+                               true,                            BuiltinCorrespondence::SAME,
+                               "IW3 0x4A8C70 and IW4 0x1401654F0 accept only a player, read a model name (string 0), refuse an empty one and store its "
+                               "model index in the player state"                                                                                                                        },
         };
 
         const std::vector<SharedFunctionRule> SHARED_FUNCTIONS{
