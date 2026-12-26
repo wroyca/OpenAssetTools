@@ -44,6 +44,7 @@ namespace porting::iw3_iw4
     {
         if (entities && entities->entityString && entities->numEntityChars > 0)
         {
+            m_has_entities = true;
             const std::string_view text(entities->entityString, static_cast<std::size_t>(entities->numEntityChars));
             if (const auto parsed = ParseEntityString(text))
             {
@@ -104,6 +105,11 @@ namespace porting::iw3_iw4
     bool PublicWorldNames::NamedByEntities(const std::string_view assetName) const
     {
         return m_entity_values.contains(XAssetInfoGeneric::NormalizeAssetName(std::string(StripReferenceMarker(assetName))));
+    }
+
+    bool PublicWorldNames::HasEntities() const
+    {
+        return m_has_entities;
     }
 
     const IW3::MapEnts* FindSourceMapEnts(const ConversionContext& conversion, const std::string& bspName)

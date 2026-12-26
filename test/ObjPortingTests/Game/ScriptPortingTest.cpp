@@ -1007,4 +1007,52 @@ scripted_rogue()
         CHECK(result.error().contains("only GSC scripts convert"));
         CHECK(!destination.m_zone->IsValid());
     }
+
+    TEST_CASE("A script outside the maps keeps its paths, has no vision and names a model the destination loads by a private name",
+              "[porting][iw3][iw4][scripts]")
+    {
+        ScriptFixture fixture;
+        fixture.m_destructible_assets = true;
+        fixture.m_stock_lid = true;
+        const auto stock = CreateStock(fixture);
+        Destination destination(GameId::IW4, "iw4x_team_scripted");
+        {
+            auto sources = CreateSources(fixture);
+            AddIW3Script(*sources.m_common,
+                         "mptype/mptype_scripted.gsc",
+                         "main()\n{\n\tcharacter\\character_scripted::main();\n}\n\nprecache()\n{\n\tcharacter\\character_scripted::precache();\n}\n");
+            AddIW3Script(*sources.m_common,
+                         "character/character_scripted.gsc",
+                         "main()\n{\n\tself setModel(\"scripted_crate\");\n\tself attach(\"scripted_crate_broken\", \"\", true);\n\tself "
+                         "setViewmodel(\"scripted_crate_lid\");\n}\n\nprecache()\n{\n\tprecacheModel(\"scripted_crate\");\n\tprecacheModel(\"scripted_crate_"
+                         "broken\");\n\tprecacheModel(\"scripted_crate_lid\");\n}\n");
+            porting::AssetPorter porter(sources.Scope(), destination.m_context, StockOf(fixture, *stock));
+            const auto result = porter.Port<IW3::AssetRawFile>("mptype/mptype_scripted.gsc");
+            if (!result)
+                FAIL(result.error());
+            porter.Complete();
+        }
+
+        const auto loaded = WriteAndLoad(destination);
+        const auto texts = ConvertedTexts(*loaded);
+        CHECK(texts.size() == 2u);
+        REQUIRE(texts.contains("mptype/mptype_scripted.gsc"));
+        REQUIRE(texts.contains("character/character_scripted.gsc"));
+        const auto& character = texts.at("character/character_scripted.gsc");
+        INFO(character);
+        CHECK(character.contains("self setModel(\"scripted_crate\");"));
+        CHECK(character.contains("self attach(\"scripted_crate_broken\", \"\", true);"));
+        CHECK(!character.contains("\"scripted_crate_lid\""));
+        CHECK(loaded->m_pools.GetAsset<IW4::AssetXModel>("scripted_crate"));
+        CHECK(loaded->m_pools.GetAsset<IW4::AssetXModel>("scripted_crate_broken"));
+        CHECK(!loaded->m_pools.GetAsset<IW4::AssetXModel>("scripted_crate_lid"));
+
+        const auto at = character.find("setViewmodel(\"");
+        REQUIRE(at != std::string::npos);
+        const auto start = at + std::string_view("setViewmodel(\"").size();
+        const auto lid = character.substr(start, character.find('"', start) - start);
+        CHECK(lid.starts_with("porting_iw3_"));
+        CHECK(loaded->m_pools.GetAsset<IW4::AssetXModel>(lid));
+        CHECK(character.contains(std::format("precacheModel(\"{}\");", lid)));
+    }
 } // namespace

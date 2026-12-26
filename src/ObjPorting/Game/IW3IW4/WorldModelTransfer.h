@@ -21,8 +21,10 @@ namespace porting::iw3_iw4
 
         [[nodiscard]] bool Names(std::string_view assetName) const;
         [[nodiscard]] bool NamedByEntities(std::string_view assetName) const;
+        [[nodiscard]] bool HasEntities() const;
 
     private:
+        bool m_has_entities = false;
         std::set<std::string> m_entity_values;
         std::string m_scripts;
     };

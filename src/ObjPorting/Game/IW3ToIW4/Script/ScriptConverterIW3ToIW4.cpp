@@ -72,6 +72,8 @@ namespace porting::iw3_to_iw4
             switch (kind)
             {
             case ScriptAssetKind::XMODEL:
+                if (!publicNames.HasEntities())
+                    return conversion.PortIsolatedNamedDependency<IW3::AssetXModel, IW4::AssetXModel>(name, WorldModelIsolation(), registration);
                 return conversion.PortNamedDependency<IW3::AssetXModel, IW4::AssetXModel>(name, registration);
             case ScriptAssetKind::FX:
                 return PortEffectReference(name, publicNames, conversion, registration);
@@ -231,6 +233,7 @@ namespace porting::iw3_to_iw4
 
         const auto sourceMap = MapNameOf(rootPath);
         const auto destinationMap = MapNameOf(Normalized(conversion.GetDestinationName()));
+        const auto levelScript = rootPath.starts_with("maps/mp/");
         const auto* rootZone = sourceAsset.m_zone;
 
         ScriptTranslationInput input;
@@ -278,8 +281,9 @@ namespace porting::iw3_to_iw4
         std::map<std::string, std::string> destinationPaths;
         for (const auto& unit : plan.m_units)
         {
-            const auto destinationPath =
-                unit.m_path == rootPath ? conversion.GetDestinationName() : DestinationScriptPath(conversion, unit.m_path, sourceMap, destinationMap);
+            const auto destinationPath = unit.m_path == rootPath ? conversion.GetDestinationName()
+                                         : levelScript           ? DestinationScriptPath(conversion, unit.m_path, sourceMap, destinationMap)
+                                                                 : unit.m_path;
             destinationPaths.emplace(unit.m_path, destinationPath);
             if (conversion.ReadDestinationStockResource(Normalized(destinationPath)))
             {
@@ -384,8 +388,11 @@ namespace porting::iw3_to_iw4
             destructiblePorted.emplace(key, std::move(*name));
         }
 
-        if (auto error = AddVision(conversion, nakedVision, destinationMap))
-            return std::unexpected(*error);
+        if (levelScript)
+        {
+            if (auto error = AddVision(conversion, nakedVision, destinationMap))
+                return std::unexpected(*error);
+        }
         if (auto error =
                 AddScriptCompatibility(conversion,
                                        ScriptCompatibility{.m_iw3_character_sets = plan.m_iw3_character_sets, .m_iw3_destructibles = plan.m_iw3_destructibles},
