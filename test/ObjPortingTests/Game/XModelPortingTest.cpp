@@ -1,5 +1,7 @@
 #include "Game/IW3/IW3.h"
+#include "Game/IW3/XModel/XModelBaseMatIW3.h"
 #include "Game/IW4/IW4.h"
+#include "Game/IW4/XModel/XModelBaseMatIW4.h"
 #include "ImageTestUtils.h"
 #include "MaterialTestUtils.h"
 #include "Porting/AssetPorter.h"
@@ -772,5 +774,179 @@ namespace
         REQUIRE(!porter.Port<IW4::AssetXModel>("crate"));
         CHECK(destination.m_zone->InvalidationReason()
               == std::format(R"(Could not port IW4 xmodel "crate" of zone "XModelCollmapSource": its phys collmap "crate" can't be converted: {})", error));
+    }
+
+    struct RigBone
+    {
+        const char* m_name;
+        int m_parent;
+        int16_t m_quat[4];
+        float m_trans[3];
+    };
+
+    const std::vector<RigBone> IW3_VIEW_RIG{
+        {"tag_view",     -1, {0, 0, 0, 32767},              {}                  },
+        {"tag_torso",    0,  {0, 0, 0, 32767},              {1.0f, 0.0f, 0.0f}  },
+        {"tag_camera",   0,  {0, 0, 0, 32767},              {0.0f, 0.0f, 2.0f}  },
+        {"j_wrist_le",   1,  {0, 0, 12539, 30273},          {10.0f, 4.0f, 0.0f} },
+        {"j_wrist_ri",   1,  {0, 0, -12539, 30273},         {10.0f, -4.0f, 0.0f}},
+        {"j_webbing_ri", 4,  {-22035, -1184, -5507, 23588}, {-4.0f, -0.5f, 0.5f}},
+    };
+
+    const std::vector<RigBone> IW4_VIEW_RIG{
+        {"tag_origin",       -1, {0, 0, 0, 32767},              {}                  },
+        {"tag_sync",         0,  {0, 0, 0, 32767},              {}                  },
+        {"tag_view",         0,  {0, 0, 0, 32767},              {0.0f, 0.0f, 60.0f} },
+        {"tag_torso",        2,  {0, 0, 0, 32767},              {1.0f, 0.0f, 0.0f}  },
+        {"tag_camera",       2,  {0, 0, 0, 32767},              {0.0f, 0.0f, 2.0f}  },
+        {"j_wrist_le",       3,  {0, 0, 12539, 30273},          {10.0f, 4.0f, 0.0f} },
+        {"j_wrist_ri",       3,  {0, 0, -12539, 30273},         {10.0f, -4.0f, 0.0f}},
+        {"j_webbing_ri",     6,  {-22035, -1184, -5507, 23588}, {3.0f, 1.5f, 0.5f}  },
+        {"tag_weapon_right", 6,  {15574, -17238, 15077, 17512}, {2.5f, -6.0f, -8.0f}},
+        {"tag_player",       4,  {0, 0, 0, 32767},              {}                  },
+    };
+
+    template<typename Model_t, typename Mat_t>
+    void SetRig(Zone& zone,
+                Model_t& model,
+                const std::vector<RigBone>& rig,
+                Mat_t (*boneMat)(const Mat_t&, const std::remove_pointer_t<decltype(model.quats)>&, const float (&)[3]))
+    {
+        auto& memory = zone.Memory();
+        const auto count = static_cast<unsigned>(rig.size());
+        model.numBones = static_cast<unsigned char>(count);
+        model.numRootBones = 1u;
+        model.boneNames = memory.Alloc<std::remove_pointer_t<decltype(model.boneNames)>>(count);
+        model.parentList = memory.Alloc<unsigned char>(count - 1u);
+        model.quats = memory.Alloc<std::remove_pointer_t<decltype(model.quats)>>(count - 1u);
+        model.trans = memory.Alloc<float>((count - 1u) * 4u);
+        model.partClassification = memory.Alloc<unsigned char>(count);
+        model.baseMat = memory.Alloc<Mat_t>(count);
+        model.boneInfo = memory.Alloc<std::remove_pointer_t<decltype(model.boneInfo)>>(count);
+        model.baseMat[0].quat.w = 1.0f;
+        model.baseMat[0].transWeight = 2.0f;
+        for (auto i = 0u; i < count; i++)
+        {
+            model.boneNames[i] = static_cast<std::remove_pointer_t<decltype(model.boneNames)>>(zone.m_script_strings.AddOrGetScriptString(rig[i].m_name));
+            if (i == 0u)
+                continue;
+            model.parentList[i - 1u] = static_cast<unsigned char>(i - static_cast<unsigned>(rig[i].m_parent));
+            std::ranges::copy(rig[i].m_quat, model.quats[i - 1u].v);
+            model.baseMat[i] = boneMat(model.baseMat[rig[i].m_parent], model.quats[i - 1u], rig[i].m_trans);
+        }
+    }
+
+    XAssetInfoGeneric* AddIW3ViewArms(Zone& zone, const unsigned weightedBone)
+    {
+        const ModelSpec spec{
+            .m_bone_count = static_cast<unsigned>(IW3_VIEW_RIG.size()),
+            .m_surfaces = {SurfaceSpec{.m_skinned = true, .m_bone = 3, .m_second_bone = weightedBone}},
+            .m_coll_lod = -1,
+            .m_coll_surfs = 0,
+        };
+        auto* info = AddIW3Model(zone, "viewhands_test", spec, AddIW3Materials(zone, 1), nullptr, false);
+        SetRig(zone, *static_cast<IW3::XModel*>(info->m_ptr), IW3_VIEW_RIG, &IW3::xmodel_base_mat::LinkerBoneBaseMat);
+        return info;
+    }
+
+    std::unique_ptr<Zone> CreateViewRigStock(const bool withReference)
+    {
+        auto stock = CreateSourceZone(GameId::IW4, "ViewRigStockIW4");
+        AddIW4Techset2d(*stock);
+        if (withReference)
+        {
+            const ModelSpec spec{
+                .m_bone_count = static_cast<unsigned>(IW4_VIEW_RIG.size()),
+                .m_surfaces = {SurfaceSpec{.m_bone = 5}},
+                .m_coll_lod = -1,
+                .m_coll_surfs = 0,
+            };
+            auto* info = AddIW4Model(*stock, "viewmodel_base_viewhands", spec, AddIW4Materials(*stock, 1), nullptr, nullptr);
+            SetRig(*stock, *static_cast<IW4::XModel*>(info->m_ptr), IW4_VIEW_RIG, &IW4::xmodel_base_mat::LinkerBoneBaseMat);
+        }
+        return stock;
+    }
+
+    std::optional<unsigned> FindRigBone(const Zone& zone, const IW4::XModel& model, const std::string& name)
+    {
+        for (auto i = 0u; i < model.numBones; i++)
+        {
+            if (zone.m_script_strings[model.boneNames[i]] == name)
+                return i;
+        }
+        return std::nullopt;
+    }
+
+    void CheckRigBone(const Zone& zone, const IW4::XModel& model, const std::string& name, const std::string& parent, const float (&expected)[3])
+    {
+        INFO(name);
+        const auto bone = FindRigBone(zone, model, name);
+        REQUIRE(bone);
+        REQUIRE(*bone >= model.numRootBones);
+        const auto parentIndex = *bone - model.parentList[*bone - model.numRootBones];
+        CHECK(zone.m_script_strings[model.boneNames[parentIndex]] == parent);
+        float local[3];
+        IW4::xmodel_base_mat::FindLinkerBoneTrans(model.baseMat[parentIndex], model.baseMat[*bone], local);
+        for (auto i = 0u; i < 3u; i++)
+            CHECK(std::abs(local[i] - expected[i]) < 0.001f);
+    }
+
+    TEST_CASE("An IW3 view rig ports to IW4 with the tags IW4's viewmodel animations drive placed as IW4's rig places them",
+              "[porting][iw3][iw4][xmodel][viewrig]")
+    {
+        auto stock = CreateViewRigStock(true);
+        Destination destination(GameId::IW4, "ViewRigIW4");
+        {
+            auto source = CreateSourceZone(GameId::IW3, "ViewRigSource");
+            AddIW3ViewArms(*source, 4);
+            porting::AssetPorter porter(porting::SourceScope(*source), destination.m_context, porting::DestinationStock({stock.get()}));
+            const auto arms = porter.Port<IW3::AssetXModel>("viewhands_test");
+            if (!arms)
+                FAIL(arms.error());
+            porter.Complete();
+        }
+
+        const auto loaded = WriteAndLoad(destination);
+        const auto* arms = loaded->m_pools.GetAsset<IW4::AssetXModel>("viewhands_test");
+        REQUIRE(arms);
+        const auto& model = *arms->Asset();
+        CHECK(model.numBones == 8u);
+        CHECK(FindRigBone(*loaded, model, "tag_view") == 0u);
+        CHECK(!FindRigBone(*loaded, model, "tag_origin"));
+        CHECK(!FindRigBone(*loaded, model, "tag_sync"));
+        CheckRigBone(*loaded, model, "j_wrist_ri", "tag_torso", {10.0f, -4.0f, 0.0f});
+        CheckRigBone(*loaded, model, "j_webbing_ri", "j_wrist_ri", {3.0f, 1.5f, 0.5f});
+        CheckRigBone(*loaded, model, "tag_weapon_right", "j_wrist_ri", {2.5f, -6.0f, -8.0f});
+        CheckRigBone(*loaded, model, "tag_player", "tag_camera", {0.0f, 0.0f, 0.0f});
+        for (auto i = 0u; i < (model.numBones - model.numRootBones) * 3u; i++)
+            CHECK(model.trans[i] == 0.0f);
+    }
+
+    TEST_CASE("A bone of an IW3 view rig that its vertices are weighted to keeps its placement", "[porting][iw3][iw4][xmodel][viewrig]")
+    {
+        auto stock = CreateViewRigStock(true);
+        Destination destination(GameId::IW4, "ViewRigWeightedIW4");
+        auto source = CreateSourceZone(GameId::IW3, "ViewRigWeightedSource");
+        AddIW3ViewArms(*source, 5);
+        porting::AssetPorter porter(porting::SourceScope(*source), destination.m_context, porting::DestinationStock({stock.get()}));
+        const auto arms = porter.Port<IW3::AssetXModel>("viewhands_test");
+        if (!arms)
+            FAIL(arms.error());
+        const auto& model = *static_cast<const IW4::XModel*>((*arms)->m_ptr);
+        CheckRigBone(*destination.m_zone, model, "j_webbing_ri", "j_wrist_ri", {-4.0f, -0.5f, 0.5f});
+        CheckRigBone(*destination.m_zone, model, "tag_weapon_right", "j_wrist_ri", {2.5f, -6.0f, -8.0f});
+    }
+
+    TEST_CASE("An IW3 view rig is refused when the destination stock has no IW4 view rig", "[porting][iw3][iw4][xmodel][viewrig]")
+    {
+        auto stock = CreateViewRigStock(false);
+        Destination destination(GameId::IW4, "ViewRigMissingIW4");
+        auto source = CreateSourceZone(GameId::IW3, "ViewRigMissingSource");
+        AddIW3ViewArms(*source, 4);
+        porting::AssetPorter porter(porting::SourceScope(*source), destination.m_context, porting::DestinationStock({stock.get()}));
+        REQUIRE(!porter.Port<IW3::AssetXModel>("viewhands_test"));
+        CHECK(
+            destination.m_zone->InvalidationReason()
+            == R"(Could not port IW3 xmodel "viewhands_test" of zone "ViewRigMissingSource": it is a view rig, and no zone of the destination stock contains IW4 xmodel "viewmodel_base_viewhands", the rig IW4's viewmodel animations are made for)");
     }
 } // namespace

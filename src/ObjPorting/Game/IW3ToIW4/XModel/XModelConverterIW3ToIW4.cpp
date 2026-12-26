@@ -4,9 +4,15 @@
 #include "Game/IW3IW4/WorldModelTransfer.h"
 #include "Game/IW3IW4/XModel/PhysicsTransfer.h"
 #include "Game/IW3IW4/XModel/XModelTransfer.h"
+#include "Game/IW4/XModel/XModelBaseMatIW4.h"
 
+#include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <format>
+#include <set>
+#include <string>
+#include <vector>
 
 namespace
 {
@@ -23,6 +29,208 @@ namespace
         const auto* name = material.techniqueSet->name[0] == ',' ? material.techniqueSet->name + 1 : material.techniqueSet->name;
         const auto* family = iw3_iw4::FindIw3LitFamily(name);
         return family && family->m_shading == iw3_iw4::LitShading::REFLEX_SIGHT;
+    }
+
+    constexpr auto VIEW_RIG_REFERENCE = "viewmodel_base_viewhands";
+
+    template<typename ScriptString_t> std::vector<std::string> BoneNamesOf(const Zone& zone, const ScriptString_t* names, const unsigned count)
+    {
+        std::vector<std::string> result;
+        result.reserve(count);
+        for (auto i = 0u; i < count; i++)
+            result.emplace_back(names[i] < zone.m_script_strings.Count() ? zone.m_script_strings[names[i]] : std::string());
+        return result;
+    }
+
+    std::optional<unsigned> FindBone(const std::vector<std::string>& names, const std::string& name)
+    {
+        const auto found = std::ranges::find(names, name);
+        if (found == names.end())
+            return std::nullopt;
+        return static_cast<unsigned>(found - names.begin());
+    }
+
+    bool IsViewRig(const std::vector<std::string>& names, const unsigned numRootBones)
+    {
+        return numRootBones == 1u && !names.empty() && names[0] == "tag_view" && FindBone(names, "tag_torso") && FindBone(names, "j_wrist_le")
+               && FindBone(names, "j_wrist_ri");
+    }
+
+    std::set<unsigned> WeightedBones(const IW3::XModel& model)
+    {
+        std::set<unsigned> result;
+        for (auto s = 0u; s < model.numsurfs; s++)
+        {
+            const auto& surface = model.surfs[s];
+            auto word = 0uz;
+            for (auto influences = 0u; influences < 4u; influences++)
+            {
+                for (auto vertex = 0; vertex < surface.vertInfo.vertCount[influences]; vertex++)
+                {
+                    for (auto bone = 0u; bone <= influences; bone++)
+                    {
+                        result.emplace(surface.vertInfo.vertsBlend[word] / iw3_iw4::SKELETON_MATRIX_SIZE);
+                        word += bone == 0u ? 1u : 2u;
+                    }
+                }
+            }
+            for (auto i = 0u; i < surface.vertListCount; i++)
+                result.emplace(surface.vertList[i].boneOffset / iw3_iw4::SKELETON_MATRIX_SIZE);
+        }
+        return result;
+    }
+
+    struct BonePlacement
+    {
+        IW4::XModelQuat m_quat;
+        float m_trans[3];
+    };
+
+    BonePlacement PlacementOf(const IW4::DObjAnimMat& parent, const IW4::DObjAnimMat& bone, const IW4::XModelQuat& quat)
+    {
+        BonePlacement placement{.m_quat = quat, .m_trans = {}};
+        IW4::xmodel_base_mat::FindLinkerBoneTrans(parent, bone, placement.m_trans);
+        return placement;
+    }
+
+    bool SamePlacement(const BonePlacement& a, const BonePlacement& b)
+    {
+        for (auto i = 0u; i < 4u; i++)
+        {
+            if (std::abs(a.m_quat.v[i] - b.m_quat.v[i]) > 1)
+                return false;
+        }
+        for (auto i = 0u; i < 3u; i++)
+        {
+            if (std::abs(a.m_trans[i] - b.m_trans[i]) > 0.01f)
+                return false;
+        }
+        return true;
+    }
+
+    std::optional<std::string>
+        ConformViewRig(ConversionContext& conversion, const XAssetInfo<IW3::XModel>& sourceAsset, IW4::XModel& model, GenericAssetRegistration& registration)
+    {
+        const auto& source = *sourceAsset.Asset();
+        auto names = BoneNamesOf(*sourceAsset.m_zone, source.boneNames, source.numBones);
+        if (!IsViewRig(names, source.numRootBones))
+            return std::nullopt;
+
+        const auto stock = conversion.FindDestinationStock(IW4::ASSET_TYPE_XMODEL, VIEW_RIG_REFERENCE);
+        if (stock.empty())
+            return std::format(
+                R"(it is a view rig, and no zone of the destination stock contains IW4 xmodel "{}", the rig IW4's viewmodel animations are made for)",
+                VIEW_RIG_REFERENCE);
+        const auto& referenceInfo = *stock.front();
+        const auto& reference = *static_cast<const IW4::XModel*>(referenceInfo.m_ptr);
+        const auto referenceNames = BoneNamesOf(*referenceInfo.m_zone, reference.boneNames, reference.numBones);
+        if (!FindBone(referenceNames, "tag_view") || !FindBone(referenceNames, "j_wrist_le") || !FindBone(referenceNames, "j_wrist_ri"))
+            return std::format(R"(it is a view rig, and the destination's "{}" is not one)", VIEW_RIG_REFERENCE);
+        const auto weighted = WeightedBones(source);
+
+        const auto roots = static_cast<unsigned>(model.numRootBones);
+        const auto nonRoot = static_cast<size_t>(model.numBones - roots);
+        std::vector<IW4::ScriptString> boneNames(model.boneNames, model.boneNames + model.numBones);
+        std::vector<unsigned char> parents(model.parentList, model.parentList + nonRoot);
+        std::vector<IW4::XModelQuat> quats(model.quats, model.quats + nonRoot);
+        std::vector<float> trans(model.trans, model.trans + nonRoot * 3u);
+        std::vector<unsigned char> classes;
+        if (model.partClassification)
+            classes.assign(model.partClassification, model.partClassification + model.numBones);
+        std::vector<IW4::DObjAnimMat> mats(model.baseMat, model.baseMat + model.numBones);
+        std::vector<IW4::XBoneInfo> infos(model.boneInfo, model.boneInfo + model.numBones);
+        std::vector<std::optional<BonePlacement>> placements(model.numBones);
+        const auto nulledTrans = std::ranges::all_of(trans,
+                                                     [](const float value)
+                                                     {
+                                                         return value == 0.0f;
+                                                     });
+
+        const auto parentOf = [roots, &parents](const unsigned bone)
+        {
+            return bone - parents[bone - roots];
+        };
+
+        for (auto r = static_cast<unsigned>(reference.numRootBones); r < reference.numBones; r++)
+        {
+            const auto referenceLocal = r - reference.numRootBones;
+            const auto referenceParent = r - reference.parentList[referenceLocal];
+            const auto target = PlacementOf(reference.baseMat[referenceParent], reference.baseMat[r], reference.quats[referenceLocal]);
+            const auto parent = FindBone(names, referenceNames[referenceParent]);
+
+            if (const auto bone = FindBone(names, referenceNames[r]))
+            {
+                if (*bone < roots || *bone >= source.numBones || !parent || parentOf(*bone) != *parent || weighted.contains(*bone))
+                    continue;
+                if (SamePlacement(PlacementOf(mats[*parent], mats[*bone], quats[*bone - roots]), target))
+                    continue;
+                placements[*bone] = target;
+                continue;
+            }
+
+            if (!parent)
+                continue;
+            const auto index = static_cast<unsigned>(names.size());
+            if (index >= 255u || index - *parent > 255u)
+                return std::format(R"(it is a view rig, and the tag "{}" IW4's viewmodel animations drive doesn't fit its {} bones)", referenceNames[r], index);
+
+            const auto name = conversion.GetDestinationZone().m_script_strings.AddOrGetScriptString(referenceNames[r]);
+            registration.AddScriptString(name);
+            names.emplace_back(referenceNames[r]);
+            boneNames.emplace_back(static_cast<IW4::ScriptString>(name));
+            parents.emplace_back(static_cast<unsigned char>(index - *parent));
+            quats.emplace_back(target.m_quat);
+            trans.insert(trans.end(), {0.0f, 0.0f, 0.0f});
+            if (model.partClassification)
+                classes.emplace_back(0u);
+            mats.emplace_back();
+            infos.emplace_back();
+            placements.emplace_back(target);
+        }
+
+        if (std::ranges::none_of(placements,
+                                 [](const std::optional<BonePlacement>& placement)
+                                 {
+                                     return placement.has_value();
+                                 }))
+            return std::nullopt;
+
+        std::vector<bool> moved(names.size(), false);
+        for (auto bone = roots; bone < names.size(); bone++)
+        {
+            const auto parent = parentOf(bone);
+            if (!placements[bone] && !moved[parent])
+                continue;
+            moved[bone] = true;
+            const auto local = bone - roots;
+            auto placement = placements[bone] ? *placements[bone] : PlacementOf(model.baseMat[parent], model.baseMat[bone], quats[local]);
+            quats[local] = placement.m_quat;
+            if (!nulledTrans)
+                std::ranges::copy(placement.m_trans, trans.begin() + static_cast<std::ptrdiff_t>(local * 3u));
+            mats[bone] = IW4::xmodel_base_mat::LinkerBoneBaseMat(mats[parent], placement.m_quat, placement.m_trans);
+        }
+
+        auto& memory = conversion.GetDestinationZone().Memory();
+        const auto count = names.size();
+        model.numBones = static_cast<unsigned char>(count);
+        model.boneNames = memory.Alloc<IW4::ScriptString>(count);
+        std::ranges::copy(boneNames, model.boneNames);
+        model.parentList = memory.Alloc<unsigned char>(parents.size());
+        std::ranges::copy(parents, model.parentList);
+        model.quats = memory.Alloc<IW4::XModelQuat>(quats.size());
+        std::ranges::copy(quats, model.quats);
+        model.trans = memory.Alloc<float>(trans.size());
+        std::ranges::copy(trans, model.trans);
+        if (model.partClassification)
+        {
+            model.partClassification = memory.Alloc<unsigned char>(count);
+            std::ranges::copy(classes, model.partClassification);
+        }
+        model.baseMat = memory.Alloc<IW4::DObjAnimMat>(count);
+        std::ranges::copy(mats, model.baseMat);
+        model.boneInfo = memory.Alloc<IW4::XBoneInfo>(count);
+        std::ranges::copy(infos, model.boneInfo);
+        return std::nullopt;
     }
 
     std::optional<std::string> ValidateModel(const IW3::XModel& source)
@@ -142,6 +350,9 @@ namespace porting::iw3_to_iw4
                 info.radiusSquared = sourceInfo.radiusSquared;
             }
         }
+
+        if (auto error = ConformViewRig(conversion, sourceAsset, *model, registration))
+            return std::unexpected(std::move(*error));
 
         auto* surfaces = source.numsurfs > 0u ? memory.Alloc<IW4::XSurface>(source.numsurfs) : nullptr;
         if (source.numsurfs > 0u)
