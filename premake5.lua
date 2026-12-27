@@ -137,6 +137,7 @@ include "src/Parser.lua"
 include "src/RawTemplater.lua"
 include "src/SourceTemplates.lua"
 include "src/UnlinkerCli.lua"
+include "src/PortingCli.lua"
 include "src/Unlinking.lua"
 include "src/Utils.lua"
 include "src/XMemCompress.lua"
@@ -188,6 +189,7 @@ group ""
 group "Tools"
     LinkerCli:project()
     UnlinkerCli:project()
+    PortingCli:project()
     ImageConverter:project()
 
     if _OPTIONS["modman"] then
