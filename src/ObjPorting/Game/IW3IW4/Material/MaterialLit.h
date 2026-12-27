@@ -144,6 +144,8 @@ namespace porting::iw3_iw4
         bool m_eye_offset = false;
         bool m_unread_normal = false;
         bool m_zero_eye_offset = false;
+        bool m_unread_feather = false;
+        bool m_add_without_alpha = false;
     };
 
     [[nodiscard]] std::vector<const LitFamily*> FindIw3LitFamilies(const char* techsetName);

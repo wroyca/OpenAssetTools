@@ -23,6 +23,7 @@ namespace porting::iw3_to_iw4
     };
 
     [[nodiscard]] const AssetRole& ReflectionProbeRole(iw3_iw4::ProbeRole role);
+    [[nodiscard]] DependencyIdentity ReflectionProbeIdentity(iw3_iw4::ProbeRole role, bool reflectionProbeCapability);
 
     [[nodiscard]] std::expected<IW4::GfxImage*, std::string>
         PortReflectionProbe(ConversionContext& conversion, const IW3::GfxImage* image, iw3_iw4::ProbeRole role, GenericAssetRegistration& registration);

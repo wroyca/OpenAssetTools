@@ -276,9 +276,9 @@ namespace
             {"mp_backlot",
              "mc/mtl_tree_shadow_caster",                {codePostGfxMp.get()},
              keep,                                                                    R"(no zone of the destination stock contains IW4 techniqueset "mc_shadowcaster_atest")"},
-            {"mp_carentan",   "mc/mtl_highrise_facade",  stock,                 keep, "every IW4 unlit model technique set without fog also animates its texture coordinates"},
-            {"mp_crash_snow", "wc/holiday_color_lights", stock,                 keep, "exist only in the single-player zone oilrig"                                          },
-            {"mp_carentan",   "wc/ct_sign_hotel02",      stock,                 keep, "exists only in the single-player zone co_hunted"                                      },
+            {"mp_carentan",   "mc/mtl_highrise_facade",  stock,                 keep, R"(no zone of the destination stock contains IW4 techniqueset "mc_unlit_nofog")"},
+            {"mp_crash_snow", "wc/holiday_color_lights", stock,                 keep, R"(no zone of the destination stock contains IW4 techniqueset "wc_unlit_nofog")"                                          },
+            {"mp_carentan",   "wc/ct_sign_hotel02",      stock,                 keep, R"(no zone of the destination stock contains IW4 techniqueset "wc_l_sm_a0c0")"                                      },
         };
         for (const auto& [zoneName, name, destinationStock, modify, error] : cases)
         {

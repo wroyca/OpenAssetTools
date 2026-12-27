@@ -20,6 +20,10 @@ namespace porting
         IW4X_MIXED_LIT_SORT,
         IW4X_IW3_CHARACTER_SETS,
         IW4X_IW3_DESTRUCTIBLES,
+        IW4X_IW3_SOUND_PITCH,
+        IW4X_IW3_OLDSCHOOL_PICKUPS,
+        IW4X_IW3_TURRET_USE,
+        IW4X_IW3_GLOBAL_EFFECTS,
     };
 
     constexpr const char* RuntimeCapabilityName(const RuntimeCapability capability)
@@ -48,6 +52,14 @@ namespace porting
             return "IW4x IW3 character sets";
         case RuntimeCapability::IW4X_IW3_DESTRUCTIBLES:
             return "IW4x IW3 destructibles service";
+        case RuntimeCapability::IW4X_IW3_SOUND_PITCH:
+            return "IW4x IW3 sound pitch";
+        case RuntimeCapability::IW4X_IW3_OLDSCHOOL_PICKUPS:
+            return "IW4x IW3 old-school pickup removal";
+        case RuntimeCapability::IW4X_IW3_TURRET_USE:
+            return "IW4x IW3 turret use";
+        case RuntimeCapability::IW4X_IW3_GLOBAL_EFFECTS:
+            return "IW4x IW3 global effects service";
         }
         return "unknown";
     }
@@ -67,9 +79,24 @@ namespace porting
         case RuntimeCapability::IW4X_IW3_STICKINESS:
         case RuntimeCapability::IW4X_IW3_CHARACTER_SETS:
         case RuntimeCapability::IW4X_IW3_DESTRUCTIBLES:
+        case RuntimeCapability::IW4X_IW3_OLDSCHOOL_PICKUPS:
+        case RuntimeCapability::IW4X_IW3_TURRET_USE:
+        case RuntimeCapability::IW4X_IW3_GLOBAL_EFFECTS:
             return RuntimeSide::GAMEPLAY;
         default:
             return RuntimeSide::RENDERER;
+        }
+    }
+
+    constexpr bool RuntimeCapabilityCheckedBeforeUse(const RuntimeCapability capability)
+    {
+        switch (capability)
+        {
+        case RuntimeCapability::IW4X_SKIN_TECHNIQUE:
+        case RuntimeCapability::IW4X_MIXED_LIT_SORT:
+            return false;
+        default:
+            return true;
         }
     }
 

@@ -1,5 +1,7 @@
 #include "GfxWorldConverterIW3ToIW4.h"
 
+#include <span>
+#include "Game/IW3IW4/Naming.h"
 #include "Game/IW3IW4/ClipMapTransfer.h"
 #include "Game/IW3IW4/GfxWorldTransfer.h"
 #include "Game/IW3IW4/ImageTransfer.h"
@@ -678,5 +680,48 @@ namespace porting::iw3_to_iw4
 
         registration.SetAsset(world);
         return conversion.GetCreationContext().AddAsset(std::move(registration));
+    }
+
+    std::vector<DependencyIdentity> GfxWorldConverterIW3ToIW4::IdentitiesOf([[maybe_unused]] const XAssetInfoGeneric& sourceAsset,
+                                                        const asset_type_t dependencyType,
+                                                        [[maybe_unused]] const std::string& dependencyName,
+                                                        [[maybe_unused]] const IdentityQuery& query) const
+    {
+        if (dependencyType == IW3::ASSET_TYPE_MATERIAL)
+            return {Isolated(MaterialNaming())};
+        if (dependencyType == IW3::ASSET_TYPE_XMODEL)
+            return {WorldModelIdentity(dependencyName, PublicNamesOf(query, sourceAsset.m_name))};
+        if (dependencyType != IW3::ASSET_TYPE_IMAGE)
+            return {Dependency()};
+
+        const auto& world = *static_cast<const IW3::GfxWorld*>(sourceAsset.m_ptr);
+        const auto named = [&dependencyName](const IW3::GfxImage* image)
+        {
+            return image && image->name && XAssetInfoGeneric::NormalizeAssetName(std::string(image->name).substr(image->name[0] == ',' ? 1u : 0u)) == dependencyName;
+        };
+        std::vector<DependencyIdentity> identities;
+        const auto probe = std::ranges::any_of(std::span(world.reflectionProbes, world.reflectionProbeCount),
+                                               [&named](const IW3::GfxReflectionProbe& reflectionProbe)
+                                               {
+                                                   return named(reflectionProbe.reflectionImage);
+                                               });
+        if (probe)
+        {
+            const auto capability = query.GetDestinationStock().HasCapability(RuntimeCapability::IW4X_IW3_REFLECTION_PROBES);
+            for (const auto role : {ProbeRole::LIT, ProbeRole::WATER})
+            {
+                if (role == ProbeRole::LIT || !capability)
+                    identities.emplace_back(ReflectionProbeIdentity(role, capability));
+            }
+        }
+        if (named(world.skyImage) || named(world.outdoorImage)
+            || std::ranges::any_of(std::span(world.lightmaps, world.lightmaps ? static_cast<std::size_t>(world.lightmapCount) : 0u),
+                                   [&named](const IW3::GfxLightmapArray& lightmap)
+                                   {
+                                       return named(lightmap.primary) || named(lightmap.secondary);
+                                   })
+            || !probe)
+            identities.emplace_back(TextureImageIdentity(dependencyName, GameId::IW4));
+        return identities;
     }
 } // namespace porting::iw3_to_iw4

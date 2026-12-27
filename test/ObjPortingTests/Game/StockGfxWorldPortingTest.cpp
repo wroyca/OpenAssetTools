@@ -32,6 +32,7 @@
 #include <random>
 #include <set>
 #include <string>
+#include <tuple>
 #include <vector>
 
 using namespace porting_test;
@@ -204,6 +205,7 @@ TEST_CASE("IW3 stock GfxWorlds convert to IW4", "[.stock][survey][gfxworld][zone
     auto namespaceZones = stockZones;
     for (const auto& name : {"mp_afghan", "mp_brecourt", "mp_rundown", "mp_subbase", "mp_terminal", "mp_underpass", "mp_estate"})
         stockZones.emplace_back(stock.emplace_back(LoadStockZone(destinationDirectory, name)).get());
+    AddAdmittedTechniques(destinationDirectory, stock, stockZones);
     const auto destinationStock =
         porting::DestinationStock(stockZones, destinationResources.get(), namespaceZones).WithCapabilities(porting::iw3_iw4::Iw4xRuntimeCapabilities());
 
@@ -518,6 +520,7 @@ TEST_CASE("An IW3 map's converted worlds load as an IW4x user map", "[.ingame][g
     const auto namespaceZones = stockZones;
     for (const auto& name : {"mp_afghan", "mp_brecourt", "mp_rundown", "mp_subbase", "mp_terminal", "mp_underpass", "mp_estate"})
         stockZones.emplace_back(stock.emplace_back(LoadStockZone(destinationDirectory, name)).get());
+    AddAdmittedTechniques(destinationDirectory, stock, stockZones);
     const auto destinationStock =
         porting::DestinationStock(stockZones, destinationResources.get(), namespaceZones).WithCapabilities(porting::iw3_iw4::Iw4xRuntimeCapabilities());
 
@@ -1234,6 +1237,19 @@ xw_sedan( color )
 )";
 } // namespace
 
+namespace
+{
+    constexpr auto INGAME_GLOBAL_EFFECTS_TABLE = R"(main()
+{
+	startDelay = randomfloatrange( -12, -8 );
+	global_FX( "xw_barrel_origin", "xw_barrel_fire", "props/barrel_fire_top", startDelay, "fire_barrel_small" );
+	global_FX( "xw_glow_origin", "xw_glow", "misc/floodlight_yellow", startDelay );
+	global_FX( "xw_fluor_origin", "xw_fluor", "misc/fluorescent_glow", 2 );
+}
+
+)";
+} // namespace
+
 TEST_CASE("An IW3 map's converted map entities load and behave as an IW4x user map", "[.ingame][mapents]")
 {
     const auto* sourceRoot = std::getenv("OAT_IW3_PATH");
@@ -1246,6 +1262,7 @@ TEST_CASE("An IW3 map's converted map entities load and behave as an IW4x user m
     const auto scriptMode = std::getenv("OAT_INGAME_SCRIPTS") && std::string(std::getenv("OAT_INGAME_SCRIPTS")) == "1";
     const auto realScripts = scriptMode && std::getenv("OAT_INGAME_REAL_SCRIPTS") && std::string(std::getenv("OAT_INGAME_REAL_SCRIPTS")) == "1";
     const auto destructibleMode = scriptMode && std::getenv("OAT_INGAME_DESTRUCTIBLES") && std::string(std::getenv("OAT_INGAME_DESTRUCTIBLES")) == "1";
+    const auto globalEffectsMode = scriptMode && !realScripts && std::getenv("OAT_INGAME_GLOBALFX") && std::string(std::getenv("OAT_INGAME_GLOBALFX")) == "1";
     const auto sourceBsp = std::format("maps/mp/{}.d3dbsp", sourceMap);
     const auto destinationBsp = std::format("maps/mp/{}.d3dbsp", destinationMap);
     const auto sourceDirectory = fs::path(sourceRoot) / "zone" / "english";
@@ -1256,15 +1273,19 @@ TEST_CASE("An IW3 map's converted map entities load and behave as an IW4x user m
     std::vector<std::unique_ptr<Zone>> stock;
     std::vector<const Zone*> stockZones;
     if (scriptMode)
-        stockZones.emplace_back(stock.emplace_back(LoadStockZone(destinationDirectory, "patch_mp")).get());
-    for (const auto& name : {"code_post_gfx", "code_post_gfx_mp", "common_mp", "localized_common_mp", "localized_code_post_gfx_mp"})
-        stockZones.emplace_back(stock.emplace_back(LoadStockZone(destinationDirectory, name)).get());
+        LoadIw4xStockZones(destinationDirectory, stock, stockZones, {"patch_mp", "code_post_gfx", "code_post_gfx_mp", "common_mp", "localized_common_mp", "localized_code_post_gfx_mp"});
+    else
+    {
+        for (const auto& name : {"code_post_gfx", "code_post_gfx_mp", "common_mp", "localized_common_mp", "localized_code_post_gfx_mp"})
+            stockZones.emplace_back(stock.emplace_back(LoadStockZone(destinationDirectory, name)).get());
+    }
     auto iw4x = porting::iw3_iw4::CreateIw4xStockZone(porting::DestinationStock(stockZones));
     REQUIRE(iw4x);
     stockZones.emplace_back(stock.emplace_back(std::move(*iw4x)).get());
     const auto namespaceZones = stockZones;
     for (const auto& name : {"mp_afghan", "mp_brecourt", "mp_rundown", "mp_subbase", "mp_terminal", "mp_underpass", "mp_estate"})
         stockZones.emplace_back(stock.emplace_back(LoadStockZone(destinationDirectory, name)).get());
+    AddAdmittedTechniques(destinationDirectory, stock, stockZones);
     const auto destinationStock =
         porting::DestinationStock(stockZones, destinationResources.get(), namespaceZones).WithCapabilities(porting::iw3_iw4::Iw4xRuntimeCapabilities());
 
@@ -1458,6 +1479,29 @@ unused()
             file->buffer = INGAME_DESTRUCTIBLE_TYPES;
             sharedScripts->m_pools.AddAsset(IW3::ASSET_TYPE_RAWFILE, file->name, file, {}, {}, {});
         }
+        if (globalEffectsMode)
+        {
+            std::optional<std::string> placing;
+            for (const auto* scope : dependencies)
+            {
+                if (const auto* stockTable = scope->m_pools.GetAsset<IW3::AssetRawFile>("maps/mp/_global_fx.gsc"))
+                {
+                    const std::string stockText(stockTable->Asset()->buffer, static_cast<std::size_t>(stockTable->Asset()->len));
+                    const auto at = stockText.find("\nglobal_FX( targetname");
+                    REQUIRE(at != std::string::npos);
+                    placing = stockText.substr(at + 1u);
+                    break;
+                }
+            }
+            REQUIRE(placing);
+            const auto table = std::string(INGAME_GLOBAL_EFFECTS_TABLE) + *placing;
+            auto& sharedMemory = sharedScripts->Memory();
+            auto* file = sharedMemory.Alloc<IW3::RawFile>();
+            file->name = sharedMemory.Dup("maps/mp/_global_fx.gsc");
+            file->len = static_cast<int>(table.size());
+            file->buffer = sharedMemory.Dup(table.c_str());
+            sharedScripts->m_pools.AddAsset(IW3::ASSET_TYPE_RAWFILE, file->name, file, {}, {}, {});
+        }
         for (const auto& [name, text] : scripts)
         {
             auto* file = memory.Alloc<IW3::RawFile>();
@@ -1499,6 +1543,36 @@ unused()
                 return true;
             });
         std::cout << std::format("INGAME\tscripts\tkept {} destructible entities under original types\n", kept);
+        if (globalEffectsMode)
+        {
+            const auto spawn = std::ranges::find_if(*entities,
+                                                    [](const porting::iw3_iw4::MapEntity& entity)
+                                                    {
+                                                        return entity.Classname() == "mp_dm_spawn" && entity.Last("origin");
+                                                    });
+            REQUIRE(spawn != entities->end());
+            float x = 0.0f, y = 0.0f, z = 0.0f;
+            REQUIRE(std::sscanf(spawn->Last("origin")->c_str(), "%f %f %f", &x, &y, &z) == 3);
+            const std::vector<std::tuple<std::string, float, float, float, std::optional<std::string>>> structs{
+                {"xw_barrel_origin",     96.0f,  0.0f,   0.0f,  "270 0 0"},
+                {"xw_barrel_origin",     96.0f,  96.0f,  0.0f,  "270 0 0"},
+                {"xw_glow_origin",       0.0f,   96.0f,  48.0f, "0 0 0"  },
+                {"xw_fluor_origin",      -96.0f, 0.0f,   64.0f, std::nullopt},
+                {"barrel_fireFX_origin", 0.0f,   -96.0f, 0.0f,  "270 0 0"},
+            };
+            for (const auto& [targetname, dx, dy, dz, angles] : structs)
+            {
+                porting::iw3_iw4::MapEntity entity;
+                const auto origin = std::format("{} {} {}", x + dx, y + dy, z + dz);
+                entity.m_properties.push_back({"classname", "script_struct"});
+                entity.m_properties.push_back({"origin", origin});
+                if (angles)
+                    entity.m_properties.push_back({"angles", *angles});
+                entity.m_properties.push_back({"targetname", targetname});
+                entities->emplace_back(std::move(entity));
+                std::cout << std::format("INGAME\tglobalfx\t{}\t{}\t{}\n", targetname, origin, angles.value_or("-"));
+            }
+        }
         const auto text = porting::iw3_iw4::SerializeEntities(*entities);
         REQUIRE(text);
         auto* entsCopy = memory.Alloc<IW3::MapEnts>();

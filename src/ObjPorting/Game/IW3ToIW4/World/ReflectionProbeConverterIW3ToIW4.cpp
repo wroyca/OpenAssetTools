@@ -1,5 +1,7 @@
 #include "ReflectionProbeConverterIW3ToIW4.h"
 
+#include "Game/IW3IW4/Naming.h"
+
 #include "Game/IW3IW4/ImageTransfer.h"
 
 #include <algorithm>
@@ -116,7 +118,7 @@ namespace porting::iw3_to_iw4
         if (!image)
             return std::unexpected("it has no reflection probe image");
 
-        if (!conversion.HasCapability(RuntimeCapability::IW4X_IW3_REFLECTION_PROBES))
+        if (ReflectionProbeIdentity(role, conversion.HasCapability(RuntimeCapability::IW4X_IW3_REFLECTION_PROBES)).m_kind == IdentityKind::ROLE)
             return conversion.PortRoleDependency<IW3::AssetImage, IW4::AssetImage>(image, ReflectionProbeRole(role), registration);
 
         const auto source = conversion.ResolveSourceDependency(IW3::ASSET_TYPE_IMAGE, image);
@@ -162,5 +164,10 @@ namespace porting::iw3_to_iw4
         static const AssetRole litRole{.m_name = "reflection probe", .m_source_type = IW3::ASSET_TYPE_IMAGE, .m_converter = &litConverter};
         static const AssetRole waterRole{.m_name = "water reflection probe", .m_source_type = IW3::ASSET_TYPE_IMAGE, .m_converter = &waterConverter};
         return role == ProbeRole::WATER ? waterRole : litRole;
+    }
+
+    DependencyIdentity ReflectionProbeIdentity(const ProbeRole role, const bool reflectionProbeCapability)
+    {
+        return reflectionProbeCapability ? Isolated(iw3_iw4::ImageNaming()) : Role(ReflectionProbeRole(role).m_name);
     }
 } // namespace porting::iw3_to_iw4

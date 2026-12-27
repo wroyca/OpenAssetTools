@@ -1,11 +1,15 @@
+#include "FxTestUtils.h"
 #include "Game/IW3/IW3.h"
 #include "Game/IW3IW4/GfxWorldTransfer.h"
 #include "Game/IW3IW4/Material/Iw4xTechniques.h"
 #include "Game/IW3IW4/WorldCompatibility.h"
+#include "Game/IW3ToIW4/Fastfile/FastfileConversionIW3ToIW4.h"
+#include "Game/IW3ToIW4/World/WorldConversionIW3ToIW4.h"
 #include "Game/IW4/IW4.h"
 #include "ImageTestUtils.h"
 #include "MaterialTestUtils.h"
 #include "Porting/AssetPorter.h"
+#include "Porting/ConversionPlan.h"
 #include "PortingTestUtils.h"
 #include "StockTestUtils.h"
 #include "XModelTestUtils.h"
@@ -805,6 +809,52 @@ namespace
         CHECK(!loaded->m_pools.GetAsset<IW4::AssetRawFile>(porting::iw3_iw4::WorldCompatibilityRecordName(BSP)));
     }
 
+    TEST_CASE("The conversion plan and the GfxWorld agree on every destination identity, probe roles included", "[porting][iw3][iw4][gfxworld][probe][plan]")
+    {
+        const auto capability = GENERATE(false, true);
+        CAPTURE(capability);
+        auto source = CreateSourceZone(GameId::IW3, "GfxWorldSource");
+        AddFixture(*source);
+        const auto stock = CreateStock(false);
+        const porting::SourceScope scope(*source);
+        const auto destinationStock = StockOf(*stock, capability);
+        const auto plan = porting::ConversionPlan::Build(scope,
+                                                         destinationStock,
+                                                         {
+                                                             {IW3::ASSET_TYPE_GFXWORLD, BSP, porting::PlanIdentity::MAP_OWNED}
+        },
+                                                         porting::PlanPolicy{.m_destination_game = GameId::IW4, .m_destination_rule_types = {IW3::ASSET_TYPE_TECHNIQUE_SET}});
+        for (const auto& failure : plan.Failures())
+            UNSCOPED_INFO(failure.m_message);
+        REQUIRE(plan.Failures().empty());
+
+        auto roles = 0;
+        Destination destination(GameId::IW4, "mp_fixture");
+        porting::AssetPorter porter(scope, destination.m_context, destinationStock);
+        for (const auto& planned : plan.Assets())
+        {
+            if (!planned.m_source || planned.m_disposition != porting::PlanDisposition::CONVERT)
+                continue;
+            std::vector<std::string> names;
+            for (const auto& identity : planned.m_identities)
+            {
+                roles += identity.m_kind == porting::IdentityKind::ROLE ? 1 : 0;
+                names.insert(names.end(), identity.m_accepted_names.begin(), identity.m_accepted_names.end());
+            }
+            porter.ExpectDestinationNames(*planned.m_source, names);
+        }
+        porter.RequirePlannedSources();
+        CHECK((roles > 0) == !capability);
+
+        const auto result = porter.Port<IW3::AssetGfxWorld>(BSP);
+        INFO((result ? std::string() : result.error()));
+        REQUIRE(result);
+        porter.Complete();
+        source.reset();
+        const auto loaded = WriteAndLoad(destination);
+        CHECK(loaded->m_pools.GetAsset<IW4::AssetGfxWorld>(BSP));
+    }
+
     IW3::clipMap_t* AddClipMap(Zone& zone, const Fixture& fixture)
     {
         auto& memory = zone.Memory();
@@ -1311,5 +1361,176 @@ namespace
         REQUIRE(!result);
         CHECK(result.error().find(R"(its surface 3 samples a lightmap through "wc/ch_asphalt01" but names lightmap 31 of 1)") != std::string::npos);
         CHECK(!destination.m_zone->m_pools.GetAsset<IW4::AssetGfxWorld>(BSP));
+    }
+
+    constexpr auto WORLD_ENTITIES = R"({
+"classname" "worldspawn"
+}
+{
+"classname" "script_brushmodel"
+"model" "*1"
+"targetname" "fixture_door"
+}
+)";
+
+    void AddRawFile(Zone& zone, const std::string& name, const std::string& text)
+    {
+        auto& memory = zone.Memory();
+        auto* file = memory.Alloc<IW3::RawFile>();
+        file->name = memory.Dup(name.c_str());
+        file->len = static_cast<int>(text.size());
+        file->buffer = memory.Dup(text.c_str());
+        zone.m_pools.AddAsset(IW3::ASSET_TYPE_RAWFILE, name, file, {}, {}, {});
+    }
+
+    void AddWholeWorld(Zone& zone, const Fixture& fixture)
+    {
+        auto& memory = zone.Memory();
+        auto* mapEnts = memory.Alloc<IW3::MapEnts>();
+        mapEnts->name = memory.Dup(BSP);
+        mapEnts->entityString = memory.Dup(WORLD_ENTITIES);
+        mapEnts->numEntityChars = static_cast<int>(std::strlen(WORLD_ENTITIES) + 1u);
+        auto* mapEntsInfo = zone.m_pools.AddAsset(IW3::ASSET_TYPE_MAP_ENTS, BSP, mapEnts, {}, {}, {});
+
+        auto* cm = AddClipMap(zone, fixture);
+        cm->mapEnts = mapEnts;
+        for (auto i = 0u; i < 2u; i++)
+        {
+            const auto& origin = fixture.m_world->dpvs.smodelDrawInsts[1u - i].placement.origin;
+            auto& model = cm->staticModelList[i];
+            for (auto axis = 0u; axis < 3u; axis++)
+            {
+                model.absmin[axis] += origin[axis] - model.origin[axis];
+                model.absmax[axis] += origin[axis] - model.origin[axis];
+                model.origin[axis] = origin[axis];
+            }
+        }
+        auto* clipMapInfo = zone.m_pools.GetAsset(IW3::ASSET_TYPE_CLIPMAP_PVS, BSP);
+        clipMapInfo->m_dependencies.emplace_back(mapEntsInfo);
+
+        auto* comWorld = memory.Alloc<IW3::ComWorld>();
+        comWorld->name = memory.Dup(BSP);
+        comWorld->isInUse = 1;
+        comWorld->primaryLightCount = PRIMARY_LIGHTS;
+        comWorld->primaryLights = memory.Alloc<IW3::ComPrimaryLight>(PRIMARY_LIGHTS);
+        comWorld->primaryLights[1].type = 1;
+        comWorld->primaryLights[1].color[0] = comWorld->primaryLights[1].color[1] = comWorld->primaryLights[1].color[2] = 1.0f;
+        comWorld->primaryLights[1].dir[2] = -1.0f;
+        auto& omni = comWorld->primaryLights[2];
+        omni.type = 3;
+        omni.color[0] = omni.color[1] = omni.color[2] = 0.5f;
+        omni.dir[2] = -1.0f;
+        omni.canUseShadowMap = 1;
+        omni.radius = 256.0f;
+        omni.cosHalfFovOuter = 0.5f;
+        omni.cosHalfFovInner = 0.866025f;
+        omni.cosHalfFovExpanded = 0.5f;
+        omni.rotationLimit = 1.0f;
+        omni.defName = memory.Dup("fixture_light_def");
+        auto* falloff = AddIW3Image(
+            zone, "fixture_falloff", ImageSpec{.m_format = oat::D3DFMT_L8, .m_width = 32, .m_height = 1, .m_mip_maps = false, .m_semantic = 1, .m_seed = 8});
+        AddIW3LightDef(zone, "fixture_light_def", falloff, 35);
+        zone.m_pools.AddAsset(IW3::ASSET_TYPE_COMWORLD, BSP, comWorld, {}, {}, {});
+
+        auto* gameWorld = memory.Alloc<IW3::GameWorldMp>();
+        gameWorld->name = memory.Dup(BSP);
+        zone.m_pools.AddAsset(IW3::ASSET_TYPE_GAMEWORLD_MP, BSP, gameWorld, {}, {}, {});
+
+        AddRawFile(zone, "maps/mp/mp_fixture.gsc", "main()\n{\n}\n");
+        AddRawFile(zone, "mp_fixture", "");
+
+        using Game = fx_test::FxGame<IW3::FxEffectDef>;
+        auto elem = fx_test::MakeElem<IW3::FxEffectDef>(zone, Game::OMNI, 1);
+        fx_test::AddEffect<IW3::FxEffectDef>(zone, "fx/fixture_impact", {}, {elem});
+        auto* effect = zone.m_pools.GetAsset(IW3::ASSET_TYPE_FX, "fx/fixture_impact");
+        auto* table = memory.Alloc<IW3::FxImpactTable>();
+        table->name = memory.Dup("");
+        table->table = memory.Alloc<IW3::FxImpactEntry>(12u);
+        table->table[0].nonflesh[1] = static_cast<IW3::FxEffectDef*>(effect->m_ptr);
+        zone.m_pools.AddAsset(IW3::ASSET_TYPE_IMPACT_FX, "", table, {effect}, {}, {});
+    }
+
+    void AddStockImpactTable(Zone& zone)
+    {
+        using Game = fx_test::FxGame<IW4::FxEffectDef>;
+        auto elem = fx_test::MakeElem<IW4::FxEffectDef>(zone, Game::OMNI, 9);
+        fx_test::AddEffect<IW4::FxEffectDef>(zone, "fx/stock_impact", {}, {elem});
+        auto* effect = zone.m_pools.GetAsset(IW4::ASSET_TYPE_FX, "fx/stock_impact");
+        auto& memory = zone.Memory();
+        auto* table = memory.Alloc<IW4::FxImpactTable>();
+        table->name = memory.Dup("");
+        table->table = memory.Alloc<IW4::FxImpactEntry>(15u);
+        table->table[0].nonflesh[1] = static_cast<IW4::FxEffectDef*>(effect->m_ptr);
+        zone.m_pools.AddAsset(IW4::ASSET_TYPE_IMPACT_FX, "", table, {effect}, {}, {});
+    }
+
+    TEST_CASE("A whole IW3 map fastfile converts as one IW4 map zone with its world, impact table and marker",
+              "[porting][iw3][iw4][fastfile][gfxworld][world][impactfx]")
+    {
+        auto source = CreateSourceZone(GameId::IW3, "mp_fixture");
+        const auto fixture = AddFixture(*source);
+        AddWholeWorld(*source, fixture);
+        const auto entryCount = std::ranges::distance(source->m_pools.begin(), source->m_pools.end());
+        const auto stock = CreateStock(false);
+        AddIW4CarePackageModel(*stock);
+        AddStockImpactTable(*stock);
+
+        Destination destination(GameId::IW4, "mp_iw3_fixture", true);
+        porting::ConversionResult result;
+        {
+            porting::AssetPorter porter(porting::SourceScope(*source), destination.m_context, StockOf(*stock, true));
+            porting::iw3_iw4::FastfileRequest request;
+            request.m_source_map = "mp_fixture";
+            request.m_destination_map = "mp_iw3_fixture";
+            result = porting::iw3_iw4::ConvertFastfile(porter, *destination.m_zone, request);
+        }
+        std::string diagnostics;
+        for (const auto& diagnostic : result.m_preflight)
+            diagnostics += std::format("preflight [{}] {}\n", porting::FailureKindName(diagnostic.m_kind), diagnostic.m_message);
+        for (const auto& diagnostic : result.m_diagnostics)
+            diagnostics += std::format("[{}] {}\n", porting::FailureKindName(diagnostic.m_kind), diagnostic.m_message);
+        INFO(diagnostics);
+        REQUIRE(result.m_success);
+
+        CHECK(static_cast<std::ptrdiff_t>(result.m_entries.size()) == entryCount);
+        for (const auto& entry : result.m_entries)
+        {
+            INFO(std::format("{} \"{}\": {} {}", entry.m_type, entry.m_name, porting::EntryOutcomeName(entry.m_outcome), entry.m_detail));
+            CHECK(entry.m_outcome != porting::EntryOutcome::NOT_ATTEMPTED);
+            CHECK(entry.m_outcome != porting::EntryOutcome::UNSUPPORTED);
+            CHECK(entry.m_outcome != porting::EntryOutcome::FAILED);
+        }
+        const auto worldEntries = std::ranges::count_if(result.m_entries,
+                                                        [](const porting::EntryAccount& entry)
+                                                        {
+                                                            return entry.m_outcome == porting::EntryOutcome::WORLD;
+                                                        });
+        CHECK(worldEntries == 6);
+        CHECK(std::ranges::any_of(result.m_capabilities,
+                                  [](const porting::CapabilityRecord& record)
+                                  {
+                                      return record.m_capability == porting::RuntimeCapability::IW4X_IW3_REFLECTION_PROBES && record.m_world
+                                             && record.m_side == porting::RuntimeSide::RENDERER;
+                                  }));
+
+        source.reset();
+        const auto loaded = WriteAndLoad(destination);
+        CHECK(porting::iw3_iw4::ValidateWorld(*loaded, "mp_iw3_fixture").empty());
+        const auto* table = loaded->m_pools.GetAsset<IW4::AssetImpactFx>("");
+        REQUIRE(table);
+        const auto* effect = table->Asset()->table[0].nonflesh[1];
+        REQUIRE(effect);
+        CHECK(loaded->m_pools.GetAsset<IW4::AssetFx>(effect->name));
+        const auto* marker = loaded->m_pools.GetAsset<IW4::AssetRawFile>("mp_iw3_fixture");
+        REQUIRE(marker);
+        CHECK(marker->Asset()->len == 0);
+        CHECK(loaded->m_pools.GetAsset<IW4::AssetRawFile>("mp_fixture") == nullptr);
+        CHECK(loaded->m_pools.GetAsset<IW4::AssetClipMapMp>("maps/mp/mp_iw3_fixture.d3dbsp"));
+        CHECK(loaded->m_pools.GetAsset<IW4::AssetRawFile>("maps/mp/mp_iw3_fixture.gsc"));
+        for (const auto* asset : loaded->m_pools)
+        {
+            for (const auto* dependency : asset->m_dependencies)
+                CHECK(loaded->m_pools.GetAssetOrAssetReference(dependency->m_type, dependency->m_name) == dependency);
+        }
     }
 } // namespace

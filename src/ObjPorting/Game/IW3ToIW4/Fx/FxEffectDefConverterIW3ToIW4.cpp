@@ -1,5 +1,6 @@
 #include "FxEffectDefConverterIW3ToIW4.h"
 
+#include "Game/IW3IW4/Naming.h"
 #include "Game/IW3IW4/FxEffectTransfer.h"
 
 namespace porting::iw3_to_iw4
@@ -36,5 +37,17 @@ namespace porting::iw3_to_iw4
 
         registration.SetAsset(*effect);
         return conversion.GetCreationContext().AddAsset(std::move(registration));
+    }
+
+    std::vector<DependencyIdentity> FxEffectDefConverterIW3ToIW4::IdentitiesOf([[maybe_unused]] const XAssetInfoGeneric& sourceAsset,
+                                                        const asset_type_t dependencyType,
+                                                        [[maybe_unused]] const std::string& dependencyName,
+                                                        [[maybe_unused]] const IdentityQuery& query) const
+    {
+        if (dependencyType == IW3::ASSET_TYPE_MATERIAL)
+            return {Isolated(iw3_iw4::MaterialNaming())};
+        if (dependencyType == IW3::ASSET_TYPE_XMODEL)
+            return {Isolated(iw3_iw4::ModelNaming())};
+        return {Dependency()};
     }
 } // namespace porting::iw3_to_iw4

@@ -8,6 +8,9 @@ namespace porting::iw3_to_iw4
 {
     class ImageConverterIW3ToIW4 final : public AssetConverter<IW3::AssetImage, IW4::AssetImage>
     {
+    public:
+        [[nodiscard]] std::vector<std::string> ResourceDependencies(const XAssetInfoGeneric& sourceAsset) const override;
+
     protected:
         [[nodiscard]] std::expected<XAssetInfo<IW4::GfxImage>*, std::string> ConvertAsset(const XAssetInfo<IW3::GfxImage>& sourceAsset,
                                                                                           ConversionContext& conversion) const override;

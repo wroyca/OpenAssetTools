@@ -169,8 +169,7 @@ TEST_CASE("IW3 stock map scripts against IW4", "[.stock][survey][scripts][zonesh
 
     std::vector<std::unique_ptr<Zone>> stock;
     std::vector<const Zone*> stockZones;
-    for (const auto& name : {"patch_mp", "code_post_gfx_mp", "common_mp", "localized_common_mp", "localized_code_post_gfx_mp"})
-        stockZones.emplace_back(stock.emplace_back(LoadStockZone(destinationDirectory, name)).get());
+    LoadIw4xStockZones(destinationDirectory, stock, stockZones, {"patch_mp", "code_post_gfx_mp", "common_mp", "localized_common_mp", "localized_code_post_gfx_mp"});
     auto iw4x = porting::iw3_iw4::CreateIw4xStockZone(porting::DestinationStock(stockZones));
     if (!iw4x)
         FAIL(iw4x.error());

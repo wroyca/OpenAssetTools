@@ -4,6 +4,7 @@
 #include "Game/IW3IW4/RawFileText.h"
 #include "Game/IW3IW4/ScriptCompatibility.h"
 #include "Game/IW3IW4/ScriptReferences.h"
+#include "Game/IW3ToIW4/Script/ScriptConverterIW3ToIW4.h"
 #include "Game/IW4/IW4.h"
 #include "ImageTestUtils.h"
 #include "MaterialTestUtils.h"
@@ -172,6 +173,8 @@ array_thread( entities, process )
         std::vector<std::string> m_maps_table{"mp_scripted", "woodland", "woodland"};
         bool m_iw4x = true;
         bool m_destructible_assets = false;
+        bool m_global_effect_assets = false;
+        bool m_stock_brazier = false;
         bool m_stock_lid = false;
         bool m_stock_sound = false;
 
@@ -255,6 +258,14 @@ array_thread( entities, process )
                 map, "xw/crate_smoke", {}, {fx_test::MakeElem<IW3::FxEffectDef>(map, fx_test::FxGame<IW3::FxEffectDef>::OMNI, 1)});
             sound_test::AddDefaultSoundList<IW3::snd_alias_list_t>(map, "xw_crate_break");
         }
+        if (fixture.m_global_effect_assets)
+        {
+            fx_test::AddEffect<IW3::FxEffectDef>(
+                map, "xw/lamp_glow", {}, {fx_test::MakeElem<IW3::FxEffectDef>(map, fx_test::FxGame<IW3::FxEffectDef>::OMNI, 2)});
+            fx_test::AddEffect<IW3::FxEffectDef>(
+                map, "xw/brazier_fire", {}, {fx_test::MakeElem<IW3::FxEffectDef>(map, fx_test::FxGame<IW3::FxEffectDef>::OMNI, 3)});
+            sound_test::AddDefaultSoundList<IW3::snd_alias_list_t>(map, "xw_brazier_crackle");
+        }
         for (const auto& [name, text] : fixture.m_map_scripts)
             AddIW3Script(map, name, text);
         if (!fixture.m_entities.empty())
@@ -298,6 +309,11 @@ array_thread( entities, process )
             auto* list = sound_test::AddDefaultSoundList<IW4::snd_alias_list_t>(*stock, "xw_crate_break");
             list->head[0].volMin = 0.25f;
             list->head[0].volMax = 0.25f;
+        }
+        if (fixture.m_stock_brazier)
+        {
+            fx_test::AddEffect<IW4::FxEffectDef>(
+                *stock, "xw/brazier_fire", {}, {fx_test::MakeElem<IW4::FxEffectDef>(*stock, fx_test::FxGame<IW4::FxEffectDef>::OMNI, 7)});
         }
         for (const auto& [name, text] : fixture.m_stock_scripts)
             AddIW4Script(*stock, name, text);
@@ -542,6 +558,89 @@ array_thread( entities, process )
         {
             fixture.m_entities += "{\n\"classname\" \"script_model\"\n\"model\" \"scripted_crate\"\n\"targetname\" \"delete_on_load\"\n}\n";
             ExpectRefusal(fixture, "1 of its entities need IW3's destructibles service");
+        }
+    }
+
+    constexpr auto OLDSCHOOL_TEXT = R"(#include maps\mp\_utility;
+
+init()
+{
+	if ( !level.oldschool )
+	{
+		deletePickups();
+		return;
+	}
+
+	thread initPickups();
+}
+
+deletePickups()
+{
+	pickups = getentarray( "oldschool_pickup", "targetname" );
+	
+	for ( i = 0; i < pickups.size; i++ )
+	{
+		if ( isdefined( pickups[i].target ) )
+			getent( pickups[i].target, "targetname" ) delete();
+		pickups[i] delete();
+	}
+}
+
+initPickups()
+{
+}
+)";
+
+    constexpr auto OLDSCHOOL_ENTITY = "{\n\"classname\" \"script_model\"\n\"model\" \"scripted_crate\"\n\"targetname\" \"oldschool_pickup\"\n"
+                                      "\"script_noteworthy\" \"specialty_bulletdamage\"\n}\n";
+
+    TEST_CASE("A map's IW3 old-school pickups are deleted by IW4x after _load, as IW3 does with old-school mode off", "[porting][iw3][iw4][scripts][oldschool]")
+    {
+        ScriptFixture fixture;
+        fixture.m_entities += OLDSCHOOL_ENTITY;
+        fixture.m_entities += OLDSCHOOL_ENTITY;
+        fixture.m_common_scripts["maps/mp/gametypes/_oldschool.gsc"] = OLDSCHOOL_TEXT;
+        const auto stock = CreateStock(fixture);
+        Destination destination(GameId::IW4, "mp_iw3_scripted");
+        {
+            const auto result = PortScripts(fixture, destination, *stock);
+            if (!result)
+                FAIL(result.error());
+        }
+
+        const auto texts = ConvertedTexts(*WriteAndLoad(destination));
+        CHECK(texts.at(RENAMED_SCRIPT)
+              == Replace(ExpectedMapScript(), "\tmaps\\mp\\_load::main();\n", "\tmaps\\mp\\_load::main();\n\tiw4x\\compatibility\\iw3\\oldschool::deletePickups();\n"));
+        CHECK(texts.at(porting::iw3_iw4::ScriptCompatibilityRecordName("mp_iw3_scripted"))
+              == "iw4x script compatibility 1\ngameplay iw3_character_sets\ngameplay iw3_oldschool_pickups\n");
+        const auto read = porting::iw3_iw4::ReadScriptCompatibility(texts.at(porting::iw3_iw4::ScriptCompatibilityRecordName("mp_iw3_scripted")));
+        REQUIRE(read);
+        CHECK(read->m_iw3_oldschool_pickups);
+    }
+
+    TEST_CASE("A map whose old-school pickups IW4x can't delete as IW3 does is refused", "[porting][iw3][iw4][scripts][oldschool]")
+    {
+        ScriptFixture fixture;
+        fixture.m_entities += OLDSCHOOL_ENTITY;
+        fixture.m_common_scripts["maps/mp/gametypes/_oldschool.gsc"] = OLDSCHOOL_TEXT;
+
+        SECTION("no _oldschool")
+        {
+            fixture.m_common_scripts.erase("maps/mp/gametypes/_oldschool.gsc");
+            ExpectRefusal(fixture,
+                          "1 of its entities are old-school pickups, which IW3's _oldschool deletes unless old-school mode is on: "
+                          "no source zone holds maps/mp/gametypes/_oldschool.gsc");
+        }
+        SECTION("another deletePickups")
+        {
+            fixture.m_common_scripts["maps/mp/gametypes/_oldschool.gsc"] = Replace(OLDSCHOOL_TEXT, "\t\tpickups[i] delete();\n", "");
+            ExpectRefusal(fixture, "its maps/mp/gametypes/_oldschool.gsc: its deletePickups() isn't the one IW4x runs in its place");
+        }
+        SECTION("original IW4")
+        {
+            fixture.SetMapScript(Replace(MAP_SCRIPT_TEXT, "\tgame[\"allies\"] = \"sas\";\n\tgame[\"axis\"] = \"russian\";\n", ""));
+            fixture.m_iw4x = false;
+            ExpectRefusal(fixture, "it requires the IW4x IW3 old-school pickup removal capability");
         }
     }
 
@@ -806,6 +905,299 @@ scripted_rogue()
         }
     }
 
+    constexpr auto GLOBAL_EFFECTS_SCRIPT = "maps/mp/mp_iw3_scripted_global_fx.gsc";
+
+    constexpr auto GLOBAL_EFFECTS_TABLE = R"(main()
+{
+	startDelay = randomfloatrange( -12, -8.5 );
+	global_FX( "xw_lamp_origin", "xw_lamp_glow", "xw/lamp_glow", startDelay );
+	global_FX( "xw_brazier_origin", "xw_brazier_fire", "xw/brazier_fire", startDelay, "xw_brazier_crackle" );
+	global_FX( "xw_beacon_origin", "xw_beacon_blink", "xw/beacon_blink", -2 );
+}
+
+)";
+
+    constexpr auto IW4_GLOBAL_EFFECTS_TABLE = R"(main()
+{
+	startDelay = randomfloatrange( -20, -15 );
+	global_FX( "xw_lamp_origin", "xw_lamp_glow", "xw/lamp_glow_native", startDelay );
+	global_FX( "xw_native_only", "xw_native", "xw/native", -2 );
+}
+
+global_FX( targetname, fxName, fxFile, delay, soundalias )
+{
+}
+)";
+
+    constexpr auto GLOBAL_EFFECT_STRUCTS = R"({
+"classname" "script_struct"
+"origin" "10 20 30"
+"angles" "0 90 0"
+"targetname" "xw_lamp_origin"
+}
+{
+"classname" "script_struct"
+"origin" "40 50 60"
+"targetname" "xw_brazier_origin"
+}
+{
+"classname" "script_struct"
+"origin" "70 80 90"
+"targetname" "xw_lamp_origin"
+}
+{
+"classname" "script_struct"
+"origin" "1 2 3"
+"targetname" "xw_native_only"
+}
+{
+"classname" "script_struct"
+"origin" "4 5 6"
+"targetname" "xw_unlisted"
+}
+{
+"classname" "script_model"
+"model" "scripted_crate"
+"origin" "7 8 9"
+"targetname" "xw_beacon_origin"
+}
+)";
+
+    const std::optional<std::string>& StockGlobalEffectsPlacing()
+    {
+        static const auto text = []() -> std::optional<std::string>
+        {
+            const auto* root = std::getenv("OAT_IW3_PATH");
+            if (!root)
+                return std::nullopt;
+            const auto zone = stock_test::LoadStockZone(std::filesystem::path(root) / "zone" / "english", "common_mp");
+            const auto* asset = zone->m_pools.GetAsset<IW3::AssetRawFile>("maps/mp/_global_fx.gsc");
+            if (!asset || !asset->Asset()->buffer)
+                return std::nullopt;
+            const std::string stock(asset->Asset()->buffer, static_cast<std::size_t>(asset->Asset()->len));
+            const auto placing = stock.find("\nglobal_FX( targetname");
+            if (placing == std::string::npos)
+                return std::nullopt;
+            return stock.substr(placing + 1u);
+        }();
+        return text;
+    }
+
+    ScriptFixture GlobalEffectsFixture()
+    {
+        ScriptFixture fixture;
+        fixture.m_global_effect_assets = true;
+        fixture.m_common_scripts["maps/mp/_global_fx.gsc"] = GLOBAL_EFFECTS_TABLE + *StockGlobalEffectsPlacing();
+        fixture.m_stock_scripts["maps/mp/_global_fx.gsc"] = IW4_GLOBAL_EFFECTS_TABLE;
+        fixture.m_map_scripts["maps/mp/mp_scripted_fx.gsc"] = "main()\n{\n\tlevel._effect[ \"xw_lamp_glow\" ] = loadfx( \"xw/lamp_glow\" );\n}\n";
+        fixture.m_entities += GLOBAL_EFFECT_STRUCTS;
+        return fixture;
+    }
+
+    std::vector<std::string> QuotedIn(const std::string& line)
+    {
+        std::vector<std::string> quoted;
+        for (auto at = line.find('"'); at != std::string::npos; at = line.find('"', line.find('"', at + 1u) + 1u))
+            quoted.emplace_back(line.substr(at + 1u, line.find('"', at + 1u) - at - 1u));
+        return quoted;
+    }
+
+    TEST_CASE("A map's IW3 global effects port to IW4x's service with their placements, references, start, claims and capability",
+              "[.stock][porting][iw3][iw4][scripts][globalfx]")
+    {
+        if (!StockGlobalEffectsPlacing())
+            SKIP("OAT_IW3_PATH must be set");
+
+        const auto fixture = GlobalEffectsFixture();
+        const auto stock = CreateStock(fixture);
+        Destination destination(GameId::IW4, "mp_iw3_scripted");
+        {
+            const auto result = PortScripts(fixture, destination, *stock);
+            if (!result)
+                FAIL(result.error());
+        }
+
+        const auto loaded = WriteAndLoad(destination);
+        const auto texts = ConvertedTexts(*loaded);
+        CHECK(texts.at(RENAMED_SCRIPT)
+              == Replace(ExpectedMapScript(),
+                         "\tmaps\\mp\\_load::main();\n",
+                         "\tiw4x\\compatibility\\iw3\\global_fx::init( maps\\mp\\mp_iw3_scripted_global_fx::effects );\n\tmaps\\mp\\_load::main();\n"));
+        CHECK(texts.at("maps/mp/mp_iw3_scripted_fx.gsc") == "main()\n{\n\tlevel._effect[ \"xw_lamp_glow\" ] = loadfx( \"xw/lamp_glow\" );\n}\n");
+        CHECK(texts.at(porting::iw3_iw4::ScriptCompatibilityRecordName("mp_iw3_scripted"))
+              == "iw4x script compatibility 1\ngameplay iw3_character_sets\ngameplay iw3_global_effects\n");
+
+        const auto& unit = texts.at(GLOBAL_EFFECTS_SCRIPT);
+        std::vector<std::string> lines;
+        for (std::size_t at = 0u; at < unit.size();)
+        {
+            const auto end = unit.find('\n', at);
+            lines.emplace_back(unit.substr(at, end - at));
+            at = end + 1u;
+        }
+        REQUIRE(lines.size() == 11u);
+        CHECK(lines[0] == "#include iw4x\\compatibility\\iw3\\global_fx;");
+        CHECK(lines[2] == "effects()");
+        CHECK(lines[4] == "\tstart_delay( -12, -8.5 );");
+        CHECK(lines[5] == "\teffect( \"xw_lamp_origin\", \"xw_lamp_glow\", \"xw/lamp_glow\", undefined );");
+        CHECK(lines[6] == "\teffect( \"xw_brazier_origin\", \"xw_brazier_fire\", \"xw/brazier_fire\", undefined, \"xw_brazier_crackle\" );");
+        CHECK(lines[7] == "\tclaim( \"xw_lamp_origin\" );");
+        CHECK(lines[8] == "\tclaim( \"xw_brazier_origin\" );");
+        CHECK(lines[9] == "\tclaim( \"xw_native_only\" );");
+        CHECK(lines[10] == "}");
+
+        CHECK(loaded->m_pools.GetAsset<IW4::AssetFx>("xw/lamp_glow"));
+        CHECK(loaded->m_pools.GetAsset<IW4::AssetFx>("xw/brazier_fire"));
+        CHECK(loaded->m_pools.GetAsset<IW4::AssetSound>("xw_brazier_crackle"));
+        CHECK(!loaded->m_pools.GetAsset<IW4::AssetFx>("xw/beacon_blink"));
+        CHECK(loaded->m_pools.PoolAssets<IW4::AssetFx>().size() == 2u);
+
+        const auto sources = CreateSources(fixture);
+        const auto* levelScript = sources.m_map->m_pools.GetAsset<IW3::AssetRawFile>(MAP_SCRIPT);
+        REQUIRE(levelScript);
+        const auto planned = porting::iw3_to_iw4::PlannedScriptReferences(*levelScript, sources.Scope(), StockOf(fixture, *stock));
+        const auto plannedFor = [&planned](const asset_type_t type, const std::string& name)
+        {
+            return std::ranges::count_if(planned,
+                                         [type, &name](const porting::NamedReference& reference)
+                                         {
+                                             return reference.m_type == type && reference.m_name == name;
+                                         });
+        };
+        CHECK(plannedFor(IW3::ASSET_TYPE_FX, "xw/lamp_glow") == 1);
+        CHECK(plannedFor(IW3::ASSET_TYPE_FX, "xw/brazier_fire") == 1);
+        CHECK(plannedFor(IW3::ASSET_TYPE_SOUND, "xw_brazier_crackle") == 1);
+        CHECK(plannedFor(IW3::ASSET_TYPE_FX, "xw/beacon_blink") == 0);
+
+        const auto again = GlobalEffectsFixture();
+        Destination repeated(GameId::IW4, "mp_iw3_scripted");
+        REQUIRE(PortScripts(again, repeated, *stock));
+        CHECK(ConvertedTexts(*WriteAndLoad(repeated)) == texts);
+    }
+
+    TEST_CASE("A global effect that would replace a different stock effect is placed under its private name, and an effect the map names keeps its public one",
+              "[.stock][porting][iw3][iw4][scripts][globalfx]")
+    {
+        if (!StockGlobalEffectsPlacing())
+            SKIP("OAT_IW3_PATH must be set");
+
+        auto fixture = GlobalEffectsFixture();
+        fixture.m_stock_brazier = true;
+        const auto stock = CreateStock(fixture);
+        Destination destination(GameId::IW4, "mp_iw3_scripted");
+        {
+            const auto result = PortScripts(fixture, destination, *stock);
+            if (!result)
+                FAIL(result.error());
+        }
+        const auto loaded = WriteAndLoad(destination);
+        const auto texts = ConvertedTexts(*loaded);
+        const auto& unit = texts.at(GLOBAL_EFFECTS_SCRIPT);
+        const auto brazierLine = unit.substr(unit.find("\teffect( \"xw_brazier_origin\""));
+        const auto brazier = QuotedIn(brazierLine.substr(0u, brazierLine.find('\n')));
+        REQUIRE(brazier.size() == 4u);
+        CHECK(brazier[2] != "xw/brazier_fire");
+        CHECK(brazier[3] == "xw_brazier_crackle");
+        const auto* placed = loaded->m_pools.GetAsset<IW4::AssetFx>(brazier[2]);
+        REQUIRE(placed);
+        CHECK(std::string(placed->Asset()->name) == brazier[2]);
+        CHECK(!loaded->m_pools.GetAsset<IW4::AssetFx>("xw/brazier_fire"));
+        CHECK(unit.contains("\teffect( \"xw_lamp_origin\", \"xw_lamp_glow\", \"xw/lamp_glow\", undefined );\n"));
+        CHECK(texts.at("maps/mp/mp_iw3_scripted_fx.gsc").contains("loadfx( \"xw/lamp_glow\" )"));
+    }
+
+    TEST_CASE("Structs only IW4's global effects table names are claimed so IW4 places nothing IW3 didn't", "[.stock][porting][iw3][iw4][scripts][globalfx]")
+    {
+        if (!StockGlobalEffectsPlacing())
+            SKIP("OAT_IW3_PATH must be set");
+
+        auto fixture = GlobalEffectsFixture();
+        fixture.m_entities = std::string(MAP_ENTITIES) + "{\n\"classname\" \"script_struct\"\n\"origin\" \"1 2 3\"\n\"targetname\" \"xw_native_only\"\n}\n";
+        const auto stock = CreateStock(fixture);
+        Destination destination(GameId::IW4, "mp_iw3_scripted");
+        {
+            const auto result = PortScripts(fixture, destination, *stock);
+            if (!result)
+                FAIL(result.error());
+        }
+        const auto texts = ConvertedTexts(*WriteAndLoad(destination));
+        CHECK(texts.at(GLOBAL_EFFECTS_SCRIPT) == "#include iw4x\\compatibility\\iw3\\global_fx;\n\neffects()\n{\n\tclaim( \"xw_native_only\" );\n}\n");
+        CHECK(texts.at(porting::iw3_iw4::ScriptCompatibilityRecordName("mp_iw3_scripted")).contains("gameplay iw3_global_effects\n"));
+    }
+
+    TEST_CASE("A map whose structs neither global effects table names gets no global effects", "[.stock][porting][iw3][iw4][scripts][globalfx]")
+    {
+        if (!StockGlobalEffectsPlacing())
+            SKIP("OAT_IW3_PATH must be set");
+
+        auto fixture = GlobalEffectsFixture();
+        fixture.m_entities = std::string(MAP_ENTITIES) + "{\n\"classname\" \"script_struct\"\n\"origin\" \"1 2 3\"\n\"targetname\" \"xw_unlisted\"\n}\n";
+        const auto stock = CreateStock(fixture);
+        Destination destination(GameId::IW4, "mp_iw3_scripted");
+        REQUIRE(PortScripts(fixture, destination, *stock));
+        const auto texts = ConvertedTexts(*WriteAndLoad(destination));
+        CHECK(!texts.contains(GLOBAL_EFFECTS_SCRIPT));
+        CHECK(texts.at(RENAMED_SCRIPT) == ExpectedMapScript());
+        CHECK(texts.at(porting::iw3_iw4::ScriptCompatibilityRecordName("mp_iw3_scripted")) == "iw4x script compatibility 1\ngameplay iw3_character_sets\n");
+    }
+
+    TEST_CASE("Global effects the converter can't give as IW3 does are refused and invalidate the zone", "[.stock][porting][iw3][iw4][scripts][globalfx]")
+    {
+        if (!StockGlobalEffectsPlacing())
+            SKIP("OAT_IW3_PATH must be set");
+
+        SECTION("an effect no zone holds")
+        {
+            auto fixture = GlobalEffectsFixture();
+            fixture.m_entities += "{\n\"classname\" \"script_struct\"\n\"origin\" \"0 0 0\"\n\"targetname\" \"xw_beacon_origin\"\n}\n";
+            ExpectRefusal(fixture,
+                          "its global effect for the structs \"xw_beacon_origin\" names the fx \"xw/beacon_blink\" on line 6 of maps/mp/_global_fx.gsc, "
+                          "which could not be ported: ");
+            ExpectRefusal(fixture, "no zone of the source scope contains IW3 fx \"xw/beacon_blink\"");
+        }
+        SECTION("a script that names a claimed targetname")
+        {
+            auto fixture = GlobalEffectsFixture();
+            fixture.Insert(R"(lamps = "xw_lamp_origin";)");
+            ExpectRefusal(fixture,
+                          "4 of its script structs need IW3's global effects service, which IW3's _load starts: the script \"maps/mp/mp_scripted.gsc\" "
+                          "names \"xw_lamp_origin\" on line 14, a targetname the service takes from IW4's _global_fx");
+        }
+        SECTION("a start the service can't follow")
+        {
+            auto fixture = GlobalEffectsFixture();
+            fixture.SetMapScript(Replace(MAP_SCRIPT_TEXT, "\tmaps\\mp\\_load::main();", "\tthread maps\\mp\\_load::main();"));
+            ExpectRefusal(fixture, "the service starts before maps/mp/_load.gsc::main, and its scripts don't call that once as a statement of its own");
+        }
+        SECTION("placing functions that aren't IW3's")
+        {
+            auto fixture = GlobalEffectsFixture();
+            fixture.m_common_scripts["maps/mp/_global_fx.gsc"] =
+                Replace(fixture.m_common_scripts["maps/mp/_global_fx.gsc"], "self.angles = ( 0, 0, 0 );", "self.angles = ( 0, 90, 0 );");
+            ExpectRefusal(fixture, "its maps/mp/_global_fx.gsc: its global_FX_create is not IW3's, which the IW4x service implements");
+        }
+        SECTION("a table the converter can't evaluate")
+        {
+            auto fixture = GlobalEffectsFixture();
+            fixture.m_common_scripts["maps/mp/_global_fx.gsc"] =
+                Replace(fixture.m_common_scripts["maps/mp/_global_fx.gsc"], "\tglobal_FX( \"xw_beacon_origin\"", "\tif ( level.xw )\n\t\tglobal_FX( \"xw_beacon_origin\"");
+            ExpectRefusal(fixture, "its maps/mp/_global_fx.gsc can't be evaluated: main on line 6 has the statement \"if\"");
+        }
+        SECTION("a destination without IW4's table")
+        {
+            auto fixture = GlobalEffectsFixture();
+            fixture.m_stock_scripts.erase("maps/mp/_global_fx.gsc");
+            ExpectRefusal(fixture, "the destination holds no maps/mp/_global_fx.gsc, whose table IW4's _load applies to the same structs");
+        }
+        SECTION("a destination without the service")
+        {
+            auto fixture = GlobalEffectsFixture();
+            fixture.SetMapScript(Replace(MAP_SCRIPT_TEXT, "\tgame[\"allies\"] = \"sas\";\n\tgame[\"axis\"] = \"russian\";\n", ""));
+            fixture.m_iw4x = false;
+            ExpectRefusal(fixture, "IW4x IW3 global effects service");
+        }
+    }
+
     TEST_CASE("A shared function IW4 defines token for token is called in place, and one IW4 defines differently is refused", "[porting][iw3][iw4][scripts]")
     {
         ScriptFixture fixture;
@@ -986,12 +1378,70 @@ scripted_rogue()
         CHECK(text.contains("glow( name )\n{\n\tlevel.glow = loadfx( name );\n}\n"));
     }
 
-    TEST_CASE("An effect a map script names that can't be ported refuses the script with the effect's reason", "[porting][iw3][iw4][scripts][fx]")
+    TEST_CASE("An effect a map script loads that no zone of the source scope contains keeps its name and converts no effect", "[porting][iw3][iw4][scripts][fx]")
     {
         ScriptFixture fixture;
         fixture.Insert(R"(level.crateSmoke = loadfx( "xw/missing_smoke" );)");
-        ExpectRefusal(fixture, "names the fx \"xw/missing_smoke\"");
-        ExpectRefusal(fixture, "no zone of the source scope contains IW3 fx \"xw/missing_smoke\"");
+        const auto stock = CreateStock(fixture);
+        Destination destination(GameId::IW4, "mp_iw3_scripted");
+        {
+            const auto result = PortScripts(fixture, destination, *stock);
+            if (!result)
+                FAIL(result.error());
+        }
+        const auto loaded = WriteAndLoad(destination);
+        const auto text = ConvertedTexts(*loaded).at(RENAMED_SCRIPT);
+        INFO(text);
+        CHECK(text.contains(R"(level.crateSmoke = loadfx( "xw/missing_smoke" );)"));
+        CHECK(!loaded->m_pools.GetAsset<IW4::AssetFx>("xw/missing_smoke"));
+
+        const auto sources = CreateSources(fixture);
+        const auto* levelScript = sources.m_map->m_pools.GetAsset<IW3::AssetRawFile>(MAP_SCRIPT);
+        REQUIRE(levelScript);
+        const auto planned = porting::iw3_to_iw4::PlannedScriptReferences(*levelScript, sources.Scope(), StockOf(fixture, *stock));
+        const auto reference = std::ranges::find_if(planned,
+                                                    [](const porting::NamedReference& candidate)
+                                                    {
+                                                        return candidate.m_type == IW3::ASSET_TYPE_FX && candidate.m_name == "xw/missing_smoke";
+                                                    });
+        REQUIRE(reference != planned.end());
+        REQUIRE(reference->m_absent_behavior);
+        CHECK(reference->m_absent_behavior->contains("misc/missing_fx"));
+    }
+
+    TEST_CASE("An effect a map script loads that only the destination stock holds is borrowed from it under its name", "[porting][iw3][iw4][scripts][fx]")
+    {
+        ScriptFixture fixture;
+        fixture.Insert(R"(level.crateSmoke = loadfx( "xw/missing_smoke" );)");
+        auto stock = CreateStock(fixture);
+        auto* effect = stock->Memory().Alloc<IW4::FxEffectDef>();
+        effect->name = stock->Memory().Dup("xw/missing_smoke");
+        stock->m_pools.AddAsset(IW4::ASSET_TYPE_FX, "xw/missing_smoke", effect, {}, {}, {});
+
+        const auto sources = CreateSources(fixture);
+        const auto* levelScript = sources.m_map->m_pools.GetAsset<IW3::AssetRawFile>(MAP_SCRIPT);
+        REQUIRE(levelScript);
+        const auto planned = porting::iw3_to_iw4::PlannedScriptReferences(*levelScript, sources.Scope(), StockOf(fixture, *stock));
+        const auto reference = std::ranges::find_if(planned,
+                                                    [](const porting::NamedReference& candidate)
+                                                    {
+                                                        return candidate.m_type == IW3::ASSET_TYPE_FX && candidate.m_name == "xw/missing_smoke";
+                                                    });
+        REQUIRE(reference != planned.end());
+        REQUIRE(reference->m_absent_behavior);
+        CHECK(reference->m_absent_behavior->contains("which the conversion borrows"));
+
+        Destination destination(GameId::IW4, "mp_iw3_scripted");
+        {
+            const auto result = PortScripts(fixture, destination, *stock);
+            if (!result)
+                FAIL(result.error());
+        }
+        const auto* borrowed = destination.m_zone->m_pools.GetAsset(IW4::ASSET_TYPE_FX, ",xw/missing_smoke");
+        REQUIRE(borrowed);
+        CHECK(borrowed->IsReference());
+        const auto loaded = WriteAndLoad(destination);
+        CHECK(ConvertedTexts(*loaded).at(RENAMED_SCRIPT).contains(R"(level.crateSmoke = loadfx( "xw/missing_smoke" );)"));
     }
 
     TEST_CASE("Only GSC scripts convert", "[porting][iw3][iw4][scripts]")

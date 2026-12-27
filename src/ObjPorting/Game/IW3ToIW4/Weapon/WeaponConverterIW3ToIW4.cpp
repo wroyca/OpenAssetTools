@@ -2,6 +2,7 @@
 
 #include "Game/IW3IW4/AmmoPools.h"
 #include "Game/IW3IW4/DroppedClip.h"
+#include "Game/IW3IW4/NotetrackSoundCorrection.h"
 #include "Game/IW3IW4/WeaponCompatibility.h"
 #include "Game/IW3IW4/WeaponDependencies.h"
 #include "Game/IW3IW4/WeaponFieldTransfer.h"
@@ -115,6 +116,18 @@ namespace porting::iw3_to_iw4
                                            "drawInterval shots of the weapon's tracer, or none, and {}",
                                            *error);
                     m_compatibility.m_iw3_tracer = Iw3Tracer{IW3_TRACER_CHANCE, IW3_FIRST_PERSON_TRACER_CHANCE};
+                }
+
+                const auto weaponClass = DecodeWeaponValue<WeaponClassEncoding>(WeaponGame::IW3, source.weapClass);
+                if (!weaponClass)
+                    return weaponClass.error();
+                if (*weaponClass == WeaponClass::TURRET)
+                {
+                    if (auto error = m_conversion.RequireCapability(RuntimeCapability::IW4X_IW3_TURRET_USE, IW4::ASSET_TYPE_WEAPON))
+                        return std::format("it is a turret: IW4 refuses its use to a player standing more than 16 units above it (0x14018ECF8), which IW3 "
+                                           "doesn't (0x4BD770), and {}",
+                                           *error);
+                    m_compatibility.m_iw3_turret_use = true;
                 }
 
                 const auto stickiness = DecodeWeaponValue<WeaponStickinessEncoding>(WeaponGame::IW3, source.stickiness);
@@ -245,6 +258,13 @@ namespace porting::iw3_to_iw4
                 const auto guided = DecodeWeaponValue<WeaponGuidedMissileEncoding>(WeaponGame::IW3, m_source.guidedMissileType);
                 if (key == "maxSteeringAccel")
                     return guided && *guided == WeaponGuidedMissile::NONE;
+                if (IsComparedIw3WeaponKey(key))
+                    return true;
+                if (IsComparedIw3TurretWeaponKey(key))
+                {
+                    const auto weaponClass = DecodeWeaponValue<WeaponClassEncoding>(WeaponGame::IW3, m_source.weapClass);
+                    return weaponClass && *weaponClass == WeaponClass::TURRET;
+                }
                 return false;
             }
 
@@ -424,7 +444,7 @@ namespace porting::iw3_to_iw4
                     m_weapon->notetrackSoundMapKeys[index] = *key;
                     m_registration.AddScriptString(*key);
 
-                    const auto alias = ScriptStringValue(m_source_zone, m_source.notetrackSoundMapValues[index]);
+                    const auto alias = iw3_iw4::CorrectedNotetrackSound(ScriptStringValue(m_source_zone, m_source.notetrackSoundMapValues[index]));
                     if (alias.empty())
                         continue;
                     auto name = m_conversion.PortNamedDependency<IW3::AssetSound, IW4::AssetSound>(alias, m_registration);
@@ -466,7 +486,7 @@ namespace porting::iw3_to_iw4
                     return std::nullopt;
                 }
 
-                if (key == "displayName" && !IsEmptyWeaponString(from))
+                if ((key == "displayName" || key == "useHintString" || key == "dropHintString") && !IsEmptyWeaponString(from))
                 {
                     auto localized = TransferLocalization(from);
                     if (!localized)
@@ -597,7 +617,7 @@ namespace porting::iw3_to_iw4
 
                 Destination<bool>("inheritsPerks") = true;
                 Destination<bool>("noDualWield") = true;
-                Destination<bool>("shareAmmo") = true;
+                Destination<bool>("shareAmmo") = !m_pools.m_ammo.empty();
                 Destination<float>("penetrateMultiplier") = 1.0f;
                 Destination<float>("ricochetChance") = 0.0f;
                 Destination<bool>("dpadIconShowsAmmo") = true;
@@ -765,7 +785,7 @@ namespace porting::iw3_to_iw4
         const auto& weapon = *static_cast<const IW3::WeaponDef*>(sourceAsset.m_ptr);
         for (auto index = 0uz; sourceAsset.m_zone && index < std::extent_v<decltype(weapon.notetrackSoundMapValues)>; index++)
         {
-            const auto alias = ScriptStringValue(*sourceAsset.m_zone, weapon.notetrackSoundMapValues[index]);
+            const auto alias = iw3_iw4::CorrectedNotetrackSound(ScriptStringValue(*sourceAsset.m_zone, weapon.notetrackSoundMapValues[index]));
             const std::pair<asset_type_t, std::string> named(IW3::ASSET_TYPE_SOUND, alias);
             if (!alias.empty() && std::ranges::find(dependencies, named) == dependencies.end())
                 dependencies.emplace_back(named);

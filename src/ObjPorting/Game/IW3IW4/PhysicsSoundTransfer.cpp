@@ -62,6 +62,21 @@ namespace porting::iw3_iw4
             return std::format("{}_{}", prefix, surface);
         }
 
+        template<typename DestinationPresetAsset_t, typename InNamespace_t>
+        std::string DestinationPrefix(const GameSounds& source,
+                                      const GameSounds& destination,
+                                      const std::string& prefix,
+                                      const InNamespace_t& inNamespace,
+                                      const std::vector<const Zone*>& namespaceZones)
+        {
+            auto namespaceHasAlias = inNamespace(destination.m_sound_type, AliasName(prefix, "default"));
+            for (auto surface = 1uz; surface < destination.m_surfaces.size() && !namespaceHasAlias; surface++)
+                namespaceHasAlias = inNamespace(destination.m_sound_type, AliasName(prefix, destination.m_surfaces[surface]));
+
+            const auto keepsPrefix = !namespaceHasAlias && !PresetSharingSoundSet<DestinationPresetAsset_t>(namespaceZones, prefix);
+            return keepsPrefix ? prefix : GeneratedPhysicsSoundPrefix(source.m_game, prefix);
+        }
+
         template<typename DestinationPresetAsset_t>
         std::expected<PhysicsSound, std::string> TransferPhysicsSound(ConversionContext& conversion,
                                                                       const GameSounds& source,
@@ -87,13 +102,17 @@ namespace porting::iw3_iw4
                     selection[surface] = lookup(source.m_sound_type, AliasName(prefix, source.m_surfaces[surface]));
             }
 
-            auto namespaceHasAlias = !conversion.FindDestinationNamespace(destination.m_sound_type, defaultName).empty();
-            for (auto surface = 1uz; surface < destination.m_surfaces.size() && !namespaceHasAlias; surface++)
-                namespaceHasAlias = !conversion.FindDestinationNamespace(destination.m_sound_type, AliasName(prefix, destination.m_surfaces[surface])).empty();
-
             const auto& namespaceZones = conversion.DestinationNamespaceZones();
-            const auto keepsPrefix = !namespaceHasAlias && !PresetSharingSoundSet<DestinationPresetAsset_t>(namespaceZones, prefix);
-            const auto destinationPrefix = keepsPrefix ? prefix : GeneratedPhysicsSoundPrefix(source.m_game, prefix);
+            const auto destinationPrefix = DestinationPrefix<DestinationPresetAsset_t>(
+                source,
+                destination,
+                prefix,
+                [&conversion](const asset_type_t type, const std::string& name)
+                {
+                    return !conversion.FindDestinationNamespace(type, name).empty();
+                },
+                namespaceZones);
+            const auto keepsPrefix = destinationPrefix == prefix;
 
             if (destinationPrefix.size() > MAX_PHYSICS_SOUND_PREFIX)
             {
@@ -164,6 +183,33 @@ namespace porting::iw3_iw4
         auto prefix = std::format("porting_{}_{}", sourceGame == GameId::IW3 ? IW3_SOUNDS.m_short_name : IW4_SOUNDS.m_short_name, sourcePrefix);
         utils::MakeStringLowerCase(prefix);
         return prefix;
+    }
+
+    std::vector<std::pair<std::string, std::string>> PlannedPhysicsSoundsIW3ToIW4(const IdentityQuery& query, const std::string& prefix)
+    {
+        std::vector<std::pair<std::string, std::string>> sounds;
+        if (prefix.empty())
+            return sounds;
+
+        const auto& stock = query.GetDestinationStock();
+        const auto destinationPrefix = DestinationPrefix<IW4::AssetPhysPreset>(
+            IW3_SOUNDS,
+            IW4_SOUNDS,
+            prefix,
+            [&stock](const asset_type_t type, const std::string& name)
+            {
+                return !stock.FindInNamespace(type, name).empty();
+            },
+            stock.GetNamespaceZones());
+
+        sounds.emplace_back(AliasName(prefix, "default"), AliasName(destinationPrefix, "default"));
+        for (auto surface = 1uz; surface < IW4_SOUNDS.m_surfaces.size() && surface < IW3_SOUNDS.m_surfaces.size(); surface++)
+        {
+            const auto name = AliasName(prefix, IW3_SOUNDS.m_surfaces[surface]);
+            if (query.GetSourceScope().Resolve(IW3_SOUNDS.m_sound_type, name))
+                sounds.emplace_back(name, AliasName(destinationPrefix, IW4_SOUNDS.m_surfaces[surface]));
+        }
+        return sounds;
     }
 
     std::expected<PhysicsSound, std::string>

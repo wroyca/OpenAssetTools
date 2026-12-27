@@ -608,7 +608,7 @@ namespace
         CHECK(!outside.m_zone->m_pools.GetAsset<IW4::AssetImage>("Poster_Col"));
     }
 
-    TEST_CASE("A conflict found below an asset already built invalidates the destination with the first diagnostic", "[porting][iw3][iw4][sound][namespace]")
+    TEST_CASE("A secondary alias the destination namespace holds takes a private name its primary refers to", "[porting][iw3][iw4][sound][namespace]")
     {
         SourceBuilder<IW4::snd_alias_list_t> stockBuilder(GameId::IW4, "SecondaryStock");
         auto* stockCurve = stockBuilder.Curve("stock_curve",
@@ -638,11 +638,21 @@ namespace
         porting::AssetPorter porter(porting::SourceScope(*source.m_zone), destination.m_context, porting::DestinationStock({stockBuilder.m_zone.get()}));
         REQUIRE(porter.Port<IW3::AssetSoundCurve>("curve"));
         const auto ported = porter.Port<IW3::AssetSound>("explosion");
-        REQUIRE(!ported);
-        CHECK(ported.error().contains(R"(its secondary alias "explosion_layer")"));
-        const auto reason = destination.m_zone->InvalidationReason();
-        CHECK(reason.starts_with(R"(Could not port IW3 sound "explosion_layer")"));
-        CHECK(reason.contains(R"(it would replace IW4 sound "explosion_layer" of zone "SecondaryStock")"));
+        if (!ported)
+            FAIL(ported.error());
+        const auto layerName = porter.DestinationNameOf(IW3::ASSET_TYPE_SOUND, "explosion_layer");
+        REQUIRE(layerName);
+        CHECK(layerName->starts_with("porting_iw3_"));
+        porter.Complete();
+
+        const auto loaded = WriteAndLoad(destination);
+        CHECK(!loaded->m_pools.GetAsset<IW4::AssetSound>("explosion_layer"));
+        const auto* explosion = loaded->m_pools.GetAsset<IW4::AssetSound>("explosion");
+        REQUIRE(explosion);
+        REQUIRE(explosion->Asset()->count == 1u);
+        CHECK(std::string(explosion->Asset()->head[0].secondaryAliasName) == *layerName);
+        CHECK(loaded->m_pools.GetAsset<IW4::AssetSound>(*layerName));
+        CHECK(std::string(stockBuilder.m_zone->m_pools.GetAsset<IW4::AssetSound>("explosion_layer")->Asset()->aliasName) == "explosion_layer");
     }
 
     TEST_CASE("Sound curves of one name share a destination when their falloff is the same", "[porting][iw3][iw4][sound][namespace]")

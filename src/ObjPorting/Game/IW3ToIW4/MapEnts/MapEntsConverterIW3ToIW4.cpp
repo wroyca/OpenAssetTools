@@ -1,9 +1,11 @@
 #include "MapEntsConverterIW3ToIW4.h"
 
+#include "Game/IW3IW4/Naming.h"
 #include "Game/IW3IW4/EntityString.h"
 #include "Game/IW3IW4/PrimaryLightTransfer.h"
 #include "Game/IW3IW4/TriggerGeometry.h"
 #include "Game/IW3IW4/WorldBrushPlan.h"
+#include "Game/IW3IW4/WeaponTransfer.h"
 #include "Game/IW3IW4/WorldModelTransfer.h"
 
 #include <array>
@@ -26,6 +28,7 @@ namespace porting::iw3_to_iw4
             SPAWNED,
             PLAIN,
             WEAPON,
+            TURRET,
             REFUSED,
         };
 
@@ -53,14 +56,8 @@ namespace porting::iw3_to_iw4
             ClassRule{"script_origin",          EntityKind::SPAWNED, {}                                                                                 },
             ClassRule{"script_vehicle_collmap", EntityKind::SPAWNED, {}                                                                                 },
             ClassRule{"info_notnull",           EntityKind::SPAWNED, {}                                                                                 },
-            ClassRule{"misc_mg42",
-                      EntityKind::REFUSED,
-                      "IW4's turret spawn (0x14018FD00) reads range and convergence keys that IW3's (0x4BE080) doesn't, and their IW4 defaults aren't "
-                      "established against IW3's behaviour"                                                                                             },
-            ClassRule{"misc_turret",
-                      EntityKind::REFUSED,
-                      "IW4's turret spawn (0x14018FD00) reads range and convergence keys that IW3's (0x4BE080) doesn't, and their IW4 defaults aren't "
-                      "established against IW3's behaviour"                                                                                             },
+            ClassRule{"misc_mg42",              EntityKind::TURRET,  {}                                                                                 },
+            ClassRule{"misc_turret",            EntityKind::TURRET,  {}                                                                                 },
             ClassRule{"trigger_lookat",         EntityKind::REFUSED, "IW4 has no spawn function for it, so it would be a plain entity without a trigger"},
             ClassRule{"script_vehicle_mp",      EntityKind::REFUSED, "IW4 has no spawn function for it; its vehicles are script_vehicle"                },
             ClassRule{"info_notnull_big",       EntityKind::REFUSED, "IW4 has no spawn function for it"                                                 },
@@ -130,6 +127,29 @@ namespace porting::iw3_to_iw4
             return *name;
         }
 
+        constexpr std::array IW4_ONLY_TURRET_KEYS{"yawconvergencetime", "convergencetime", "pitchconvergencetime", "maxrange"};
+
+        std::optional<std::string> CheckTurret(const MapEntity& entity, ConversionContext& conversion)
+        {
+            for (const auto* key : IW4_ONLY_TURRET_KEYS)
+            {
+                if (entity.Count(key) != 0u)
+                    return std::format(R"(it has the key "{}", which IW4's turret spawn reads (0x14018F730) and IW3's ignores (0x4BDAA0))", key);
+            }
+            if (entity.Count("weaponinfo") == 0u)
+                return "it has no weaponinfo, without which both engines stop the level at its spawn (0x4BE080, 0x14018FD00)";
+            const auto& weaponName = *entity.First("weaponinfo");
+            const auto* weapon = conversion.SourceLookup()(IW3::ASSET_TYPE_WEAPON, weaponName);
+            if (!weapon || weapon->IsReference())
+                return std::nullopt;
+            const auto weaponClass = DecodeWeaponValue<WeaponClassEncoding>(WeaponGame::IW3, static_cast<const IW3::WeaponDef*>(weapon->m_ptr)->weapClass);
+            if (!weaponClass)
+                return std::format(R"(its weaponinfo "{}": {})", weaponName, weaponClass.error());
+            if (*weaponClass != WeaponClass::TURRET)
+                return std::format(R"(its weaponinfo "{}" is no turret, which both engines report as an error at its spawn (0x4BDAA0, 0x14018F730))", weaponName);
+            return std::nullopt;
+        }
+
         std::optional<std::string> CheckPrimaryLight(const std::string& value, const IW3::ComWorld& comWorld)
         {
             const auto index = ParseIndex(value);
@@ -167,6 +187,12 @@ namespace porting::iw3_to_iw4
                 kind = rule->m_kind;
             }
 
+            if (kind == EntityKind::TURRET)
+            {
+                if (auto error = CheckTurret(entity, context.m_conversion))
+                    return std::unexpected(std::move(*error));
+            }
+
             const auto inlineModel = InlineModelOf(entity);
             if (!inlineModel)
                 return std::unexpected(inlineModel.error());
@@ -194,7 +220,14 @@ namespace porting::iw3_to_iw4
                     newValue = std::move(*model);
                 }
                 else if (SameKey(key, "weaponinfo"))
-                    return std::unexpected("its weaponinfo names a turret weapon, and only turrets read it");
+                {
+                    if (kind != EntityKind::TURRET)
+                        return std::unexpected("its weaponinfo names a turret weapon, and only turrets read it");
+                    auto destination = PortEntityWeapon(context.m_conversion, value, context.m_public_names, context.m_registration);
+                    if (!destination)
+                        return std::unexpected(std::format(R"(its turret weapon "{}" could not be ported: {})", value, destination.error()));
+                    newValue = std::move(*destination);
+                }
                 else if (light && SameKey(key, "def"))
                 {
                     if (!value.empty())
@@ -216,6 +249,44 @@ namespace porting::iw3_to_iw4
             return converted;
         }
     } // namespace
+
+    std::vector<std::pair<asset_type_t, std::string>> MapEntsConverterIW3ToIW4::NamedDependencies(const XAssetInfoGeneric& sourceAsset) const
+    {
+        std::vector<std::pair<asset_type_t, std::string>> dependencies;
+        const auto& mapEnts = *static_cast<const IW3::MapEnts*>(sourceAsset.m_ptr);
+        if (!mapEnts.entityString)
+            return dependencies;
+        const auto entities =
+            ParseEntityString(std::string_view(mapEnts.entityString, mapEnts.numEntityChars > 0 ? static_cast<std::size_t>(mapEnts.numEntityChars - 1) : 0u));
+        if (!entities)
+            return dependencies;
+
+        const auto add = [&dependencies](const asset_type_t type, const std::string& name)
+        {
+            std::pair<asset_type_t, std::string> dependency(type, name);
+            if (std::ranges::find(dependencies, dependency) == dependencies.end())
+                dependencies.emplace_back(std::move(dependency));
+        };
+        for (const auto& entity : *entities)
+        {
+            const auto classname = entity.Classname();
+            if (classname.starts_with("weapon_"))
+                add(IW3::ASSET_TYPE_WEAPON, classname.substr(7u));
+            const auto light = SameKey(classname, "light") || SameKey(classname, "light_spot") || SameKey(classname, "light_omni");
+            const auto* rule = FindClassRule(classname);
+            const auto turret = rule && rule->m_kind == EntityKind::TURRET;
+            for (const auto& [key, value] : entity.m_properties)
+            {
+                if (SameKey(key, "model") && !value.empty() && !value.starts_with('*') && !value.starts_with('?'))
+                    add(IW3::ASSET_TYPE_XMODEL, value);
+                else if (turret && SameKey(key, "weaponinfo") && !value.empty())
+                    add(IW3::ASSET_TYPE_WEAPON, value);
+                else if (light && SameKey(key, "def") && !value.empty())
+                    add(IW3::ASSET_TYPE_LIGHT_DEF, value);
+            }
+        }
+        return dependencies;
+    }
 
     bool MapEntsConverterIW3ToIW4::IsMapOwned() const
     {
@@ -313,5 +384,19 @@ namespace porting::iw3_to_iw4
 
         registration.SetAsset(mapEnts);
         return conversion.GetCreationContext().AddAsset(std::move(registration));
+    }
+
+    std::vector<DependencyIdentity> MapEntsConverterIW3ToIW4::IdentitiesOf([[maybe_unused]] const XAssetInfoGeneric& sourceAsset,
+                                                        const asset_type_t dependencyType,
+                                                        [[maybe_unused]] const std::string& dependencyName,
+                                                        [[maybe_unused]] const IdentityQuery& query) const
+    {
+        if (dependencyType == IW3::ASSET_TYPE_LIGHT_DEF)
+            return {Isolated(LightDefNaming())};
+        if (dependencyType == IW3::ASSET_TYPE_XMODEL)
+            return {WorldModelIdentity(dependencyName, PublicNamesOf(query, sourceAsset.m_name))};
+        if (dependencyType == IW3::ASSET_TYPE_WEAPON)
+            return {EntityWeaponIdentity(dependencyName, PublicNamesOf(query, sourceAsset.m_name))};
+        return {Dependency()};
     }
 } // namespace porting::iw3_to_iw4

@@ -1,5 +1,6 @@
 #include "LightDefConverterIW3ToIW4.h"
 
+#include "Game/IW3IW4/Naming.h"
 #include "Game/IW3IW4/ImageTransfer.h"
 
 #include <format>
@@ -40,5 +41,15 @@ namespace porting::iw3_to_iw4
 
         registration.SetAsset(lightDef);
         return conversion.GetCreationContext().AddAsset(std::move(registration));
+    }
+
+    std::vector<DependencyIdentity> LightDefConverterIW3ToIW4::IdentitiesOf([[maybe_unused]] const XAssetInfoGeneric& sourceAsset,
+                                                        const asset_type_t dependencyType,
+                                                        [[maybe_unused]] const std::string& dependencyName,
+                                                        [[maybe_unused]] const IdentityQuery& query) const
+    {
+        if (dependencyType == IW3::ASSET_TYPE_IMAGE)
+            return {Isolated(iw3_iw4::ImageNaming())};
+        return {Dependency()};
     }
 } // namespace porting::iw3_to_iw4

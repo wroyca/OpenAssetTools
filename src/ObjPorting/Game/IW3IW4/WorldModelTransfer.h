@@ -3,6 +3,7 @@
 #include "Game/IW3/IW3.h"
 #include "Game/IW4/IW4.h"
 #include "Porting/ConversionContext.h"
+#include "Porting/DependencyIdentity.h"
 #include "Porting/NamespaceIsolation.h"
 #include "Zone/Zone.h"
 
@@ -32,8 +33,18 @@ namespace porting::iw3_iw4
     [[nodiscard]] std::vector<std::pair<std::string, std::string>> EntityKeyValues(std::string_view entityString);
     [[nodiscard]] const IW3::MapEnts* FindSourceMapEnts(const ConversionContext& conversion, const std::string& bspName);
 
+    [[nodiscard]] const IW3::MapEnts* FindSourceMapEnts(const SourceScope& sourceScope, const std::string& bspName);
+    [[nodiscard]] const PublicWorldNames& PublicNamesOf(const IdentityQuery& query, const std::string& bspName);
+
     [[nodiscard]] IsolationRule WorldModelIsolation();
     [[nodiscard]] IsolationRule MaterialIsolation();
+
+    [[nodiscard]] DependencyIdentity WorldModelIdentity(std::string_view modelName, const PublicWorldNames& publicNames);
+    [[nodiscard]] DependencyIdentity WorldEffectIdentity(std::string_view effectName, const PublicWorldNames& publicNames);
+    [[nodiscard]] DependencyIdentity EntityWeaponIdentity(std::string_view weaponName, const PublicWorldNames& publicNames);
+    [[nodiscard]] std::expected<std::string, std::string>
+        PortNamedWithIdentity(ConversionContext& conversion, const DependencyIdentity& identity, asset_type_t sourceType, asset_type_t destinationType,
+                              const std::string& name, GenericAssetRegistration& registration);
 
     [[nodiscard]] std::expected<IW4::XModel*, std::string>
         PortWorldModel(ConversionContext& conversion, const IW3::XModel* model, const PublicWorldNames& publicNames, GenericAssetRegistration& registration);

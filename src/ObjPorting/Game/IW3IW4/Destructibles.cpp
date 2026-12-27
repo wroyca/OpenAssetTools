@@ -1,5 +1,7 @@
 #include "Destructibles.h"
 
+#include "ScriptFunctions.h"
+
 #include <algorithm>
 #include <array>
 #include <format>
@@ -35,35 +37,14 @@ namespace porting::iw3_iw4
             Builder{"destructible_explode",     DestructibleOperation::EXPLODE,     5u},
         };
 
-        std::string Lower(std::string_view text)
+        std::string Lower(const std::string_view text)
         {
-            std::string lower(text);
-            for (auto& c : lower)
-            {
-                if (c >= 'A' && c <= 'Z')
-                    c = static_cast<char>(c - 'A' + 'a');
-            }
-            return lower;
+            return LowerScriptName(text);
         }
 
         bool IsKeyword(const std::string_view name)
         {
-            static constexpr std::array KEYWORDS{
-                std::string_view("if"),
-                std::string_view("else"),
-                std::string_view("while"),
-                std::string_view("for"),
-                std::string_view("foreach"),
-                std::string_view("switch"),
-                std::string_view("return"),
-                std::string_view("wait"),
-                std::string_view("waittill"),
-                std::string_view("waittillframeend"),
-                std::string_view("thread"),
-                std::string_view("break"),
-                std::string_view("continue"),
-            };
-            return std::ranges::find(KEYWORDS, Lower(name)) != KEYWORDS.end();
+            return IsScriptKeyword(name);
         }
 
         const Builder* FindBuilder(const std::string_view name)
@@ -73,110 +54,27 @@ namespace porting::iw3_iw4
             return found == BUILDERS.end() ? nullptr : &*found;
         }
 
-        struct Function
-        {
-            std::string m_name;
-            std::vector<std::string> m_parameters;
-            std::size_t m_first;
-            std::size_t m_open;
-            std::size_t m_close;
-        };
-
-        struct Source
-        {
-            std::vector<ScriptToken> m_tokens;
-            std::vector<Function> m_functions;
-            std::string m_animtree;
-
-            [[nodiscard]] const Function* Find(const std::string_view name) const
-            {
-                const auto lower = Lower(name);
-                for (const auto& function : m_functions)
-                {
-                    if (Lower(function.m_name) == lower)
-                        return &function;
-                }
-                return nullptr;
-            }
-        };
+        using Function = ScriptFunction;
+        using Source = ScriptFunctions;
 
         bool Is(const std::vector<ScriptToken>& t, const std::size_t i, const std::string_view text)
         {
-            return i < t.size() && t[i].m_kind != ScriptTokenKind::STRING && t[i].m_text == text;
+            return IsScriptToken(t, i, text);
         }
 
         std::expected<std::size_t, std::string> Matching(const std::vector<ScriptToken>& t, const std::size_t open)
         {
-            const auto& opening = t[open].m_text;
-            const auto closing = opening == "{" ? "}" : opening == "(" ? ")" : "]";
-            auto depth = 0u;
-            for (auto i = open; i < t.size(); i++)
-            {
-                if (t[i].m_kind == ScriptTokenKind::STRING)
-                    continue;
-                if (t[i].m_text == opening)
-                    depth++;
-                else if (t[i].m_text == closing && --depth == 0u)
-                    return i;
-            }
-            return std::unexpected(std::format("the \"{}\" on line {} isn't closed", opening, t[open].m_line));
+            return MatchingScriptBracket(t, open);
         }
 
         std::expected<Source, std::string> Read(const std::string_view text)
         {
-            auto tokens = TokenizeScript(text);
-            if (!tokens)
-                return std::unexpected(std::move(tokens.error()));
-
-            Source source;
-            source.m_tokens = std::move(*tokens);
-            const auto& t = source.m_tokens;
-            for (std::size_t i = 0u; i < t.size();)
-            {
-                if (t[i].m_kind == ScriptTokenKind::DIRECTIVE)
-                {
-                    if (t[i].m_text == "#using_animtree" && Is(t, i + 1u, "(") && i + 2u < t.size() && t[i + 2u].m_kind == ScriptTokenKind::STRING)
-                        source.m_animtree = t[i + 2u].m_text;
-                    while (i < t.size() && !Is(t, i, ";"))
-                        i++;
-                    i++;
-                    continue;
-                }
-                if (t[i].m_kind != ScriptTokenKind::IDENTIFIER || !Is(t, i + 1u, "("))
-                    return std::unexpected(std::format("line {} doesn't start a function", t[i].m_line));
-                auto close = Matching(t, i + 1u);
-                if (!close)
-                    return std::unexpected(std::move(close.error()));
-                Function function{t[i].m_text, {}, i, *close + 1u, 0u};
-                for (auto p = i + 2u; p < *close; p++)
-                {
-                    if (t[p].m_kind == ScriptTokenKind::IDENTIFIER)
-                        function.m_parameters.emplace_back(t[p].m_text);
-                    else if (!Is(t, p, ","))
-                        return std::unexpected(std::format("the parameters of {} on line {} aren't names", function.m_name, t[i].m_line));
-                }
-                if (!Is(t, function.m_open, "{"))
-                    return std::unexpected(std::format("{} on line {} has no body", function.m_name, t[i].m_line));
-                auto end = Matching(t, function.m_open);
-                if (!end)
-                    return std::unexpected(std::move(end.error()));
-                function.m_close = *end;
-                source.m_functions.emplace_back(std::move(function));
-                i = *end + 1u;
-            }
-            return source;
+            return ReadScriptFunctions(text);
         }
 
         std::string Joined(const std::vector<ScriptToken>& t, const std::size_t first, const std::size_t last)
         {
-            std::string text;
-            for (auto i = first; i < last; i++)
-            {
-                if (!text.empty())
-                    text += ' ';
-                text += t[i].m_kind == ScriptTokenKind::STRING ? std::format("\"{}\"", t[i].m_text) : t[i].m_text;
-            }
-            return text;
+            return JoinedScriptTokens(t, first, last);
         }
 
         using Scope = std::map<std::string, DestructibleValue>;
@@ -503,24 +401,6 @@ namespace porting::iw3_iw4
         return found == BUILDERS.end() ? "unknown" : found->m_name;
     }
 
-    std::uint64_t ScriptFingerprint(const std::vector<ScriptToken>& tokens)
-    {
-        auto hash = 0xcbf29ce484222325ull;
-        const auto add = [&hash](const unsigned char byte)
-        {
-            hash ^= byte;
-            hash *= 0x100000001b3ull;
-        };
-        for (const auto& token : tokens)
-        {
-            add(static_cast<unsigned char>(token.m_kind));
-            for (const auto c : token.m_text)
-                add(static_cast<unsigned char>(c));
-            add(0u);
-        }
-        return hash;
-    }
-
     std::expected<void, std::string> CheckIw3DestructibleRuntime(const std::string_view text)
     {
         auto tokens = TokenizeScript(text);
@@ -540,9 +420,7 @@ namespace porting::iw3_iw4
         const auto* infoIndex = source->Find("getInfoIndex");
         if (!infoIndex)
             return std::unexpected("it doesn't define getInfoIndex");
-        const std::vector infoTokens(source->m_tokens.begin() + static_cast<std::ptrdiff_t>(infoIndex->m_first),
-                                     source->m_tokens.begin() + static_cast<std::ptrdiff_t>(infoIndex->m_close + 1u));
-        if (const auto fingerprint = ScriptFingerprint(infoTokens); fingerprint != IW3_INFO_INDEX_FINGERPRINT)
+        if (const auto fingerprint = ScriptFunctionFingerprint(*source, *infoIndex); fingerprint != IW3_INFO_INDEX_FINGERPRINT)
             return std::unexpected(std::format("its getInfoIndex is not IW3's (fingerprint {:016x})", fingerprint));
 
         const auto* makeType = source->Find("makeType");

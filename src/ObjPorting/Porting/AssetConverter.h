@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ConversionContext.h"
+#include "DependencyIdentity.h"
 #include "Game/IAsset.h"
 #include "Pool/XAssetInfo.h"
 
@@ -33,9 +34,33 @@ namespace porting
             return {};
         }
 
+        [[nodiscard]] virtual std::vector<std::pair<asset_type_t, std::string>> ScopedNamedDependencies(const XAssetInfoGeneric& sourceAsset,
+                                                                                                        [[maybe_unused]] const IdentityQuery& query) const
+        {
+            return NamedDependencies(sourceAsset);
+        }
+
+        [[nodiscard]] virtual std::vector<DependencyIdentity> IdentitiesOf([[maybe_unused]] const XAssetInfoGeneric& sourceAsset,
+                                                                           [[maybe_unused]] asset_type_t dependencyType,
+                                                                           [[maybe_unused]] const std::string& dependencyName,
+                                                                           [[maybe_unused]] const IdentityQuery& query) const
+        {
+            return {Dependency()};
+        }
+
+        [[nodiscard]] virtual std::vector<std::string> ResourceDependencies([[maybe_unused]] const XAssetInfoGeneric& sourceAsset) const
+        {
+            return {};
+        }
+
         [[nodiscard]] virtual std::string PrivateNameSuffix() const
         {
             return {};
+        }
+
+        [[nodiscard]] virtual std::string PublicDestinationName(const std::string& sourceName) const
+        {
+            return sourceName;
         }
 
         [[nodiscard]] virtual bool ComparesWithStock() const
@@ -83,4 +108,5 @@ namespace porting
     };
 
     [[nodiscard]] const IAssetConverter* FindAssetConverter(GameId sourceGame, GameId destinationGame, asset_type_t sourceAssetType);
+    [[nodiscard]] const IAssetConverter* FindAssetConverter(GameId sourceGame, GameId destinationGame, const XAssetInfoGeneric& sourceAsset);
 } // namespace porting

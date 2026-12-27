@@ -30,6 +30,11 @@ namespace
 
 namespace porting
 {
+    IsolationRule IsolationOf(const NamingPolicy& naming)
+    {
+        return IsolationRule{.m_max_name_length = naming.m_max_name_length, .m_kept_prefixes = naming.m_kept_prefixes};
+    }
+
     std::string PrivateAssetName(const XAssetInfoGeneric& source, const std::vector<std::string>& keptPrefixes, const std::string& role)
     {
         const auto gameId = source.m_zone ? source.m_zone->m_game_id : GameId::COUNT;

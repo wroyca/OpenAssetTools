@@ -57,6 +57,43 @@ namespace porting::iw3_iw4
         "yawConvergenceTime",
     };
 
+    inline constexpr std::array IW3_TURRET_COMPARED_WEAPON_KEYS{
+        "accuracy",
+        "aiSpread",
+        "animHorRotateInc",
+        "autoAimRange",
+        "bottomArc",
+        "dropHintString",
+        "horizViewJitter",
+        "leftArc",
+        "maxRange",
+        "pitchConvergenceTime",
+        "playerPositionDist",
+        "playerSpread",
+        "rightArc",
+        "script",
+        "suppressionTime",
+        "topArc",
+        "useHintString",
+        "vertViewJitter",
+        "yawConvergenceTime",
+    };
+
+    inline constexpr std::array IW3_COMPARED_WEAPON_KEYS{
+        "aimPadding",
+        "autoAimRange",
+    };
+
+    inline bool IsComparedIw3WeaponKey(const std::string_view key)
+    {
+        return std::ranges::find(IW3_COMPARED_WEAPON_KEYS, key) != IW3_COMPARED_WEAPON_KEYS.end();
+    }
+
+    inline bool IsComparedIw3TurretWeaponKey(const std::string_view key)
+    {
+        return std::ranges::find(IW3_TURRET_COMPARED_WEAPON_KEYS, key) != IW3_TURRET_COMPARED_WEAPON_KEYS.end();
+    }
+
     inline std::optional<std::string> CheckAdsBobFactor(const std::string_view key, const bool zero, const bool overlayReticle)
     {
         if (key != "adsBobFactor" || zero || !overlayReticle)

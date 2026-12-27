@@ -226,16 +226,15 @@ std::expected<std::vector<std::pair<std::string, std::string>>, std::string> Por
         roots.emplace_back(source);
     }
 
-    const auto* converter = FindAssetConverter(sourceScope.GetGame(), m_zone->m_game_id, sourceAssetType);
-    if (!converter)
-        return Fail(std::format("Could not port {} {}: there is no conversion to {}",
-                                sourceGame->GetShortName(),
-                                sourceGame->GetAssetTypeName(sourceAssetType).value_or("unknown"),
-                                IGame::GetGameById(m_zone->m_game_id)->GetShortName()));
-
     std::vector<const XAssetInfoGeneric*> graph;
     for (const auto* root : roots)
     {
+        const auto* converter = FindAssetConverter(sourceScope.GetGame(), m_zone->m_game_id, *root);
+        if (!converter)
+            return Fail(std::format("Could not port {} {}: there is no conversion to {}",
+                                    sourceGame->GetShortName(),
+                                    sourceGame->GetAssetTypeName(sourceAssetType).value_or("unknown"),
+                                    IGame::GetGameById(m_zone->m_game_id)->GetShortName()));
         if (auto error = AssignPrivateIdentities(*root, *converter, graph, context))
             return Fail(std::format("Could not port {} in a private graph: {}", DescribeAsset(*root), *error));
     }
@@ -275,7 +274,7 @@ std::expected<XAssetInfoGeneric*, std::string>
     if (!source)
         return Fail(std::format("Could not port {}: no zone of the source scope contains the asset it references", DescribeAsset(sourceDependency)));
 
-    const auto* converter = FindAssetConverter(source->m_zone->m_game_id, m_zone->m_game_id, source->m_type);
+    const auto* converter = FindAssetConverter(source->m_zone->m_game_id, m_zone->m_game_id, *source);
     if (!converter || converter->GetDestinationAssetType() != destinationAssetType)
         return Fail(
             std::format("Could not port {}: there is no conversion to {}", DescribeAsset(*source), IGame::GetGameById(m_zone->m_game_id)->GetShortName()));
@@ -325,6 +324,18 @@ std::optional<std::string> PortingState::DestinationNameOf(const asset_type_t so
         return std::nullopt;
 
     return name->second;
+}
+
+void PortingState::ExpectDestinationNames(const XAssetInfoGeneric& source, const std::vector<std::string>& destinationNames)
+{
+    auto& names = m_expected_names[&source];
+    for (const auto& name : destinationNames)
+        names.emplace(XAssetInfoGeneric::NormalizeAssetName(name));
+}
+
+void PortingState::RequirePlannedSources()
+{
+    m_planned_sources_only = true;
 }
 
 std::string PortingState::DestinationNameOf(const XAssetInfoGeneric& source) const
@@ -400,7 +411,7 @@ std::optional<std::string> PortingState::AssignPrivateIdentities(const XAssetInf
         const auto* child = m_source_scope->Resolve(childType, childName);
         if (!child)
             continue;
-        const auto* childConverter = FindAssetConverter(source.m_zone->m_game_id, m_zone->m_game_id, childType);
+        const auto* childConverter = FindAssetConverter(source.m_zone->m_game_id, m_zone->m_game_id, *child);
         if (!childConverter)
             continue;
         if (auto error = AssignPrivateIdentities(*child, *childConverter, graph, context))
@@ -558,7 +569,49 @@ std::expected<XAssetInfoGeneric*, std::string> PortingState::Port(const SourceSc
     return PortResolved(*source, source->m_name, nullptr, context);
 }
 
-std::expected<XAssetInfoGeneric*, std::string> PortingState::PortDependency(const XAssetInfoGeneric& sourceDependency, AssetCreationContext& context)
+std::expected<XAssetInfoGeneric*, std::string> PortingState::PortAs(const SourceScope& sourceScope,
+                                                                    const DestinationStock& destinationStock,
+                                                                    const asset_type_t sourceAssetType,
+                                                                    const std::string& sourceAssetName,
+                                                                    const std::string& destinationAssetName,
+                                                                    AssetCreationContext& context)
+{
+    if (auto error = BeginPort(sourceScope, destinationStock))
+        return std::unexpected(std::move(*error));
+
+    const auto* sourceGame = IGame::GetGameById(sourceScope.GetGame());
+    const auto* source = sourceScope.Resolve(sourceAssetType, sourceAssetName);
+    if (!source)
+    {
+        return Fail(std::format(R"(Could not port {} {} "{}": no zone of the source scope contains it)",
+                                sourceGame->GetShortName(),
+                                sourceGame->GetAssetTypeName(sourceAssetType).value_or("unknown"),
+                                sourceAssetName));
+    }
+    if (destinationAssetName.empty())
+        return Fail(std::format("Could not port {} as an empty name", DescribeAsset(*source)));
+
+    return PortResolved(*source, destinationAssetName, nullptr, context);
+}
+
+bool PortingState::TakesPrivateIdentity(const XAssetInfoGeneric& source) const
+{
+    if (m_private_identities.contains(&source) || m_equivalent_stock_names.contains(&source))
+        return false;
+    const auto* converter = FindAssetConverter(source.m_zone->m_game_id, m_zone->m_game_id, source);
+    if (!converter || converter->IsMapOwned())
+        return false;
+    const auto publicName = converter->PublicDestinationName(source.m_name);
+    if (FindConversion(source, publicName))
+        return false;
+    const auto key = std::make_pair(converter->GetDestinationAssetType(), XAssetInfoGeneric::NormalizeAssetName(publicName));
+    if (IsPermittedSingleton(key, source))
+        return false;
+    return FindNamespaceConflict(converter->GetDestinationAssetType(), publicName).has_value();
+}
+
+std::expected<XAssetInfoGeneric*, std::string>
+    PortingState::PortDependency(const XAssetInfoGeneric& sourceDependency, AssetCreationContext& context, const bool publicRequired)
 {
     assert(m_source_scope && !m_complete);
 
@@ -571,6 +624,11 @@ std::expected<XAssetInfoGeneric*, std::string> PortingState::PortDependency(cons
 
     if (const auto identity = m_private_identities.find(source); identity != m_private_identities.end())
         return PortResolved(*source, DestinationNameOf(*source), identity->second, context);
+    if (!publicRequired && TakesPrivateIdentity(*source))
+    {
+        const auto* converter = FindAssetConverter(source->m_zone->m_game_id, m_zone->m_game_id, *source);
+        return PortPrivateDependency(*source, converter->GetDestinationAssetType(), context);
+    }
     return PortResolved(*source, source->m_name, nullptr, context);
 }
 
@@ -632,7 +690,10 @@ std::expected<XAssetInfoGeneric*, std::string> PortingState::PortIsolatedDepende
             context,
             StockUse::REFER);
         if (stock)
+        {
+            m_equivalent_stock_names.insert_or_assign(source, (*stock)->IsReference() ? (*stock)->m_name.substr(1) : (*stock)->m_name);
             return stock;
+        }
     }
 
     const auto* game = IGame::GetGameById(m_zone->m_game_id);
@@ -685,7 +746,8 @@ std::expected<std::string, std::string> PortingState::PortNamedDependency(const 
                                                                           const std::string& sourceAssetName,
                                                                           const asset_type_t destinationAssetType,
                                                                           const std::shared_ptr<const NameMapping>& names,
-                                                                          AssetCreationContext& context)
+                                                                          AssetCreationContext& context,
+                                                                          const bool publicRequired)
 {
     assert(m_source_scope && !m_complete);
 
@@ -702,7 +764,7 @@ std::expected<std::string, std::string> PortingState::PortNamedDependency(const 
                                            sourceAssetName));
     }
 
-    const auto* converter = FindAssetConverter(source->m_zone->m_game_id, m_zone->m_game_id, source->m_type);
+    const auto* converter = FindAssetConverter(source->m_zone->m_game_id, m_zone->m_game_id, *source);
     if (converter && converter->GetDestinationAssetType() != destinationAssetType)
         return std::unexpected(std::format("{} would be ported to an asset of another type", DescribeAsset(*source)));
 
@@ -731,6 +793,14 @@ std::expected<std::string, std::string> PortingState::PortNamedDependency(const 
             return std::unexpected(conversion->GetError());
 
         return conversion->GetDestinationName();
+    }
+
+    if (!mapping && !publicRequired && TakesPrivateIdentity(*source))
+    {
+        auto ported = PortPrivateDependency(*source, destinationAssetType, context);
+        if (!ported)
+            return std::unexpected(std::move(ported).error());
+        return (*ported)->IsReference() ? (*ported)->m_name.substr(1) : (*ported)->m_name;
     }
 
     auto result = PortResolved(*source, destinationName, mapping, context);
@@ -797,10 +867,17 @@ std::string PortingState::MapOwnedDestinationName(const std::string& sourceAsset
     if (const auto renamed = m_map_destination_names.find(normalized); renamed != m_map_destination_names.end())
         return renamed->second;
 
-    if (!normalized.ends_with(".gsc"))
-        return sourceAssetName;
     constexpr auto BSP_PREFIX = std::string_view("maps/mp/");
     constexpr auto BSP_SUFFIX = std::string_view(".d3dbsp");
+    if (!normalized.ends_with(".gsc"))
+    {
+        for (const auto& [sourceBsp, destinationBsp] : m_map_destination_names)
+        {
+            if (sourceBsp.substr(BSP_PREFIX.size(), sourceBsp.size() - BSP_PREFIX.size() - BSP_SUFFIX.size()) == normalized)
+                return destinationBsp.substr(BSP_PREFIX.size(), destinationBsp.size() - BSP_PREFIX.size() - BSP_SUFFIX.size());
+        }
+        return sourceAssetName;
+    }
     for (const auto& [sourceBsp, destinationBsp] : m_map_destination_names)
     {
         const auto sourceMap = sourceBsp.substr(BSP_PREFIX.size(), sourceBsp.size() - BSP_PREFIX.size() - BSP_SUFFIX.size());
@@ -1151,6 +1228,8 @@ std::expected<XAssetInfoGeneric*, std::string> PortingState::AddOutput(const XAs
 void PortingState::Complete()
 {
     m_complete = true;
+    m_expected_names.clear();
+    m_planned_sources_only = false;
     for (auto& conversion : m_conversions)
         conversion->ReleaseSource();
     m_outputs.clear();
@@ -1220,10 +1299,25 @@ std::expected<XAssetInfoGeneric*, std::string> PortingState::PortResolved(const 
                                                                           AssetCreationContext& context,
                                                                           const IAssetConverter* roleConverter)
 {
-    const auto* requestedConverter = roleConverter ? roleConverter : FindAssetConverter(source.m_zone->m_game_id, m_zone->m_game_id, source.m_type);
-    const auto destinationName = !names && requestedConverter && requestedConverter->IsMapOwned() && requestedName == source.m_name
-                                     ? MapOwnedDestinationName(source.m_name)
-                                     : requestedName;
+    const auto* requestedConverter = roleConverter ? roleConverter : FindAssetConverter(source.m_zone->m_game_id, m_zone->m_game_id, source);
+    const auto destinationName = names || !requestedConverter || requestedName != source.m_name ? requestedName
+                                 : requestedConverter->IsMapOwned()                             ? MapOwnedDestinationName(source.m_name)
+                                                                                                : requestedConverter->PublicDestinationName(source.m_name);
+    if (const auto expected = m_expected_names.find(&source); expected != m_expected_names.end())
+    {
+        if (!expected->second.contains(XAssetInfoGeneric::NormalizeAssetName(destinationName)))
+        {
+            std::string planned;
+            for (const auto& name : expected->second)
+                planned += std::format(R"({}"{}")", planned.empty() ? "" : ", ", name);
+            return Fail(std::format(R"(Could not port {} as "{}": the conversion plan gives it {})",
+                                    DescribeAsset(source),
+                                    destinationName,
+                                    planned.empty() ? "no destination name of its own" : std::format("the destination names {}", planned)));
+        }
+    }
+    else if (m_planned_sources_only)
+        return Fail(std::format(R"(Could not port {} as "{}": the conversion plan doesn't reach it)", DescribeAsset(source), destinationName));
 
     if (const auto* existingConversion = FindConversion(source, destinationName))
     {
@@ -1284,7 +1378,7 @@ std::expected<XAssetInfoGeneric*, std::string> PortingState::PortResolved(const 
                                 reserved->second->m_identity));
     }
 
-    if (!names || !names->DestinationNameOf(source.m_name))
+    if ((!names || !names->DestinationNameOf(source.m_name)) && !IsPermittedSingleton(destinationKey, source))
     {
         if (auto conflict = FindNamespaceConflict(destinationType, destinationName))
         {
@@ -1349,4 +1443,45 @@ std::optional<std::string> PortingState::RequireCapability(const RuntimeCapabili
 const std::vector<RuntimeRequirement>& PortingState::GetRuntimeRequirements() const
 {
     return m_runtime_requirements;
+}
+
+void PortingState::PermitMapOwnedSingleton(const asset_type_t destinationAssetType, const std::string& assetName)
+{
+    auto key = std::make_pair(destinationAssetType, XAssetInfoGeneric::NormalizeAssetName(assetName));
+    if (std::ranges::find(m_map_singletons, key) == m_map_singletons.end())
+        m_map_singletons.emplace_back(std::move(key));
+}
+
+bool PortingState::IsPermittedSingleton(const std::pair<asset_type_t, std::string>& destinationKey, const XAssetInfoGeneric& source) const
+{
+    return m_source_scope && source.m_zone == &m_source_scope->GetPrimaryZone()
+           && std::ranges::find(m_map_singletons, destinationKey) != m_map_singletons.end();
+}
+
+void PortingState::RecordSourceUse(const XAssetInfoGeneric& source, const std::string& destinationName)
+{
+    m_source_uses.try_emplace(&source, destinationName);
+}
+
+std::optional<SourceOutcome> PortingState::OutcomeOf(const XAssetInfoGeneric& source) const
+{
+    for (auto conversion = m_conversions_by_source.lower_bound(std::make_pair(&source, std::string()));
+         conversion != m_conversions_by_source.end() && conversion->first.first == &source;
+         ++conversion)
+    {
+        switch (conversion->second->GetStatus())
+        {
+        case Conversion::Status::CONVERTED:
+            return SourceOutcome{SourceOutcome::Kind::CONVERTED, conversion->second->GetDestinationName(), {}};
+        case Conversion::Status::FAILED:
+            return SourceOutcome{SourceOutcome::Kind::FAILED, conversion->second->GetDestinationName(), conversion->second->GetError()};
+        default:
+            break;
+        }
+    }
+    if (const auto equivalent = m_equivalent_stock_names.find(&source); equivalent != m_equivalent_stock_names.end())
+        return SourceOutcome{SourceOutcome::Kind::STOCK, equivalent->second, {}};
+    if (const auto use = m_source_uses.find(&source); use != m_source_uses.end())
+        return SourceOutcome{SourceOutcome::Kind::USED, use->second, {}};
+    return std::nullopt;
 }

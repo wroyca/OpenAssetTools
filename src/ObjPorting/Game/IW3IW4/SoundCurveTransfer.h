@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Naming.h"
+
 #include "Game/IW3/IW3.h"
 #include "Game/IW4/IW4.h"
 #include "Porting/NamespaceIsolation.h"
@@ -45,7 +47,7 @@ namespace porting::iw3_iw4
     template<typename SourceCurve_t, typename DestinationCurve_t> IsolationRule CurveIsolation()
     {
         return IsolationRule{
-            .m_max_name_length = 63u,
+            .m_max_name_length = CurveNaming().m_max_name_length,
             .m_stock_equivalence = [](const XAssetInfoGeneric& source, const XAssetInfoGeneric& stock, const AssetLookup&) -> std::optional<std::string>
             {
                 const auto sourceCurve = RecoverFalloffCurve(*static_cast<const SourceCurve_t*>(source.m_ptr));

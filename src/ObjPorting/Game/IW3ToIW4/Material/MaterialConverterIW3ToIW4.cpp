@@ -377,22 +377,18 @@ namespace porting::iw3_to_iw4
         if (const auto families = FindIw3LitFamilies(techset.name); !families.empty())
             return ConvertLit(source, techset, families, conversion);
 
-        static constexpr std::array<std::pair<const char*, const char*>, 5> UNSUPPORTED{
-            std::pair{"mc_effect_add_eyeoffset",
-                      "its stock materials carry a featherParms constant that none of its techniques reads and no colorTint, which no effect family describes"},
-            std::pair{"mc_unlit_nofog",          "every IW4 unlit model technique set without fog also animates its texture coordinates (_nofog_ua)"          },
-            std::pair{"wc_unlit_nofog",          "IW4's unlit world technique sets without fog exist only in the single-player zone oilrig"                   },
-            std::pair{"wc_unlit_blend",          "its materials blend additively, which no IW4 unlit blend technique set draws"                               },
-            std::pair{"wc_l_sm_a0c0",            "IW4's wc_l_sm_a0c0 exists only in the single-player zone co_hunted"                                         },
-        };
-        if (const auto known = std::ranges::find_if(UNSUPPORTED,
-                                                    [&techset](const auto& entry)
-                                                    {
-                                                        return std::strcmp(entry.first, techset.name) == 0;
-                                                    });
-            known != UNSUPPORTED.end())
-            return std::unexpected(std::format(R"(its technique set "{}" has no IW4 counterpart: {})", techset.name, known->second));
-
         return std::unexpected(std::format(R"(its technique set "{}" has no IW4 counterpart yet)", techset.name));
+    }
+
+    std::vector<DependencyIdentity> MaterialConverterIW3ToIW4::IdentitiesOf([[maybe_unused]] const XAssetInfoGeneric& sourceAsset,
+                                                        const asset_type_t dependencyType,
+                                                        [[maybe_unused]] const std::string& dependencyName,
+                                                        [[maybe_unused]] const IdentityQuery& query) const
+    {
+        if (dependencyType == IW3::ASSET_TYPE_IMAGE)
+            return {iw3_iw4::TextureImageIdentity(dependencyName, GameId::IW4)};
+        if (dependencyType == IW3::ASSET_TYPE_TECHNIQUE_SET)
+            return {Stock()};
+        return {Dependency()};
     }
 } // namespace porting::iw3_to_iw4

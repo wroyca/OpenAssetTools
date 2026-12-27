@@ -1,5 +1,6 @@
 #include "ClipMapConverterIW3ToIW4.h"
 
+#include "Game/IW3IW4/Naming.h"
 #include "Game/IW3IW4/ClipMapTransfer.h"
 #include "Game/IW3IW4/WorldBrushPlan.h"
 #include "Game/IW3IW4/WorldModelTransfer.h"
@@ -141,7 +142,7 @@ namespace porting::iw3_to_iw4
                         return std::format("the destroy effect of its dynamic entity {} of list {} could not be ported: {}", i, list, effect.error());
                     destination.destroyFx = *effect;
                     auto preset = conversion.PortIsolatedDependency<IW3::AssetPhysPreset, IW4::AssetPhysPreset>(
-                        source.physPreset, IsolationRule{.m_max_name_length = 63u}, registration);
+                        source.physPreset, IsolationOf(PhysPresetNaming()), registration);
                     if (!preset)
                         return std::format("the phys preset of its dynamic entity {} of list {} could not be ported: {}", i, list, preset.error());
                     destination.physPreset = *preset;
@@ -528,5 +529,19 @@ namespace porting::iw3_to_iw4
 
         registration.SetAsset(clipMap);
         return conversion.GetCreationContext().AddAsset(std::move(registration));
+    }
+
+    std::vector<DependencyIdentity> ClipMapConverterIW3ToIW4::IdentitiesOf([[maybe_unused]] const XAssetInfoGeneric& sourceAsset,
+                                                        const asset_type_t dependencyType,
+                                                        [[maybe_unused]] const std::string& dependencyName,
+                                                        [[maybe_unused]] const IdentityQuery& query) const
+    {
+        if (dependencyType == IW3::ASSET_TYPE_XMODEL)
+            return {WorldModelIdentity(dependencyName, PublicNamesOf(query, sourceAsset.m_name))};
+        if (dependencyType == IW3::ASSET_TYPE_FX)
+            return {WorldEffectIdentity(dependencyName, PublicNamesOf(query, sourceAsset.m_name))};
+        if (dependencyType == IW3::ASSET_TYPE_PHYSPRESET)
+            return {Isolated(PhysPresetNaming())};
+        return {Dependency()};
     }
 } // namespace porting::iw3_to_iw4

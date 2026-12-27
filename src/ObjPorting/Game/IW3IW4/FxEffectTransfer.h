@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Naming.h"
+
 #include "Asset/AssetRegistration.h"
 #include "Game/IW3/IW3.h"
 #include "Game/IW4/IW4.h"
@@ -722,11 +724,7 @@ namespace porting::iw3_iw4
             PortMaterial(const typename Direction_t::SourceMaterial_t::Type* material)
         {
             auto ported = m_conversion.template PortIsolatedDependency<typename Direction_t::SourceMaterial_t, typename Direction_t::DestinationMaterial_t>(
-                material,
-                IsolationRule{
-                    .m_max_name_length = 63u, .m_kept_prefixes = {"m/", "mc/", "w/", "wc/"}
-            },
-                m_registration);
+                material, IsolationOf(MaterialNaming()), m_registration);
             if (!ported)
                 return std::unexpected(
                     std::format(R"(its material "{}" can't be ported: {})", material && material->info.name ? material->info.name : "", ported.error()));
@@ -810,7 +808,7 @@ namespace porting::iw3_iw4
                 if (!visual.model)
                     return "it has no model";
                 auto ported = m_conversion.template PortIsolatedDependency<typename Direction_t::SourceXModel_t, typename Direction_t::DestinationXModel_t>(
-                    visual.model, IsolationRule{.m_max_name_length = 63u, .m_kept_prefixes = {}}, m_registration);
+                    visual.model, IsolationOf(ModelNaming()), m_registration);
                 if (!ported)
                     return std::format(R"(its model "{}" can't be ported: {})", visual.model->name ? visual.model->name : "", ported.error());
                 converted.model = *ported;

@@ -2,6 +2,7 @@
 
 #include "Asset/GeneratedResources.h"
 #include "Game/IW3/IW3.h"
+#include "NamespaceIsolation.h"
 
 #include <algorithm>
 #include <cassert>
@@ -151,4 +152,45 @@ const XAssetInfoGeneric* SourceScope::Resolve(const XAssetInfoGeneric& asset) co
         return &asset;
 
     return Resolve(asset.m_type, asset.m_name);
+}
+
+std::vector<const XAssetInfoGeneric*> SourceScope::Definitions(const asset_type_t assetType, const std::string& assetName) const
+{
+    auto name = XAssetInfoGeneric::NormalizeAssetName(assetName);
+    if (!name.empty() && name[0] == ',')
+        name = name.substr(1);
+
+    std::vector<const XAssetInfoGeneric*> definitions;
+    for (const auto* zone : m_zones)
+    {
+        const auto* asset = zone->m_pools.GetAsset(assetType, name);
+        if (asset && !asset->IsReference())
+            definitions.emplace_back(asset);
+    }
+    return definitions;
+}
+
+std::optional<std::string> SourceScope::FindAmbiguity(const asset_type_t assetType, const std::string& assetName) const
+{
+    const auto definitions = Definitions(assetType, assetName);
+    if (definitions.size() < 2u || definitions.front()->m_zone == m_zones.front())
+        return std::nullopt;
+
+    for (auto i = 1uz; i < definitions.size(); i++)
+    {
+        if (definitions[i]->m_ptr != definitions.front()->m_ptr && !HaveEquivalentSourceContents(*definitions.front(), *definitions[i]))
+            return std::format(R"(zones "{}" and "{}" of the source scope both define it, the primary zone doesn't, and their definitions are not shown to be the same)",
+                               definitions.front()->m_zone->m_name,
+                               definitions[i]->m_zone->m_name);
+    }
+    return std::nullopt;
+}
+
+bool SourceScope::HasResource(const std::string& path) const
+{
+    if (!m_resources)
+        return false;
+
+    const auto file = m_resources->Open(FindResourceName(path));
+    return file.IsOpen();
 }

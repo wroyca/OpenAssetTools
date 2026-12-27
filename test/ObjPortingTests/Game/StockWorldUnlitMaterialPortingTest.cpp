@@ -425,7 +425,7 @@ namespace
         const std::vector<std::tuple<const Zone*, std::string, std::function<void(IW3::Material&)>, std::string>> cases{
             {carentan.get(),
              "wc/ct_sign_todo01",             [](IW3::Material&) {},
-             "its render states are not the additive ones of its technique set with back or no culling"                                                                                 },
+             R"(no zone of the destination stock contains IW4 techniqueset "wc_unlit_screen_lin")"                                                                                 },
             {ac130.get(),     "wc/ac_bush01", [](IW3::Material&) {}, "its sort key 58 is not one of the translucent ones"                                                               },
             {crossfire.get(),
              "wc/ch_dec_burnt_middle01",      [](IW3::Material& material)

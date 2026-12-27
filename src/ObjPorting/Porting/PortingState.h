@@ -8,12 +8,14 @@
 #include "AssetRole.h"
 #include "DestinationStock.h"
 #include "NamespaceIsolation.h"
+#include "SourceOutcome.h"
 #include "SourceScope.h"
 
 #include <cstdint>
 #include <expected>
 #include <functional>
 #include <map>
+#include <set>
 #include <memory>
 #include <optional>
 #include <string>
@@ -117,7 +119,14 @@ namespace porting
                                                             AssetCreationContext& context);
         std::expected<XAssetInfoGeneric*, std::string>
             Port(const SourceScope& sourceScope, const DestinationStock& destinationStock, const XAssetInfoGeneric& sourceAsset, AssetCreationContext& context);
-        std::expected<XAssetInfoGeneric*, std::string> PortDependency(const XAssetInfoGeneric& sourceDependency, AssetCreationContext& context);
+        std::expected<XAssetInfoGeneric*, std::string> PortAs(const SourceScope& sourceScope,
+                                                              const DestinationStock& destinationStock,
+                                                              asset_type_t sourceAssetType,
+                                                              const std::string& sourceAssetName,
+                                                              const std::string& destinationAssetName,
+                                                              AssetCreationContext& context);
+        std::expected<XAssetInfoGeneric*, std::string>
+            PortDependency(const XAssetInfoGeneric& sourceDependency, AssetCreationContext& context, bool publicRequired = false);
         std::expected<XAssetInfoGeneric*, std::string> PortRole(const SourceScope& sourceScope,
                                                                 const DestinationStock& destinationStock,
                                                                 const std::string& sourceAssetName,
@@ -144,7 +153,8 @@ namespace porting
                                                                     const std::string& sourceAssetName,
                                                                     asset_type_t destinationAssetType,
                                                                     const std::shared_ptr<const NameMapping>& names,
-                                                                    AssetCreationContext& context);
+                                                                    AssetCreationContext& context,
+                                                                    bool publicRequired = false);
         std::expected<std::vector<std::pair<std::string, std::string>>, std::string> PortPrivate(const SourceScope& sourceScope,
                                                                                                  const DestinationStock& destinationStock,
                                                                                                  asset_type_t sourceAssetType,
@@ -154,6 +164,8 @@ namespace porting
         [[nodiscard]] std::optional<std::string> ReserveNames(const std::shared_ptr<const NameMapping>& names, AssetCreationContext& context);
         [[nodiscard]] std::optional<std::string> RenameMap(const std::string& sourceMapName, const std::string& destinationMapName);
         [[nodiscard]] std::string MapOwnedDestinationName(const std::string& sourceAssetName) const;
+        void ExpectDestinationNames(const XAssetInfoGeneric& source, const std::vector<std::string>& destinationNames);
+        void RequirePlannedSources();
         [[nodiscard]] bool IsPortedUnderAnotherName(const XAssetInfoGeneric& source, const std::string& destinationName) const;
         [[nodiscard]] std::expected<std::vector<std::uint8_t>, std::string> ReadSourceResource(const std::string& path) const;
         [[nodiscard]] std::expected<const XAssetInfoGeneric*, std::string> ResolveSource(const XAssetInfoGeneric& sourceAsset) const;
@@ -183,6 +195,9 @@ namespace porting
                                                                  AssetCreationContext& context);
 
         [[nodiscard]] std::optional<std::string> RequireCapability(RuntimeCapability capability, asset_type_t assetType, const std::string& assetName);
+        void PermitMapOwnedSingleton(asset_type_t destinationAssetType, const std::string& assetName);
+        void RecordSourceUse(const XAssetInfoGeneric& source, const std::string& destinationName);
+        [[nodiscard]] std::optional<SourceOutcome> OutcomeOf(const XAssetInfoGeneric& source) const;
         [[nodiscard]] const std::vector<RuntimeRequirement>& GetRuntimeRequirements() const;
 
         void Complete();
@@ -209,6 +224,8 @@ namespace porting
                                                            std::vector<const XAssetInfoGeneric*>& graph,
                                                            AssetCreationContext& context);
         [[nodiscard]] std::string DestinationNameOf(const XAssetInfoGeneric& source) const;
+        [[nodiscard]] bool TakesPrivateIdentity(const XAssetInfoGeneric& source) const;
+        [[nodiscard]] bool IsPermittedSingleton(const std::pair<asset_type_t, std::string>& destinationKey, const XAssetInfoGeneric& source) const;
 
         Zone* m_zone;
         bool m_complete;
@@ -228,5 +245,9 @@ namespace porting
         std::map<std::string, std::string> m_map_destination_names;
         std::vector<RuntimeRequirement> m_runtime_requirements;
         std::vector<const XAssetInfoGeneric*> m_compared_sources;
+        std::vector<std::pair<asset_type_t, std::string>> m_map_singletons;
+        std::map<const XAssetInfoGeneric*, std::string> m_source_uses;
+        std::map<const XAssetInfoGeneric*, std::set<std::string>> m_expected_names;
+        bool m_planned_sources_only = false;
     };
 } // namespace porting

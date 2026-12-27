@@ -200,6 +200,8 @@ namespace
         std::vector<const Zone*> stockZones{codePostGfx.get(), codePostGfxMp.get(), commonMp.get()};
         for (const auto& name : extraStockZones)
             stockZones.emplace_back(extraZones.emplace_back(LoadStockZone(destinationZoneDirectory, name)).get());
+        if constexpr (std::is_same_v<DestinationMaterialAsset_t, IW4::AssetMaterial>)
+            AddAdmittedTechniques(destinationZoneDirectory, extraZones, stockZones);
         const auto stock = porting_test::SurveyStock(porting_test::ComparisonStock(stockZones));
 
         auto materialCount = 0u;

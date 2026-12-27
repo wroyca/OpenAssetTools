@@ -752,7 +752,8 @@ namespace
         CHECK(!porting::iw3_iw4::InverseSplitDistance(NAN));
     }
 
-    TEST_CASE("Effect names the destination namespace holds are refused", "[porting][iw3][iw4][fx][namespace]")
+    TEST_CASE("An effect the destination namespace holds is refused as a root and takes a private name where its reference is rewritten",
+              "[porting][iw3][iw4][fx][namespace]")
     {
         using Game = FxGame<IW3::FxEffectDef>;
         auto source = CreateSourceZone(GameId::IW3, "FxCollision");
@@ -768,9 +769,23 @@ namespace
 
         const auto direct = PortError<IW3::FxEffectDef>(*source, "fx/stock_name", porting::DestinationStock({protectedZone.get()}));
         CHECK(direct.contains("which the destination namespace loads under that name"));
-        const auto nested = PortError<IW3::FxEffectDef>(*source, "fx/own_parent", porting::DestinationStock({protectedZone.get()}));
-        CHECK(nested.contains(R"(its death effect "fx/stock_child" can't be ported: )"));
-        CHECK(nested.contains("which the destination namespace loads under that name"));
+        {
+            Destination nested(GameId::IW4, "FxCollisionNested");
+            porting::AssetPorter porter(porting::SourceScope(*source), nested.m_context, porting::DestinationStock({protectedZone.get()}));
+            const auto parentPort = porter.Port<IW3::AssetFx>("fx/own_parent");
+            if (!parentPort)
+                FAIL(parentPort.error());
+            const auto childName = porter.DestinationNameOf(IW3::ASSET_TYPE_FX, "fx/stock_child");
+            REQUIRE(childName);
+            CHECK(childName->starts_with("porting_iw3_"));
+            CHECK(!nested.m_zone->m_pools.GetAsset<IW4::AssetFx>("fx/stock_child"));
+            const auto* child = nested.m_zone->m_pools.GetAsset<IW4::AssetFx>(*childName);
+            REQUIRE(child);
+            const auto& converted = *static_cast<IW4::FxEffectDef*>((*parentPort)->m_ptr);
+            REQUIRE(converted.elemDefs[0].effectOnDeath.name);
+            CHECK(std::string(converted.elemDefs[0].effectOnDeath.name) == *childName);
+            CHECK(std::string(protectedZone->m_pools.GetAsset<IW4::AssetFx>("fx/stock_child")->Asset()->name) == "fx/stock_child");
+        }
 
         Destination destination(GameId::IW4, "FxCollisionRules");
         porting::AssetPorter porter(porting::SourceScope(*source), destination.m_context, ComparisonStock({protectedZone.get()}));

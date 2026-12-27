@@ -25,6 +25,9 @@ namespace porting::iw3_iw4
     [[nodiscard]] std::string WorldBspName(const std::string& mapName);
 
     [[nodiscard]] std::expected<ConvertedWorld, std::string>
+        PortWorldAssets(AssetPorter& porter, Zone& destination, const std::string& sourceMapName, const std::string& destinationMapName);
+
+    [[nodiscard]] std::expected<ConvertedWorld, std::string>
         PortWorld(AssetPorter& porter, Zone& destination, const std::string& sourceMapName, const std::string& destinationMapName);
 
     [[nodiscard]] std::vector<std::string> ValidateWorld(const Zone& zone, const std::string& mapName);

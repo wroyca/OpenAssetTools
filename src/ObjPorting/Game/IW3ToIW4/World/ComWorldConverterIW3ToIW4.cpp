@@ -1,7 +1,9 @@
 #include "ComWorldConverterIW3ToIW4.h"
 
+#include "Game/IW3IW4/Naming.h"
 #include "Game/IW3IW4/PrimaryLightTransfer.h"
 
+#include <algorithm>
 #include <cstring>
 #include <format>
 #include <map>
@@ -13,6 +15,21 @@ namespace porting::iw3_to_iw4
     bool ComWorldConverterIW3ToIW4::IsMapOwned() const
     {
         return true;
+    }
+
+    std::vector<std::pair<asset_type_t, std::string>> ComWorldConverterIW3ToIW4::NamedDependencies(const XAssetInfoGeneric& sourceAsset) const
+    {
+        std::vector<std::pair<asset_type_t, std::string>> dependencies;
+        const auto& world = *static_cast<const IW3::ComWorld*>(sourceAsset.m_ptr);
+        for (auto i = 0u; i < world.primaryLightCount; i++)
+        {
+            if (!world.primaryLights[i].defName)
+                continue;
+            std::pair<asset_type_t, std::string> dependency(IW3::ASSET_TYPE_LIGHT_DEF, world.primaryLights[i].defName);
+            if (std::ranges::find(dependencies, dependency) == dependencies.end())
+                dependencies.emplace_back(std::move(dependency));
+        }
+        return dependencies;
     }
 
     std::expected<XAssetInfo<IW4::ComWorld>*, std::string> ComWorldConverterIW3ToIW4::ConvertAsset(const XAssetInfo<IW3::ComWorld>& sourceAsset,
@@ -64,5 +81,15 @@ namespace porting::iw3_to_iw4
 
         registration.SetAsset(world);
         return conversion.GetCreationContext().AddAsset(std::move(registration));
+    }
+
+    std::vector<DependencyIdentity> ComWorldConverterIW3ToIW4::IdentitiesOf([[maybe_unused]] const XAssetInfoGeneric& sourceAsset,
+                                                        const asset_type_t dependencyType,
+                                                        [[maybe_unused]] const std::string& dependencyName,
+                                                        [[maybe_unused]] const IdentityQuery& query) const
+    {
+        if (dependencyType == IW3::ASSET_TYPE_LIGHT_DEF)
+            return {Isolated(LightDefNaming())};
+        return {Dependency()};
     }
 } // namespace porting::iw3_to_iw4

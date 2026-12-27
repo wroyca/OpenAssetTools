@@ -46,6 +46,7 @@ namespace porting
 
         [[nodiscard]] AssetLookup SourceLookup() const;
         [[nodiscard]] std::string MapOwnedDestinationName(const std::string& sourceAssetName) const;
+        void RecordSourceUse(const XAssetInfoGeneric& source, const std::string& destinationName) const;
         [[nodiscard]] const std::vector<const Zone*>& SourceZones() const;
         [[nodiscard]] const std::vector<const Zone*>& DestinationStockZones() const;
         [[nodiscard]] std::vector<const XAssetInfoGeneric*> FindDestinationStock(asset_type_t assetType, const std::string& assetName) const;
@@ -106,6 +107,12 @@ namespace porting
                                                                     const std::string& sourceAssetName,
                                                                     asset_type_t destinationAssetType,
                                                                     GenericAssetRegistration& registration);
+        std::expected<std::string, std::string> PortPublicNamedDependency(asset_type_t sourceAssetType,
+                                                                          const std::string& sourceAssetName,
+                                                                          asset_type_t destinationAssetType,
+                                                                          GenericAssetRegistration& registration);
+        std::expected<XAssetInfoGeneric*, std::string>
+            PortPublicDependency(asset_type_t sourceAssetType, const void* sourceAsset, asset_type_t destinationAssetType, GenericAssetRegistration& registration);
 
         template<AssetDefinition SourceAsset_t, AssetDefinition DestinationAsset_t>
         std::expected<std::string, std::string> PortNamedDependency(const std::string& sourceAssetName, GenericAssetRegistration& registration)

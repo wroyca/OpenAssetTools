@@ -1,6 +1,7 @@
 #include "Game/IW3/IW3.h"
 #include "Game/IW3IW4/DroppedClip.h"
 #include "Game/IW3IW4/Material/Iw4xTechniques.h"
+#include "Game/IW3IW4/NotetrackSoundCorrection.h"
 #include "Game/IW3IW4/WeaponCompatibility.h"
 #include "Game/IW3IW4/WeaponDependencies.h"
 #include "Game/IW3IW4/WeaponFieldTransfer.h"
@@ -141,8 +142,9 @@ namespace
         for (const auto value : weapon.notetrackSoundMapValues)
         {
             const auto alias = ScriptStringOf(zone, value);
+            const auto intended = porting::iw3_iw4::CorrectedNotetrackSound(alias);
             if (!alias.empty())
-                names[{IW3::ASSET_TYPE_SOUND, alias}] = porter.DestinationNameOf(IW3::ASSET_TYPE_SOUND, alias).value_or(alias);
+                names[{IW3::ASSET_TYPE_SOUND, alias}] = porter.DestinationNameOf(IW3::ASSET_TYPE_SOUND, intended).value_or(intended);
         }
     }
 
@@ -667,6 +669,58 @@ namespace
         CHECK(WeaponCompatibilityRecordName("mp5_mp") == "iw4x/compatibility/iw3/weapon/mp5_mp");
     }
 
+    TEST_CASE("The IW3 M21 ACOG's misspelled notetrack sound converts to the alias it was meant to name", "[porting][iw3][iw4][weapon][iw4x][stockzones]")
+    {
+        const auto* iw3Root = std::getenv("OAT_IW3_PATH");
+        const auto* iw4Root = std::getenv("OAT_IW4_PATH");
+        if (!iw3Root || !iw4Root)
+            SKIP("OAT_IW3_PATH and OAT_IW4_PATH must be set");
+
+        const auto stock = LoadIw4Stock(fs::path(iw4Root) / "zone" / "english");
+        const auto destinationStock = stock.Stock(true);
+
+        Destination destination(GameId::IW4, "mod", true);
+        std::string privateName;
+        std::string intended;
+        {
+            auto source = LoadIw3Source(iw3Root);
+            const auto* weapon = source.m_zone->m_pools.GetAsset<IW3::AssetWeapon>("m21_acog_mp");
+            REQUIRE(weapon);
+            CHECK(std::ranges::any_of(weapon->Asset()->notetrackSoundMapValues,
+                                      [&source](const scr_string_t value)
+                                      {
+                                          return ScriptStringOf(*source.m_zone, value) == "weap_m14sniper_chamber_close_plrv";
+                                      }));
+
+            porting::AssetPorter porter(*source.m_scope, destination.m_context, destinationStock);
+            const auto ported = porter.PortPrivate<IW3::AssetWeapon>({"m21_acog_mp"});
+            if (!ported)
+                FAIL(ported.error());
+            REQUIRE(!ported->empty());
+            privateName = (*ported)[0].second;
+            const auto name = porter.DestinationNameOf(IW3::ASSET_TYPE_SOUND, "weap_m14sniper_chamber_close_plr");
+            REQUIRE(name);
+            intended = *name;
+            CHECK(!porter.DestinationNameOf(IW3::ASSET_TYPE_SOUND, "weap_m14sniper_chamber_close_plrv"));
+            porter.Complete();
+        }
+
+        const auto loaded = WriteAndLoad(destination);
+        const auto* weapon = loaded->m_pools.GetAsset<IW4::AssetWeapon>(privateName);
+        REQUIRE(weapon);
+        const auto full = FullWeaponDef(*weapon->Asset());
+        auto found = false;
+        for (auto index = 0uz; index < std::extent_v<decltype(full->notetrackSoundMapKeys)>; index++)
+        {
+            if (ScriptStringOf(*loaded, full->notetrackSoundMapKeys[index]) != "weap_m14sniper_chamber_close_plr")
+                continue;
+            found = true;
+            CHECK(ScriptStringOf(*loaded, full->notetrackSoundMapValues[index]) == intended);
+        }
+        CHECK(found);
+        CHECK(Holds<IW4::AssetSound>(*loaded, intended));
+    }
+
     TEST_CASE("The IW3 frag grenade converts privately to IW4x after the source zones are gone", "[porting][iw3][iw4][weapon][iw4x][stockzones]")
     {
         const auto* iw3Root = std::getenv("OAT_IW3_PATH");
@@ -1071,8 +1125,10 @@ namespace
             Destination destination(GameId::IW4, "mod", true);
             porting::AssetPorter porter(*source.m_scope, destination.m_context, stock.Stock(true));
             const auto ported = porter.PortPrivate<IW3::AssetWeapon>({"m21_acog_mp"});
-            REQUIRE(!ported);
-            CHECK(ported.error().find("weap_m14sniper_chamber_close_plrv") != std::string::npos);
+            if (!ported)
+                FAIL(ported.error());
+            CHECK(!porter.DestinationNameOf(IW3::ASSET_TYPE_SOUND, "weap_m14sniper_chamber_close_plrv"));
+            CHECK(!porter.DestinationNameOf(IW3::ASSET_TYPE_SOUND, "null"));
         }
 
         Destination destination(GameId::IW4, "mod", true);

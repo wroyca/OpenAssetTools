@@ -32,6 +32,9 @@ namespace porting
 
         [[nodiscard]] const XAssetInfoGeneric* Resolve(asset_type_t assetType, const std::string& assetName) const;
         [[nodiscard]] const XAssetInfoGeneric* Resolve(const XAssetInfoGeneric& asset) const;
+        [[nodiscard]] std::vector<const XAssetInfoGeneric*> Definitions(asset_type_t assetType, const std::string& assetName) const;
+        [[nodiscard]] std::optional<std::string> FindAmbiguity(asset_type_t assetType, const std::string& assetName) const;
+        [[nodiscard]] bool HasResource(const std::string& path) const;
 
     private:
         [[nodiscard]] std::string FindResourceName(const std::string& path) const;

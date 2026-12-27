@@ -21,6 +21,7 @@ namespace porting::iw3_iw4
     constexpr std::string_view IW4X_IW3_STICKINESS_TOKEN = "iw3_stickiness";
     constexpr std::string_view IW4X_IW3_ADS_CROSSHAIR_TOKEN = "iw3_ads_crosshair";
     constexpr std::string_view IW4X_IW3_HIDE_TAGS_TOKEN = "iw3_hide_tags";
+    constexpr std::string_view IW4X_IW3_TURRET_USE_TOKEN = "iw3_turret_use";
 
     constexpr float IW3_TRACER_CHANCE = 0.2f;
     constexpr float IW3_FIRST_PERSON_TRACER_CHANCE = 0.5f;
@@ -47,10 +48,12 @@ namespace porting::iw3_iw4
         bool m_iw3_stickiness = false;
         bool m_iw3_ads_crosshair = false;
         bool m_iw3_hide_tags = false;
+        bool m_iw3_turret_use = false;
 
         [[nodiscard]] bool Empty() const
         {
-            return !m_iw3_dropped_clip && !m_iw3_tracer && !m_iw3_missile_fire && !m_iw3_stickiness && !m_iw3_ads_crosshair && !m_iw3_hide_tags;
+            return !m_iw3_dropped_clip && !m_iw3_tracer && !m_iw3_missile_fire && !m_iw3_stickiness && !m_iw3_ads_crosshair && !m_iw3_hide_tags
+                   && !m_iw3_turret_use;
         }
 
         bool operator==(const WeaponCompatibility&) const = default;
@@ -75,6 +78,8 @@ namespace porting::iw3_iw4
             text += std::format("{} {}\n", IW4X_GAMEPLAY_SIDE, IW4X_IW3_MISSILE_FIRE_TOKEN);
         if (compatibility.m_iw3_stickiness)
             text += std::format("{} {}\n", IW4X_GAMEPLAY_SIDE, IW4X_IW3_STICKINESS_TOKEN);
+        if (compatibility.m_iw3_turret_use)
+            text += std::format("{} {}\n", IW4X_GAMEPLAY_SIDE, IW4X_IW3_TURRET_USE_TOKEN);
         if (compatibility.m_iw3_ads_crosshair)
             text += std::format("{} {}\n", IW4X_RENDERER_SIDE, IW4X_IW3_ADS_CROSSHAIR_TOKEN);
         if (compatibility.m_iw3_hide_tags)
@@ -130,6 +135,12 @@ namespace porting::iw3_iw4
             if (words.size() == 2 && words[0] == IW4X_GAMEPLAY_SIDE && words[1] == IW4X_IW3_STICKINESS_TOKEN && !compatibility.m_iw3_stickiness)
             {
                 compatibility.m_iw3_stickiness = true;
+                continue;
+            }
+
+            if (words.size() == 2 && words[0] == IW4X_GAMEPLAY_SIDE && words[1] == IW4X_IW3_TURRET_USE_TOKEN && !compatibility.m_iw3_turret_use)
+            {
+                compatibility.m_iw3_turret_use = true;
                 continue;
             }
 

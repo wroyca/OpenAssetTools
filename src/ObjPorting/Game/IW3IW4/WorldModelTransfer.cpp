@@ -1,6 +1,7 @@
 #include "WorldModelTransfer.h"
 
 #include "EntityString.h"
+#include "Naming.h"
 
 #include <algorithm>
 #include <cctype>
@@ -120,17 +121,68 @@ namespace porting::iw3_iw4
         return static_cast<const IW3::MapEnts*>(asset->m_ptr);
     }
 
+    const IW3::MapEnts* FindSourceMapEnts(const SourceScope& sourceScope, const std::string& bspName)
+    {
+        const auto* asset = sourceScope.Resolve(IW3::ASSET_TYPE_MAP_ENTS, bspName);
+        if (!asset || asset->IsReference())
+            return nullptr;
+        return static_cast<const IW3::MapEnts*>(asset->m_ptr);
+    }
+
+    const PublicWorldNames& PublicNamesOf(const IdentityQuery& query, const std::string& bspName)
+    {
+        return query.Cached<PublicWorldNames>(std::format("public world names {}", XAssetInfoGeneric::NormalizeAssetName(bspName)),
+                                              [&query, &bspName]
+                                              {
+                                                  return PublicWorldNames(FindSourceMapEnts(query.GetSourceScope(), bspName), query.GetSourceScope().GetZones());
+                                              });
+    }
+
     IsolationRule WorldModelIsolation()
     {
-        return IsolationRule{.m_max_name_length = 63u};
+        return IsolationOf(ModelNaming());
     }
 
     IsolationRule MaterialIsolation()
     {
-        return IsolationRule{
-            .m_max_name_length = 63u,
-            .m_kept_prefixes = {"m/", "mc/", "w/", "wc/"},
-        };
+        return IsolationOf(MaterialNaming());
+    }
+
+    DependencyIdentity WorldModelIdentity(const std::string_view modelName, const PublicWorldNames& publicNames)
+    {
+        return publicNames.Names(modelName) ? PublicRequired() : Isolated(ModelNaming());
+    }
+
+    DependencyIdentity WorldEffectIdentity(const std::string_view effectName, const PublicWorldNames& publicNames)
+    {
+        return publicNames.Names(effectName) ? PublicRequired() : PrivateGraph();
+    }
+
+    DependencyIdentity EntityWeaponIdentity(const std::string_view weaponName, const PublicWorldNames& publicNames)
+    {
+        return publicNames.Names(weaponName) ? PublicRequired() : PrivateGraph();
+    }
+
+    std::expected<std::string, std::string> PortNamedWithIdentity(ConversionContext& conversion,
+                                                                  const DependencyIdentity& identity,
+                                                                  const asset_type_t sourceType,
+                                                                  const asset_type_t destinationType,
+                                                                  const std::string& name,
+                                                                  GenericAssetRegistration& registration)
+    {
+        switch (identity.m_kind)
+        {
+        case IdentityKind::ISOLATED:
+            return conversion.PortIsolatedNamedDependency(sourceType, name, destinationType, IsolationOf(identity.m_naming), registration);
+        case IdentityKind::PRIVATE_GRAPH:
+            return conversion.PortPrivateNamedDependency(sourceType, name, destinationType, registration);
+        case IdentityKind::DEPENDENCY:
+            return conversion.PortNamedDependency(sourceType, name, destinationType, registration);
+        case IdentityKind::PUBLIC_REQUIRED:
+            return conversion.PortPublicNamedDependency(sourceType, name, destinationType, registration);
+        default:
+            return std::unexpected(std::format("a named reference has no conversion as {}", IdentityKindName(identity.m_kind)));
+        }
     }
 
     std::expected<IW4::XModel*, std::string>
@@ -141,9 +193,15 @@ namespace porting::iw3_iw4
         if (!model->name)
             return std::unexpected("its model has no name");
 
-        if (publicNames.Names(model->name))
-            return conversion.PortDependency<IW3::AssetXModel, IW4::AssetXModel>(model, registration);
-        return conversion.PortIsolatedDependency<IW3::AssetXModel, IW4::AssetXModel>(model, WorldModelIsolation(), registration);
+        const auto identity = WorldModelIdentity(model->name, publicNames);
+        if (identity.m_kind == IdentityKind::PUBLIC_REQUIRED)
+            return conversion.PortPublicDependency(IW3::ASSET_TYPE_XMODEL, model, IW4::ASSET_TYPE_XMODEL, registration)
+                .transform(
+                    [](XAssetInfoGeneric* asset)
+                    {
+                        return asset ? static_cast<IW4::XModel*>(asset->m_ptr) : nullptr;
+                    });
+        return conversion.PortIsolatedDependency<IW3::AssetXModel, IW4::AssetXModel>(model, IsolationOf(identity.m_naming), registration);
     }
 
     bool IsRewrittenEntityReference(const std::string_view classname, const std::string_view key)
@@ -162,9 +220,7 @@ namespace porting::iw3_iw4
                                                                 const PublicWorldNames& publicNames,
                                                                 GenericAssetRegistration& registration)
     {
-        if (publicNames.Names(modelName))
-            return conversion.PortNamedDependency<IW3::AssetXModel, IW4::AssetXModel>(modelName, registration);
-        return conversion.PortIsolatedNamedDependency<IW3::AssetXModel, IW4::AssetXModel>(modelName, WorldModelIsolation(), registration);
+        return PortNamedWithIdentity(conversion, WorldModelIdentity(modelName, publicNames), IW3::ASSET_TYPE_XMODEL, IW4::ASSET_TYPE_XMODEL, modelName, registration);
     }
 
     std::expected<std::string, std::string> PortEntityWeapon(ConversionContext& conversion,
@@ -172,9 +228,7 @@ namespace porting::iw3_iw4
                                                              const PublicWorldNames& publicNames,
                                                              GenericAssetRegistration& registration)
     {
-        if (publicNames.Names(weaponName))
-            return conversion.PortNamedDependency<IW3::AssetWeapon, IW4::AssetWeapon>(weaponName, registration);
-        return conversion.PortPrivateNamedDependency<IW3::AssetWeapon, IW4::AssetWeapon>(weaponName, registration);
+        return PortNamedWithIdentity(conversion, EntityWeaponIdentity(weaponName, publicNames), IW3::ASSET_TYPE_WEAPON, IW4::ASSET_TYPE_WEAPON, weaponName, registration);
     }
 
     std::expected<IW4::FxEffectDef*, std::string> PortWorldEffect(ConversionContext& conversion,
@@ -187,8 +241,13 @@ namespace porting::iw3_iw4
         if (!effect->name)
             return std::unexpected("its effect has no name");
 
-        if (publicNames.Names(effect->name))
-            return conversion.PortDependency<IW3::AssetFx, IW4::AssetFx>(effect, registration);
+        if (WorldEffectIdentity(effect->name, publicNames).m_kind == IdentityKind::PUBLIC_REQUIRED)
+            return conversion.PortPublicDependency(IW3::ASSET_TYPE_FX, effect, IW4::ASSET_TYPE_FX, registration)
+                .transform(
+                    [](XAssetInfoGeneric* asset)
+                    {
+                        return asset ? static_cast<IW4::FxEffectDef*>(asset->m_ptr) : nullptr;
+                    });
         return conversion.PortPrivateDependency<IW3::AssetFx, IW4::AssetFx>(effect, registration);
     }
 } // namespace porting::iw3_iw4

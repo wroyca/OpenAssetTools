@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Destructibles.h"
+#include "GlobalEffects.h"
 #include "EntityString.h"
 #include "ScriptReferences.h"
 
@@ -106,6 +107,16 @@ namespace porting::iw3_iw4
         unsigned m_destructible_entities = 0u;
         std::string m_destructible_unit;
         std::size_t m_destructible_init_offset = 0u;
+        bool m_iw3_global_effects = false;
+        GlobalEffectTable m_global_effects;
+        std::vector<std::string> m_global_effect_claims;
+        unsigned m_global_effect_structs = 0u;
+        std::string m_global_effects_unit;
+        std::size_t m_global_effects_init_offset = 0u;
+        bool m_iw3_oldschool_pickups = false;
+        unsigned m_oldschool_pickups = 0u;
+        std::string m_oldschool_unit;
+        std::size_t m_oldschool_offset = 0u;
         unsigned m_builtin_calls = 0u;
         unsigned m_supported_builtin_calls = 0u;
         unsigned m_shared_calls = 0u;

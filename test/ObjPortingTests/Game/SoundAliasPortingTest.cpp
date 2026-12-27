@@ -1,6 +1,7 @@
 #include "Asset/GeneratedResources.h"
 #include "Game/IW3/IW3.h"
 #include "Game/IW3IW4/SoundAliasTransfer.h"
+#include "Game/IW3IW4/SoundCompatibility.h"
 #include "Game/IW3IW4/SoundCurveTransfer.h"
 #include "Game/IW3IW4/SpeakerMapTransfer.h"
 #include "Game/IW3IW4/StreamedSoundTransfer.h"
@@ -21,6 +22,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <expected>
 #include <filesystem>
 #include <format>
 #include <fstream>
@@ -673,6 +675,129 @@ namespace
                 else
                     CHECK(PortError<IW4::snd_alias_list_t, IW4::AssetSound>(source, GameId::IW3, "test_pitch").contains("leaves the 0.5 to 2 IW4 clamps"));
             }
+        }
+    }
+
+    struct LowPitchCase
+    {
+        float m_minimum;
+        float m_maximum;
+        bool m_capability;
+        std::string m_entry_name;
+        std::string m_list_field_name = "test_rattle";
+    };
+
+    std::expected<std::unique_ptr<Zone>, std::string> PortLowPitch(const LowPitchCase& pitch)
+    {
+        SourceBuilder<IW3::snd_alias_list_t> source(GameId::IW3, "LowPitchIW3Source");
+        auto* curve = source.Curve("c",
+                                   {
+                                       {0.0f, 1.0f},
+                                       {1.0f, 0.0f}
+        });
+        auto* map = source.Map("", true, DEFAULT_ROUTING);
+        auto low = source.Entry(pitch.m_entry_name.c_str(), source.Sound("test/rattle.wav"), curve, map, Iw3Flags("auto", 0u));
+        low.pitchMin = pitch.m_minimum;
+        low.pitchMax = pitch.m_maximum;
+        source.List("test_rattle", {low})->aliasName = source.m_zone->Memory().Dup(pitch.m_list_field_name.c_str());
+        auto plain = source.Entry("test_plain", source.Sound("test/plain.wav"), curve, map, Iw3Flags("auto", 0u));
+        plain.pitchMin = 0.8f;
+        plain.pitchMax = 1.2f;
+        source.List("test_plain", {plain});
+
+        Destination destination(GameId::IW4, "LowPitchIW4");
+        auto stock = porting::DestinationStock({});
+        if (pitch.m_capability)
+            stock = stock.WithCapabilities({porting::RuntimeCapability::IW4X_IW3_SOUND_PITCH});
+        {
+            porting::AssetPorter porter(porting::SourceScope(*source.m_zone), destination.m_context, std::move(stock));
+            for (const auto* name : {"test_rattle", "test_plain"})
+            {
+                const auto ported = porter.Port<IW3::AssetSound>(name);
+                if (!ported)
+                {
+                    CHECK(!destination.m_zone->IsValid());
+                    std::ostringstream stream;
+                    CHECK(!ZoneWriting::WriteZone(stream, *destination.m_zone));
+                    return std::unexpected(ported.error());
+                }
+            }
+            porter.Complete();
+        }
+        source.m_zone.reset();
+        return WriteAndLoad(destination);
+    }
+
+    std::optional<std::string> RecordText(const Zone& zone, const std::string& alias)
+    {
+        const auto* record = zone.m_pools.GetAsset<IW4::AssetRawFile>(porting::iw3_iw4::SoundCompatibilityRecordName(alias));
+        if (!record)
+            return std::nullopt;
+        const auto& file = *record->Asset();
+        return std::string(file.data.buffer, static_cast<std::size_t>(file.len));
+    }
+
+    TEST_CASE("With IW4x, an IW3 alias below IW4's pitch clamp keeps its pitch and gets a record that lowers the clamp for it alone",
+              "[porting][iw3][iw4][sound][pitch]")
+    {
+        const auto loaded = PortLowPitch({0.2f, 0.6f, true, "test_rattle"});
+        if (!loaded)
+            FAIL(loaded.error());
+        const auto* rattle = (*loaded)->m_pools.GetAsset<IW4::AssetSound>("test_rattle");
+        REQUIRE(rattle);
+        CHECK(rattle->Asset()->head[0].pitchMin == 0.2f);
+        CHECK(rattle->Asset()->head[0].pitchMax == 0.6f);
+        CHECK(std::string(rattle->Asset()->head[0].aliasName) == "test_rattle");
+
+        const auto text = RecordText(**loaded, "test_rattle");
+        REQUIRE(text);
+        CHECK(*text == porting::iw3_iw4::WriteSoundCompatibility({.m_iw3_pitch = true}));
+        CHECK(*text == "iw4x sound compatibility 1\nplayback iw3_pitch\n");
+        const auto read = porting::iw3_iw4::ReadSoundCompatibility(*text);
+        REQUIRE(read);
+        CHECK(read->m_iw3_pitch);
+
+        CHECK((*loaded)->m_pools.GetAsset<IW4::AssetSound>("test_plain"));
+        CHECK(!RecordText(**loaded, "test_plain"));
+    }
+
+    TEST_CASE("An IW3 alias below IW4's pitch clamp whose entry matches the list's destination name in text only gets its record",
+              "[porting][iw3][iw4][sound][pitch]")
+    {
+        const auto loaded = PortLowPitch({0.2f, 0.6f, true, "test_rattle", "test_rattle_field"});
+        if (!loaded)
+            FAIL(loaded.error());
+        const auto* rattle = (*loaded)->m_pools.GetAsset<IW4::AssetSound>("test_rattle");
+        REQUIRE(rattle);
+        CHECK(std::string(rattle->Asset()->head[0].aliasName) == "test_rattle");
+        CHECK(RecordText(**loaded, "test_rattle"));
+    }
+
+    TEST_CASE("An IW3 alias outside what IW4x can play keeps its refusal", "[porting][iw3][iw4][sound][pitch]")
+    {
+        SECTION("original IW4")
+        {
+            const auto refused = PortLowPitch({0.2f, 0.6f, false, "test_rattle"});
+            REQUIRE(!refused);
+            CHECK(refused.error().contains("its pitch range 0.2 to 0.6 leaves the 0.5 to 2 IW4 clamps its playback rate to"));
+        }
+        SECTION("above the ratio IW4x creates its voices with")
+        {
+            const auto refused = PortLowPitch({0.2f, 2.5f, true, "test_rattle"});
+            REQUIRE(!refused);
+            CHECK(refused.error().contains("leaves the 0.5 to 2 IW4 clamps"));
+        }
+        SECTION("below the lowest ratio XAudio2 plays")
+        {
+            const auto refused = PortLowPitch({0.0005f, 0.6f, true, "test_rattle"});
+            REQUIRE(!refused);
+            CHECK(refused.error().contains("the lowest frequency ratio XAudio2 plays"));
+        }
+        SECTION("an entry named apart from its list")
+        {
+            const auto refused = PortLowPitch({0.2f, 0.6f, true, "test_rattle_entry"});
+            REQUIRE(!refused);
+            CHECK(refused.error().contains(R"(its entry 0 is named "test_rattle_entry")"));
         }
     }
 
@@ -1895,6 +2020,7 @@ namespace
                     if (asset->m_type == IW3::ASSET_TYPE_SOUND)
                     {
                         auto* list = static_cast<IW3::snd_alias_list_t*>(asset->m_ptr);
+                        list->aliasName = zone->Memory().Dup(name.c_str());
                         for (auto i = 0; i < list->count; i++)
                         {
                             auto& alias = list->head[i];
@@ -1913,7 +2039,10 @@ namespace
 
             const auto iwds = stock_test::LoadResources(std::filesystem::path(std::getenv("OAT_IW3_PATH")) / "main");
             PrefixedSoundSearchPath resources(*iwds, prefix);
-            porting::AssetPorter porter(porting::SourceScope(*source, Pointers(family), &resources), destination.m_context);
+            auto stock = porting::DestinationStock({});
+            if (std::getenv("OAT_INGAME_IW4X"))
+                stock = stock.WithCapabilities({porting::RuntimeCapability::IW4X_IW3_SOUND_PITCH});
+            porting::AssetPorter porter(porting::SourceScope(*source, Pointers(family), &resources), destination.m_context, std::move(stock));
             for (const auto& name : names)
             {
                 const auto ported = porter.Port<IW3::AssetSound>(name);

@@ -38,4 +38,32 @@ namespace porting::iw3_to_iw4
         registration.SetAsset(preset);
         return context.AddAsset(std::move(registration));
     }
+
+    std::vector<std::pair<asset_type_t, std::string>> PhysPresetConverterIW3ToIW4::ScopedNamedDependencies(const XAssetInfoGeneric& sourceAsset,
+                                                                                                         const IdentityQuery& query) const
+    {
+        std::vector<std::pair<asset_type_t, std::string>> dependencies;
+        const auto& preset = *static_cast<const IW3::PhysPreset*>(sourceAsset.m_ptr);
+        if (!preset.sndAliasPrefix)
+            return dependencies;
+        for (const auto& [name, destinationName] : iw3_iw4::PlannedPhysicsSoundsIW3ToIW4(query, preset.sndAliasPrefix))
+            dependencies.emplace_back(IW3::ASSET_TYPE_SOUND, name);
+        return dependencies;
+    }
+
+    std::vector<DependencyIdentity> PhysPresetConverterIW3ToIW4::IdentitiesOf(const XAssetInfoGeneric& sourceAsset,
+                                                                            const asset_type_t dependencyType,
+                                                                            const std::string& dependencyName,
+                                                                            const IdentityQuery& query) const
+    {
+        const auto& preset = *static_cast<const IW3::PhysPreset*>(sourceAsset.m_ptr);
+        if (dependencyType != IW3::ASSET_TYPE_SOUND || !preset.sndAliasPrefix)
+            return {Dependency()};
+        for (const auto& [name, destinationName] : iw3_iw4::PlannedPhysicsSoundsIW3ToIW4(query, preset.sndAliasPrefix))
+        {
+            if (XAssetInfoGeneric::NormalizeAssetName(name) == dependencyName)
+                return {Mapped(destinationName)};
+        }
+        return {Dependency()};
+    }
 } // namespace porting::iw3_to_iw4

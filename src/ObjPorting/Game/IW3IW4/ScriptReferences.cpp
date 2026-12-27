@@ -657,7 +657,7 @@ namespace porting::iw3_iw4
             replacements.emplace_back(offset, end - offset, reference);
         }
 
-        std::ranges::sort(replacements,
+        std::ranges::stable_sort(replacements,
                           [](const ScriptEdit& a, const ScriptEdit& b)
                           {
                               return a.m_offset < b.m_offset;

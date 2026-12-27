@@ -1,5 +1,6 @@
 #include "ScriptTranslation.h"
 
+#include "OldSchoolPickups.h"
 #include "ScriptApi.h"
 
 #include <algorithm>
@@ -758,6 +759,218 @@ namespace porting::iw3_iw4
             return std::nullopt;
         }
 
+        std::optional<std::pair<std::string, std::size_t>> AfterLoadMain(const ScriptTranslationPlan& plan)
+        {
+            std::optional<std::pair<std::string, std::size_t>> start;
+            auto calls = 0u;
+            for (const auto& unit : plan.m_units)
+            {
+                const auto& t = unit.m_analysis.m_tokens;
+                for (const auto& file : unit.m_analysis.m_files)
+                {
+                    if (file.m_include || file.m_developer || ScriptPathOf(file.m_path) != "maps/mp/_load.gsc" || file.m_function != "main")
+                        continue;
+                    calls++;
+                    const auto last = file.m_last_token;
+                    const auto statement = file.m_first_token == 0u || t[file.m_first_token - 1u].m_text == ";" || t[file.m_first_token - 1u].m_text == "{"
+                                           || t[file.m_first_token - 1u].m_text == "}";
+                    if (!statement || last + 5u >= t.size() || t[last + 3u].m_text != "(" || t[last + 4u].m_text != ")" || t[last + 5u].m_text != ";")
+                        continue;
+                    start.emplace(unit.m_path, t[last + 5u].m_offset + t[last + 5u].m_length);
+                }
+            }
+            if (calls != 1u)
+                return std::nullopt;
+            return start;
+        }
+
+        std::optional<std::pair<std::string, std::size_t>> BeforeLoadMain(const ScriptTranslationPlan& plan)
+        {
+            std::optional<std::pair<std::string, std::size_t>> start;
+            auto calls = 0u;
+            for (const auto& unit : plan.m_units)
+            {
+                const auto& t = unit.m_analysis.m_tokens;
+                for (const auto& file : unit.m_analysis.m_files)
+                {
+                    if (file.m_include || file.m_developer || ScriptPathOf(file.m_path) != "maps/mp/_load.gsc" || file.m_function != "main")
+                        continue;
+                    calls++;
+                    const auto last = file.m_last_token;
+                    const auto statement = file.m_first_token == 0u || t[file.m_first_token - 1u].m_text == ";" || t[file.m_first_token - 1u].m_text == "{"
+                                           || t[file.m_first_token - 1u].m_text == "}";
+                    if (!statement || last + 5u >= t.size() || t[last + 3u].m_text != "(" || t[last + 4u].m_text != ")" || t[last + 5u].m_text != ";")
+                        continue;
+                    start.emplace(unit.m_path, t[file.m_first_token].m_offset);
+                }
+            }
+            if (calls != 1u)
+                return std::nullopt;
+            return start;
+        }
+
+        void PlanGlobalEffects(
+            const std::vector<MapEntity>& entities, const std::string& path, ScriptCache& cache, ScriptCache& destination, ScriptTranslationPlan& plan)
+        {
+            std::vector<std::string> targetnames;
+            auto structs = 0u;
+            for (const auto& entity : entities)
+            {
+                const auto* classname = entity.Last("classname");
+                const auto* targetname = entity.Last("targetname");
+                if (!classname || *classname != SCRIPT_STRUCT_CLASSNAME || !targetname)
+                    continue;
+                if (std::ranges::find(targetnames, *targetname) == targetnames.end())
+                    targetnames.emplace_back(*targetname);
+            }
+            if (targetnames.empty())
+                return;
+
+            std::optional<GlobalEffectTable> source;
+            std::optional<std::string> sourceProblem;
+            if (const auto* script = cache.Get(std::string(IW3_GLOBAL_EFFECTS_SCRIPT)))
+            {
+                if (auto evaluated = EvaluateGlobalEffects(script->m_text))
+                    source = std::move(*evaluated);
+                else
+                    sourceProblem = std::format("its {} can't be evaluated: {}", IW3_GLOBAL_EFFECTS_SCRIPT, evaluated.error());
+            }
+            std::optional<GlobalEffectTable> native;
+            std::optional<std::string> nativeProblem;
+            if (const auto* script = destination.Get(std::string(IW4_GLOBAL_EFFECTS_SCRIPT)))
+            {
+                if (auto evaluated = EvaluateGlobalEffects(script->m_text))
+                    native = std::move(*evaluated);
+                else
+                    nativeProblem = std::format("IW4's {} can't be evaluated: {}", IW4_GLOBAL_EFFECTS_SCRIPT, evaluated.error());
+            }
+
+            const auto names = [](const std::optional<GlobalEffectTable>& table, const std::string& targetname)
+            {
+                return table && std::ranges::any_of(table->m_effects,
+                                                    [&targetname](const GlobalEffect& effect)
+                                                    {
+                                                        return effect.m_targetname == targetname;
+                                                    });
+            };
+            std::vector<std::string> claims;
+            for (const auto& targetname : targetnames)
+            {
+                if (names(source, targetname) || names(native, targetname))
+                    claims.emplace_back(targetname);
+            }
+            auto selected = source ? SelectGlobalEffects(*source, targetnames) : GlobalEffectTable{};
+            if (claims.empty() && !sourceProblem && !nativeProblem)
+                return;
+
+            for (const auto& entity : entities)
+            {
+                const auto* classname = entity.Last("classname");
+                const auto* targetname = entity.Last("targetname");
+                if (classname && *classname == SCRIPT_STRUCT_CLASSNAME && targetname && std::ranges::find(claims, *targetname) != claims.end())
+                    structs++;
+            }
+
+            const auto refuse = [&](const std::string& reason)
+            {
+                plan.m_issues.emplace_back(MakeIssue(ScriptIssueKind::LIFECYCLE_SERVICE,
+                                                     path,
+                                                     "main",
+                                                     0u,
+                                                     "global effects",
+                                                     false,
+                                                     std::format("{} of its script structs need IW3's global effects service, which IW3's _load starts: {}",
+                                                                 structs,
+                                                                 reason)));
+            };
+            if (sourceProblem)
+                return refuse(*sourceProblem);
+            if (nativeProblem)
+                return refuse(*nativeProblem);
+            if (!source && !selected.m_effects.empty())
+                return refuse(std::format("no source zone holds {}", IW3_GLOBAL_EFFECTS_SCRIPT));
+            if (!native)
+                return refuse(std::format("the destination holds no {}, whose table IW4's _load applies to the same structs", IW4_GLOBAL_EFFECTS_SCRIPT));
+            if (!selected.m_effects.empty())
+            {
+                const auto* runtime = cache.Get(std::string(IW3_GLOBAL_EFFECTS_SCRIPT));
+                if (auto checked = CheckIw3GlobalEffectsRuntime(runtime->m_text); !checked)
+                    return refuse(std::format("its {}: {}", IW3_GLOBAL_EFFECTS_SCRIPT, checked.error()));
+            }
+
+            for (const auto& unit : plan.m_units)
+            {
+                for (const auto& token : unit.m_analysis.m_tokens)
+                {
+                    if (token.m_kind != ScriptTokenKind::STRING)
+                        continue;
+                    const auto claimed = std::ranges::find_if(claims,
+                                                              [&token](const std::string& claim)
+                                                              {
+                                                                  return SameKey(token.m_text, claim);
+                                                              });
+                    if (claimed != claims.end())
+                    {
+                        return refuse(std::format("the script \"{}\" names \"{}\" on line {}, a targetname the service takes from IW4's _global_fx",
+                                                  unit.m_path,
+                                                  token.m_text,
+                                                  token.m_line));
+                    }
+                }
+            }
+
+            const auto start = BeforeLoadMain(plan);
+            if (!start)
+                return refuse("the service starts before maps/mp/_load.gsc::main, and its scripts don't call that once as a statement of its own");
+
+            plan.m_iw3_global_effects = true;
+            plan.m_global_effects = std::move(selected);
+            plan.m_global_effect_claims = std::move(claims);
+            plan.m_global_effect_structs = structs;
+            plan.m_global_effects_unit = start->first;
+            plan.m_global_effects_init_offset = start->second;
+        }
+
+        void PlanOldSchoolPickups(const std::vector<MapEntity>& entities, const std::string& path, ScriptCache& cache, ScriptTranslationPlan& plan)
+        {
+            auto count = 0u;
+            for (const auto& entity : entities)
+            {
+                const auto* targetname = entity.Last("targetname");
+                if (targetname && SameKey(*targetname, IW3_OLDSCHOOL_TARGETNAME))
+                    count++;
+            }
+            if (count == 0u)
+                return;
+
+            const auto refuse = [&](const std::string& reason)
+            {
+                plan.m_issues.emplace_back(
+                    MakeIssue(ScriptIssueKind::LIFECYCLE_SERVICE,
+                              path,
+                              "main",
+                              0u,
+                              "oldschool",
+                              false,
+                              std::format("{} of its entities are old-school pickups, which IW3's _oldschool deletes unless old-school mode is on: {}", count, reason)));
+            };
+
+            const auto* script = cache.Get(std::string(IW3_OLDSCHOOL_SCRIPT));
+            if (!script)
+                return refuse(std::format("no source zone holds {}", IW3_OLDSCHOOL_SCRIPT));
+            if (auto error = CheckIw3OldSchoolScript(script->m_text))
+                return refuse(std::format("its {}: {}", IW3_OLDSCHOOL_SCRIPT, *error));
+
+            const auto start = AfterLoadMain(plan);
+            if (!start)
+                return refuse("IW4x deletes them after maps/mp/_load.gsc::main, and its scripts don't call that once as a statement of its own");
+
+            plan.m_iw3_oldschool_pickups = true;
+            plan.m_oldschool_pickups = count;
+            plan.m_oldschool_unit = start->first;
+            plan.m_oldschool_offset = start->second;
+        }
+
         void PlanDestructibles(const std::vector<MapEntity>& entities, const std::string& path, ScriptCache& cache, ScriptTranslationPlan& plan)
         {
             std::set<std::string> types;
@@ -813,25 +1026,8 @@ namespace porting::iw3_iw4
             if (!evaluated)
                 return refuse(std::format("its {} can't be evaluated: {}", typesPath, evaluated.error()));
 
-            std::optional<std::pair<std::string, std::size_t>> start;
-            auto calls = 0u;
-            for (const auto& unit : plan.m_units)
-            {
-                const auto& t = unit.m_analysis.m_tokens;
-                for (const auto& file : unit.m_analysis.m_files)
-                {
-                    if (file.m_include || file.m_developer || ScriptPathOf(file.m_path) != "maps/mp/_load.gsc" || file.m_function != "main")
-                        continue;
-                    calls++;
-                    const auto last = file.m_last_token;
-                    const auto statement = file.m_first_token == 0u || t[file.m_first_token - 1u].m_text == ";" || t[file.m_first_token - 1u].m_text == "{"
-                                           || t[file.m_first_token - 1u].m_text == "}";
-                    if (!statement || last + 5u >= t.size() || t[last + 3u].m_text != "(" || t[last + 4u].m_text != ")" || t[last + 5u].m_text != ";")
-                        continue;
-                    start.emplace(unit.m_path, t[last + 5u].m_offset + t[last + 5u].m_length);
-                }
-            }
-            if (calls != 1u || !start)
+            const auto start = AfterLoadMain(plan);
+            if (!start)
                 return refuse("the service starts after maps/mp/_load.gsc::main, and its scripts don't call that once as a statement of its own");
 
             plan.m_iw3_destructibles = true;
@@ -1438,6 +1634,8 @@ namespace porting::iw3_iw4
         {
             LifecycleIssues(*input.m_entities, input.m_root_path, shared, plan.m_issues);
             PlanDestructibles(*input.m_entities, input.m_root_path, cache, plan);
+            PlanGlobalEffects(*input.m_entities, input.m_root_path, cache, destinationCache, plan);
+            PlanOldSchoolPickups(*input.m_entities, input.m_root_path, cache, plan);
         }
         else if (loads)
         {

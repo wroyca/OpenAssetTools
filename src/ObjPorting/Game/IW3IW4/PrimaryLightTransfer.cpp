@@ -1,5 +1,7 @@
 #include "PrimaryLightTransfer.h"
 
+#include "Naming.h"
+
 #include <cmath>
 #include <format>
 #include <iterator>
@@ -91,6 +93,6 @@ namespace porting::iw3_iw4
 
     IsolationRule LightDefIsolation()
     {
-        return IsolationRule{.m_max_name_length = std::numeric_limits<std::size_t>::max()};
+        return IsolationOf(LightDefNaming());
     }
 } // namespace porting::iw3_iw4

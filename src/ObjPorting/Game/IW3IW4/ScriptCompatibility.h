@@ -12,15 +12,19 @@ namespace porting::iw3_iw4
     constexpr std::string_view IW4X_SCRIPT_COMPATIBILITY_HEADER = "iw4x script compatibility 1";
     constexpr std::string_view IW4X_IW3_CHARACTER_SETS_TOKEN = "iw3_character_sets";
     constexpr std::string_view IW4X_IW3_DESTRUCTIBLES_TOKEN = "iw3_destructibles";
+    constexpr std::string_view IW4X_IW3_OLDSCHOOL_PICKUPS_TOKEN = "iw3_oldschool_pickups";
+    constexpr std::string_view IW4X_IW3_GLOBAL_EFFECTS_TOKEN = "iw3_global_effects";
 
     struct ScriptCompatibility
     {
         bool m_iw3_character_sets = false;
         bool m_iw3_destructibles = false;
+        bool m_iw3_oldschool_pickups = false;
+        bool m_iw3_global_effects = false;
 
         [[nodiscard]] bool Empty() const
         {
-            return !m_iw3_character_sets && !m_iw3_destructibles;
+            return !m_iw3_character_sets && !m_iw3_destructibles && !m_iw3_oldschool_pickups && !m_iw3_global_effects;
         }
 
         bool operator==(const ScriptCompatibility&) const = default;
@@ -38,6 +42,10 @@ namespace porting::iw3_iw4
             text += std::format("gameplay {}\n", IW4X_IW3_CHARACTER_SETS_TOKEN);
         if (compatibility.m_iw3_destructibles)
             text += std::format("gameplay {}\n", IW4X_IW3_DESTRUCTIBLES_TOKEN);
+        if (compatibility.m_iw3_oldschool_pickups)
+            text += std::format("gameplay {}\n", IW4X_IW3_OLDSCHOOL_PICKUPS_TOKEN);
+        if (compatibility.m_iw3_global_effects)
+            text += std::format("gameplay {}\n", IW4X_IW3_GLOBAL_EFFECTS_TOKEN);
         return text;
     }
 
@@ -67,6 +75,16 @@ namespace porting::iw3_iw4
             if (lines[index] == std::format("gameplay {}", IW4X_IW3_DESTRUCTIBLES_TOKEN) && !compatibility.m_iw3_destructibles)
             {
                 compatibility.m_iw3_destructibles = true;
+                continue;
+            }
+            if (lines[index] == std::format("gameplay {}", IW4X_IW3_OLDSCHOOL_PICKUPS_TOKEN) && !compatibility.m_iw3_oldschool_pickups)
+            {
+                compatibility.m_iw3_oldschool_pickups = true;
+                continue;
+            }
+            if (lines[index] == std::format("gameplay {}", IW4X_IW3_GLOBAL_EFFECTS_TOKEN) && !compatibility.m_iw3_global_effects)
+            {
+                compatibility.m_iw3_global_effects = true;
                 continue;
             }
             return std::unexpected(std::format("line {} (\"{}\") is not a capability this record format defines", index + 1, lines[index]));

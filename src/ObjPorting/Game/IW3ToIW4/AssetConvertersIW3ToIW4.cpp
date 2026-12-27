@@ -13,6 +13,7 @@
 #include "Sound/LoadedSoundConverterIW3ToIW4.h"
 #include "Sound/SoundAliasConverterIW3ToIW4.h"
 #include "Sound/SoundCurveConverterIW3ToIW4.h"
+#include "Vehicle/VehicleDefConverterIW3ToIW4.h"
 #include "Weapon/WeaponConverterIW3ToIW4.h"
 #include "World/ComWorldConverterIW3ToIW4.h"
 #include "World/GameWorldMpConverterIW3ToIW4.h"
@@ -101,5 +102,14 @@ namespace porting::iw3_to_iw4
         default:
             return nullptr;
         }
+    }
+
+    const IAssetConverter* FindAssetConverter(const XAssetInfoGeneric& sourceAsset)
+    {
+        static const VehicleDefConverterIW3ToIW4 vehicleDefConverter;
+
+        if (IsVehicleFile(sourceAsset))
+            return &vehicleDefConverter;
+        return FindAssetConverter(sourceAsset.m_type);
     }
 } // namespace porting::iw3_to_iw4

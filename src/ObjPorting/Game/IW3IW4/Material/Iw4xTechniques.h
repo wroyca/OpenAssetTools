@@ -28,7 +28,11 @@ namespace porting::iw3_iw4
                                                           RuntimeCapability::IW4X_IW3_REFLECTION_PROBES,
                                                           RuntimeCapability::IW4X_MIXED_LIT_SORT,
                                                           RuntimeCapability::IW4X_IW3_CHARACTER_SETS,
-                                                          RuntimeCapability::IW4X_IW3_DESTRUCTIBLES};
+                                                          RuntimeCapability::IW4X_IW3_DESTRUCTIBLES,
+                                                          RuntimeCapability::IW4X_IW3_SOUND_PITCH,
+                                                          RuntimeCapability::IW4X_IW3_OLDSCHOOL_PICKUPS,
+                                                          RuntimeCapability::IW4X_IW3_TURRET_USE,
+                                                          RuntimeCapability::IW4X_IW3_GLOBAL_EFFECTS};
 
     inline std::vector<RuntimeCapability> Iw4xRuntimeCapabilities()
     {

@@ -34,4 +34,14 @@ namespace porting::iw3_to_iw4
         registration.SetAsset(*table);
         return conversion.GetCreationContext().AddAsset(std::move(registration));
     }
+
+    std::vector<DependencyIdentity> FxImpactTableConverterIW3ToIW4::IdentitiesOf([[maybe_unused]] const XAssetInfoGeneric& sourceAsset,
+                                                        const asset_type_t dependencyType,
+                                                        [[maybe_unused]] const std::string& dependencyName,
+                                                        [[maybe_unused]] const IdentityQuery& query) const
+    {
+        if (dependencyType == IW3::ASSET_TYPE_FX)
+            return {PrivateGraph()};
+        return {Dependency()};
+    }
 } // namespace porting::iw3_to_iw4

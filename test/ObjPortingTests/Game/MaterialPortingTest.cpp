@@ -439,4 +439,57 @@ namespace
         REQUIRE(!otherPorter.Port<IW3::AssetMaterial>("hud_b"));
         CHECK(destination.m_zone->InvalidationReason() == R"(Zone "StockScopeIW4" is already ported from another source scope)");
     }
+
+    TEST_CASE("An IW3 material ports to IW4 under the name it is asked for when the destination loads its own name", "[porting][iw3][iw4][material]")
+    {
+        auto stock = CreateSourceZone(GameId::IW4, "MaterialRenameStock");
+        auto* stockTechset = AddIW4Techset2d(*stock);
+        auto* stockImage = AddIW4Image(*stock, "faction_icon_stock", EmbeddedSpec(3));
+        AddIW4Material2d(*stock, "faction_icon", stockImage, stockTechset);
+        AddIW4Material2d(*stock, "faction_icon_taken", stockImage, stockTechset);
+
+        Destination destination(GameId::IW4, "MaterialRenameIW4");
+        {
+            auto source = CreateSourceZone(GameId::IW3, "MaterialRenameSource");
+            auto* techset = AddIW3Techset2d(*source);
+            auto* image = AddIW3Image(*source, "faction_icon_silver", EmbeddedSpec(3));
+            AddIW3Material2d(*source, "faction_icon", image, techset);
+
+            porting::AssetPorter porter(porting::SourceScope(*source), destination.m_context, porting::DestinationStock({stock.get()}));
+            const auto renamed = porter.PortAs<IW3::AssetMaterial>("faction_icon", "faction_icon_silver");
+            if (!renamed)
+                FAIL(renamed.error());
+            CHECK((*renamed)->m_name == "faction_icon_silver");
+            const auto again = porter.PortAs<IW3::AssetMaterial>("faction_icon", "faction_icon_silver");
+            REQUIRE(again);
+            CHECK(*again == *renamed);
+            porter.Complete();
+        }
+
+        const auto loadedZone = WriteAndLoad(destination);
+        const auto* material = loadedZone->m_pools.GetAsset<IW4::AssetMaterial>("faction_icon_silver");
+        const auto* image = loadedZone->m_pools.GetAsset<IW4::AssetImage>("faction_icon_silver");
+        REQUIRE(material);
+        REQUIRE(image);
+        CHECK(std::string(material->Asset()->info.name) == "faction_icon_silver");
+        CheckColorMap(*material->Asset(), image->Asset(), 2);
+        CHECK(!loadedZone->m_pools.GetAsset<IW4::AssetMaterial>("faction_icon"));
+
+        const auto refused = [&stock](const std::string& destinationName, const std::string& expected)
+        {
+            Destination refusedDestination(GameId::IW4, "MaterialRenameRefusedIW4");
+            auto source = CreateSourceZone(GameId::IW3, "MaterialRenameRefusedSource");
+            auto* techset = AddIW3Techset2d(*source);
+            AddIW3Material2d(*source, "faction_icon", AddIW3Image(*source, "faction_icon_silver", EmbeddedSpec(3)), techset);
+            porting::AssetPorter porter(porting::SourceScope(*source), refusedDestination.m_context, porting::DestinationStock({stock.get()}));
+            const auto result = porter.PortAs<IW3::AssetMaterial>("faction_icon", destinationName);
+            REQUIRE(!result);
+            INFO(result.error());
+            CHECK(result.error().contains(expected));
+            CHECK(!refusedDestination.m_zone->IsValid());
+        };
+        refused("faction_icon", R"(it would replace IW4 material "faction_icon" of zone "MaterialRenameStock")");
+        refused("faction_icon_taken", R"(it would replace IW4 material "faction_icon_taken" of zone "MaterialRenameStock")");
+        refused("", "as an empty name");
+    }
 } // namespace

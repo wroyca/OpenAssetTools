@@ -149,6 +149,11 @@ namespace porting::iw3_iw4
         return destinationGame == GameId::IW3 && (name == "$pixelcostcolorcode" || name == "$outdoor");
     }
 
+    DependencyIdentity TextureImageIdentity(const std::string_view name, const GameId destinationGame)
+    {
+        return IsBuiltinImage(name, destinationGame) ? Stock() : Isolated(ImageNaming());
+    }
+
     int Iw3Semantic(const int iw4Semantic)
     {
         return iw4Semantic == SEMANTIC_DETAIL_MAP ? SEMANTIC_COLOR_MAP : iw4Semantic;
@@ -409,6 +414,27 @@ namespace porting::iw3_iw4
             return std::format("its IWI has {} while the image's load definition has {}", hasMipMaps ? "no mips" : "mips", hasMipMaps ? "mips" : "none");
 
         return std::nullopt;
+    }
+
+    std::expected<int, std::string>
+        RuntimeExternalFormat(const ConversionContext& conversion, const std::string& sourceName, const int sourceVersion, const int loadDefFormat)
+    {
+        const auto sourcePath = IwiFileName(sourceName);
+        auto sourceData = conversion.ReadSourceResource(sourcePath);
+        if (!sourceData)
+            return std::unexpected(std::format("its pixels could not be read: {}", sourceData.error()));
+        const auto iwi = ReadIwi(*sourceData, sourceVersion);
+        if (!iwi)
+            return std::unexpected(std::format(R"(its pixels in "{}" can't be ported: {})", sourcePath, iwi.error()));
+
+        const auto runtime = D3DFormatForIwiFormat(iwi->m_format);
+        const auto blockPair = [](const int a, const int b)
+        {
+            return (a == oat::D3DFMT_DXT3 && b == oat::D3DFMT_DXT5) || (a == oat::D3DFMT_DXT5 && b == oat::D3DFMT_DXT3);
+        };
+        if (blockPair(runtime, loadDefFormat))
+            return runtime;
+        return loadDefFormat;
     }
 
     std::expected<size_t, std::string> PortExternalImage(const ConversionContext& conversion,

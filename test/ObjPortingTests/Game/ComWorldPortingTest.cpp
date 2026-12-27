@@ -3,6 +3,7 @@
 #include "Game/IW4/IW4.h"
 #include "ImageTestUtils.h"
 #include "Porting/AssetPorter.h"
+#include "Porting/ConversionPlan.h"
 #include "PortingTestUtils.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -233,6 +234,64 @@ namespace
         std::memset(&empty, 0, sizeof(empty));
         empty.firstFreePiece = 0xFFFFu;
         CHECK(std::memcmp(&fxWorld->Asset()->glassSys, &empty, sizeof(empty)) == 0);
+    }
+
+    TEST_CASE("The conversion plan and the primary lights agree on the private name of a light definition", "[porting][iw3][iw4][comworld][plan]")
+    {
+        auto source = CreateSourceZone(GameId::IW3, "LightsPlanIW3");
+        AddLightDefs(*source);
+        AddComWorld(*source, FixtureLights());
+        const auto stock = CreateStock();
+        const porting::SourceScope scope(*source);
+        const porting::DestinationStock destinationStock({stock.get()});
+
+        const auto plan = porting::ConversionPlan::Build(scope,
+                                                         destinationStock,
+                                                         {
+                                                             {IW3::ASSET_TYPE_COMWORLD, FIXTURE_BSP, porting::PlanIdentity::MAP_OWNED}
+        },
+                                                         porting::PlanPolicy{.m_destination_game = GameId::IW4});
+        REQUIRE(plan.Failures().empty());
+        const auto* linear = source->m_pools.GetAsset(IW3::ASSET_TYPE_LIGHT_DEF, "light_point_linear");
+        const auto* spot = source->m_pools.GetAsset(IW3::ASSET_TYPE_LIGHT_DEF, "light_spot_def");
+        REQUIRE(linear);
+        REQUIRE(spot);
+        const auto* plannedLinear = plan.Find(*linear);
+        const auto* plannedSpot = plan.Find(*spot);
+        REQUIRE(plannedLinear);
+        REQUIRE(plannedSpot);
+        CHECK(plannedLinear->m_reached_by == porting::DependencyKind::NAMED);
+        CHECK(plannedLinear->m_identity == porting::PlanIdentity::CONTROLLED);
+        CHECK(plannedLinear->m_destination_name.starts_with("porting_iw3_"));
+        CHECK(plannedSpot->m_identity == porting::PlanIdentity::PUBLIC);
+        CHECK(plannedSpot->m_destination_name == "light_spot_def");
+
+        SECTION("the planned name is the name the lights carry")
+        {
+            Destination destination(GameId::IW4, "LightsPlanIW4");
+            porting::AssetPorter porter(scope, destination.m_context, destinationStock);
+            porter.ExpectDestinationNames(*linear, {plannedLinear->m_destination_name});
+            const auto comWorld = porter.Port<IW3::AssetComWorld>(FIXTURE_BSP);
+            if (!comWorld)
+                FAIL(comWorld.error());
+            const auto& world = *static_cast<IW4::ComWorld*>((*comWorld)->m_ptr);
+            CHECK(std::string(world.primaryLights[3].defName) == plannedLinear->m_destination_name);
+            CHECK(std::string(world.primaryLights[2].defName) == plannedSpot->m_destination_name);
+            CHECK(destination.m_zone->m_pools.GetAsset<IW4::AssetLightDef>(plannedLinear->m_destination_name));
+            CHECK(!destination.m_zone->m_pools.GetAsset<IW4::AssetLightDef>("light_point_linear"));
+        }
+
+        SECTION("a port under another name is refused before it registers")
+        {
+            Destination destination(GameId::IW4, "LightsPlanMismatchIW4");
+            porting::AssetPorter porter(scope, destination.m_context, destinationStock);
+            porter.ExpectDestinationNames(*linear, {"porting_iw3_planned_elsewhere"});
+            const auto comWorld = porter.Port<IW3::AssetComWorld>(FIXTURE_BSP);
+            REQUIRE(!comWorld);
+            CHECK(comWorld.error().contains("the conversion plan gives it the destination names"));
+            CHECK(!destination.m_zone->m_pools.GetAsset<IW4::AssetLightDef>(plannedLinear->m_destination_name));
+            CHECK(!destination.m_zone->m_pools.GetAsset<IW4::AssetComWorld>(FIXTURE_BSP));
+        }
     }
 
     TEST_CASE("IW3 primary lights without light definitions port to IW4", "[porting][iw3][iw4][comworld]")

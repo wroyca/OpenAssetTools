@@ -2,9 +2,13 @@
 #include "ClipMapTestUtils.h"
 #include "FxTestUtils.h"
 #include "Game/IW3/IW3.h"
+#include "Game/IW3IW4/AmmoPools.h"
 #include "Game/IW3IW4/ClipMapTransfer.h"
 #include "Game/IW3IW4/EntityString.h"
+#include "Game/IW3IW4/Material/Iw4xTechniques.h"
 #include "Game/IW3IW4/ScriptReferences.h"
+#include "Game/IW3IW4/WeaponCompatibility.h"
+#include "Game/IW3IW4/WeaponTransfer.h"
 #include "Game/IW3IW4/WorldBrushPlan.h"
 #include "Game/IW4/IW4.h"
 #include "ImageTestUtils.h"
@@ -2050,9 +2054,9 @@ watch( door )
         {
             expectRefusal(MapEntsRefusal(ReplaceText(base, "\"mp_dm_spawn\"", "\"dyn_model\"")), R"(starts with "dyn_")");
         }
-        SECTION("a turret")
+        SECTION("a turret without weaponinfo")
         {
-            expectRefusal(MapEntsRefusal(ReplaceText(base, "\"mp_dm_spawn\"", "\"misc_turret\"")), "class misc_turret is refused");
+            expectRefusal(MapEntsRefusal(ReplaceText(base, "\"mp_dm_spawn\"", "\"misc_turret\"")), "it has no weaponinfo");
         }
         SECTION("an unterminated quote")
         {
@@ -2190,5 +2194,372 @@ watch( door )
         CHECK(entities[6].Count("script_noteworthy") == 2u);
         CHECK(*entities[6].First("script_noteworthy") == "crate");
         CHECK(*entities[6].Last("script_noteworthy") == "crate_again");
+    }
+
+    constexpr auto TURRET_WEAPON = "fixture_turret_mp";
+    constexpr auto TURRET_ENTITY = R"({
+"classname" "misc_turret"
+"weaponinfo" "fixture_turret_mp"
+"model" "fixture_crate"
+"origin" "64 0 32"
+"angles" "0 90 0"
+"spawnflags" "1"
+"export" "3"
+"rightarc" "20"
+"toparc" "10"
+}
+)";
+
+    IW3::WeaponDef* AddTurretWeapon(Zone& zone, const std::string& name, const IW3::weapClass_t weaponClass = static_cast<IW3::weapClass_t>(7))
+    {
+        auto& memory = zone.Memory();
+        auto* weapon = memory.Alloc<IW3::WeaponDef>();
+        weapon->szInternalName = memory.Dup(name.c_str());
+        weapon->szDisplayName = "";
+        weapon->weapType = static_cast<IW3::weapType_t>(0);
+        weapon->weapClass = weaponClass;
+        weapon->szAmmoName = "";
+        weapon->szClipName = "";
+        weapon->szSharedAmmoCapName = "";
+        weapon->damage = 130;
+        weapon->minDamage = 130;
+        weapon->iFireTime = 50;
+        weapon->leftArc = 45.0f;
+        weapon->rightArc = 45.0f;
+        weapon->topArc = 15.0f;
+        weapon->bottomArc = 15.0f;
+        weapon->playerSpread = 0.5f;
+        weapon->pitchConvergenceTime = 0.3f;
+        weapon->yawConvergenceTime = 1.5f;
+        weapon->maxRange = 0.0f;
+        weapon->fAnimHorRotateInc = 15.0f;
+        weapon->fOOPosAnimLength[0] = porting::iw3_iw4::OO_POS_ANIM_LENGTH_IN_FALLBACK;
+        weapon->fOOPosAnimLength[1] = porting::iw3_iw4::OO_POS_ANIM_LENGTH_OUT_FALLBACK;
+        weapon->fMaxDamageRange = porting::iw3_iw4::MAX_DAMAGE_RANGE_DEFAULT;
+        weapon->fMinDamageRange = porting::iw3_iw4::MIN_DAMAGE_RANGE_DEFAULT;
+        zone.m_pools.AddAsset(IW3::ASSET_TYPE_WEAPON, name, weapon, {}, {}, {});
+        return weapon;
+    }
+
+    struct TurretSource
+    {
+        std::string m_entities = std::string(FIXTURE_ENTITIES) + TURRET_ENTITY;
+        std::function<void(Zone&)> m_change;
+    };
+
+    std::unique_ptr<Zone> CreateTurretSource(const std::string& zoneName, const TurretSource& turret)
+    {
+        auto source = CreateSourceZone(GameId::IW3, zoneName);
+        AddFixture(*source,
+                   [&turret](IW3::clipMap_t& cm, Zone& zone)
+                   {
+                       AddTriggerWorld(cm, zone, turret.m_entities);
+                       AddTurretWeapon(zone, TURRET_WEAPON);
+                       AddIW3Material2d(zone, porting::iw3_iw4::IW3_TRACER_MATERIAL, AddIW3Image(zone, "fixture_tracer_col", ImageSpec{}), AddIW3Techset2d(zone));
+                       if (turret.m_change)
+                           turret.m_change(zone);
+                   });
+        return source;
+    }
+
+    std::unique_ptr<Zone> CreateTurretStock(const bool shadowing)
+    {
+        auto stock = CreateIW4Stock();
+        if (shadowing)
+        {
+            auto& memory = stock->Memory();
+            auto* weapon = memory.Alloc<IW4::WeaponCompleteDef>();
+            weapon->szInternalName = TURRET_WEAPON;
+            weapon->weapDef = memory.Alloc<IW4::WeaponDef>();
+            weapon->weapDef->weapClass = static_cast<IW4::weapClass_t>(1);
+            stock->m_pools.AddAsset(IW4::ASSET_TYPE_WEAPON, TURRET_WEAPON, weapon, {}, {}, {});
+        }
+        return stock;
+    }
+
+    std::expected<XAssetInfoGeneric*, std::string>
+        PortTurretWorld(Zone& source, Destination& destination, const Zone& stock, const bool entitiesFirst, const bool turretUse = true)
+    {
+        auto capabilities = porting::iw3_iw4::Iw4xRuntimeCapabilities();
+        if (!turretUse)
+            std::erase(capabilities, porting::RuntimeCapability::IW4X_IW3_TURRET_USE);
+        const auto destinationStock = porting::DestinationStock({&stock}).WithCapabilities(std::move(capabilities));
+        porting::AssetPorter porter(porting::SourceScope(source), destination.m_context, destinationStock);
+        if (entitiesFirst)
+        {
+            if (auto entities = porter.Port<IW3::AssetMapEnts>(FIXTURE_BSP); !entities)
+                return std::unexpected(entities.error());
+        }
+        auto result = porter.Port<IW3::AssetClipMapPvs>(FIXTURE_BSP);
+        if (result)
+            porter.Complete();
+        return result;
+    }
+
+    std::vector<porting::iw3_iw4::MapEntity> Turrets(const std::vector<porting::iw3_iw4::MapEntity>& entities)
+    {
+        std::vector<porting::iw3_iw4::MapEntity> turrets;
+        for (const auto& entity : entities)
+        {
+            if (entity.Classname() == "misc_turret" || entity.Classname() == "misc_mg42")
+                turrets.emplace_back(entity);
+        }
+        return turrets;
+    }
+
+    void CheckTurretWeapon(const Zone& loaded, const std::string& name)
+    {
+        INFO(name);
+        const auto* asset = loaded.m_pools.GetAsset<IW4::AssetWeapon>(name);
+        REQUIRE(asset);
+        const auto& def = *asset->Asset()->weapDef;
+        CHECK(def.weapClass == static_cast<IW4::weapClass_t>(8));
+        CHECK(std::string_view(def.szAmmoName ? def.szAmmoName : "").empty());
+        CHECK(std::string_view(def.szClipName ? def.szClipName : "").empty());
+        CHECK(std::string_view(def.szSharedAmmoCapName ? def.szSharedAmmoCapName : "").empty());
+        CHECK(!def.sharedAmmo);
+        CHECK(def.leftArc == 45.0f);
+        CHECK(def.rightArc == 45.0f);
+        CHECK(def.topArc == 15.0f);
+        CHECK(def.bottomArc == 15.0f);
+        CHECK(def.playerSpread == 0.5f);
+        CHECK(def.pitchConvergenceTime == 0.3f);
+        CHECK(def.yawConvergenceTime == 1.5f);
+        CHECK(def.maxRange == 0.0f);
+        CHECK(def.fAnimHorRotateInc == 15.0f);
+        CHECK(asset->Asset()->iFireTime == 50);
+        CHECK(def.turretOverheatUpRate == 0.0f);
+        CHECK(def.turretOverheatDownRate == 0.0f);
+        CHECK(!def.turretBarrelSpinEnabled);
+
+        const auto* record = loaded.m_pools.GetAsset<IW4::AssetRawFile>(porting::iw3_iw4::WeaponCompatibilityRecordName(name));
+        REQUIRE(record);
+        const auto& file = *record->Asset();
+        const auto compatibility = porting::iw3_iw4::ReadWeaponCompatibility(std::string_view(file.data.buffer, static_cast<std::size_t>(file.len)));
+        REQUIRE(compatibility);
+        CHECK(compatibility->m_iw3_turret_use);
+        CHECK(compatibility->m_iw3_tracer);
+    }
+
+    TEST_CASE("An IW3 turret converts with its weapon under a private identity, keeps its keys and its correspondence after the source zones are gone",
+              "[porting][iw3][iw4][clipmap][mapents][turret]")
+    {
+        const auto entitiesFirst = GENERATE(false, true);
+        CAPTURE(entitiesFirst);
+        const auto stock = CreateTurretStock(true);
+        Destination destination(GameId::IW4, entitiesFirst ? "TurretFirstIW4" : "TurretIW4");
+        {
+            auto source = CreateTurretSource("TurretIW3", {});
+            const auto result = PortTurretWorld(*source, destination, *stock, entitiesFirst);
+            if (!result)
+                FAIL(result.error());
+        }
+
+        const auto loaded = WriteAndLoad(destination);
+        const auto* entsAsset = loaded->m_pools.GetAsset<IW4::AssetMapEnts>(FIXTURE_BSP);
+        REQUIRE(entsAsset);
+        const auto entities = ConvertedEntities(*entsAsset->Asset());
+        const auto expected = porting::iw3_iw4::ParseEntityString(std::string(FIXTURE_ENTITIES) + TURRET_ENTITY);
+        REQUIRE(expected);
+        REQUIRE(entities.size() == expected->size() + 2u);
+        const auto& turret = entities[expected->size() - 1u];
+        REQUIRE(turret.Classname() == "misc_turret");
+
+        const auto weapon = *turret.First("weaponinfo");
+        CHECK(weapon.starts_with("porting_iw3_"));
+        CHECK(weapon.ends_with("_mp"));
+        CHECK(weapon.size() == 47u);
+        auto properties = Properties(expected->back());
+        for (auto& [key, value] : properties)
+        {
+            if (key == "weaponinfo")
+                value = weapon;
+        }
+        CHECK(Properties(turret) == properties);
+        for (const auto* key : {"maxrange", "convergencetime", "yawconvergencetime", "pitchconvergencetime"})
+            CHECK(turret.Count(key) == 0u);
+        CheckTurretWeapon(*loaded, weapon);
+        CHECK(!loaded->m_pools.GetAsset<IW4::AssetWeapon>(TURRET_WEAPON));
+        CHECK(stock->m_pools.GetAsset<IW4::AssetWeapon>(TURRET_WEAPON)->Asset()->weapDef->weapClass == static_cast<IW4::weapClass_t>(1));
+    }
+
+    TEST_CASE("IW3 turrets that omit their arcs, or share one weapon, keep a single converted weapon", "[porting][iw3][iw4][clipmap][mapents][turret]")
+    {
+        const auto stock = CreateTurretStock(false);
+        Destination destination(GameId::IW4, "TurretSharedIW4");
+        {
+            TurretSource turret;
+            turret.m_entities = std::string(FIXTURE_ENTITIES) + R"({
+"classname" "misc_turret"
+"weaponinfo" "fixture_turret_mp"
+"model" "fixture_crate"
+"origin" "64 0 32"
+}
+{
+"classname" "misc_mg42"
+"weaponinfo" "fixture_turret_mp"
+"model" "fixture_crate"
+"origin" "-64 0 32"
+"leftarc" "30"
+"bottomarc" "5"
+"damage" "40"
+"playerSpread" "2"
+}
+)";
+            auto source = CreateTurretSource("TurretSharedIW3", turret);
+            const auto result = PortTurretWorld(*source, destination, *stock, false);
+            if (!result)
+                FAIL(result.error());
+        }
+
+        const auto loaded = WriteAndLoad(destination);
+        const auto turrets = Turrets(ConvertedEntities(*loaded->m_pools.GetAsset<IW4::AssetMapEnts>(FIXTURE_BSP)->Asset()));
+        REQUIRE(turrets.size() == 2u);
+        CHECK(*turrets[0].First("weaponinfo") == *turrets[1].First("weaponinfo"));
+        CHECK(turrets[0].m_properties.size() == 4u);
+        CHECK(turrets[0].Count("leftarc") == 0u);
+        CHECK(*turrets[1].First("leftarc") == "30");
+        CHECK(*turrets[1].First("bottomarc") == "5");
+        CHECK(*turrets[1].First("damage") == "40");
+        CHECK(*turrets[1].First("playerSpread") == "2");
+        CheckTurretWeapon(*loaded, *turrets[0].First("weaponinfo"));
+        auto weapons = 0u;
+        for ([[maybe_unused]] const auto* weapon : loaded->m_pools.PoolAssets<IW4::AssetWeapon>())
+            weapons++;
+        CHECK(weapons == 1u);
+    }
+
+    void AddTurretScript(Zone& zone)
+    {
+        constexpr std::string_view text = "main()\n{\n\tprecacheturret( \"fixture_turret_mp\" );\n}\n";
+        auto& memory = zone.Memory();
+        auto* file = memory.Alloc<IW3::RawFile>();
+        file->name = "maps/mp/fixture_turret_names.gsc";
+        file->len = static_cast<int>(text.size());
+        file->buffer = memory.Dup(std::string(text).c_str());
+        zone.m_pools.AddAsset(IW3::ASSET_TYPE_RAWFILE, file->name, file, {}, {}, {});
+    }
+
+    TEST_CASE("An IW3 turret weapon a map script names keeps its public name", "[porting][iw3][iw4][clipmap][mapents][turret][namespace]")
+    {
+        const auto stock = CreateTurretStock(false);
+        Destination destination(GameId::IW4, "TurretPublicIW4");
+        {
+            TurretSource turret;
+            turret.m_change = AddTurretScript;
+            auto source = CreateTurretSource("TurretPublicIW3", turret);
+            const auto result = PortTurretWorld(*source, destination, *stock, false);
+            if (!result)
+                FAIL(result.error());
+        }
+
+        const auto loaded = WriteAndLoad(destination);
+        const auto turrets = Turrets(ConvertedEntities(*loaded->m_pools.GetAsset<IW4::AssetMapEnts>(FIXTURE_BSP)->Asset()));
+        REQUIRE(turrets.size() == 1u);
+        CHECK(*turrets[0].First("weaponinfo") == TURRET_WEAPON);
+        CheckTurretWeapon(*loaded, TURRET_WEAPON);
+    }
+
+    std::string TurretRefusal(const TurretSource& turret, const bool turretUse = true, const bool shadowing = false)
+    {
+        const auto stock = CreateTurretStock(shadowing);
+        Destination destination(GameId::IW4, "TurretRefusedIW4");
+        auto source = CreateTurretSource("TurretRefusedIW3", turret);
+        const auto result = PortTurretWorld(*source, destination, *stock, false, turretUse);
+        REQUIRE(!result);
+        CHECK(!destination.m_zone->IsValid());
+        CHECK(!destination.m_zone->m_pools.GetAsset<IW4::AssetMapEnts>(FIXTURE_BSP));
+        return result.error();
+    }
+
+    TEST_CASE("IW3 turrets IW4 cannot represent are refused and invalidate the zone", "[porting][iw3][iw4][clipmap][mapents][turret]")
+    {
+        const auto withTurret = [](const std::string& from, const std::string& to)
+        {
+            TurretSource turret;
+            turret.m_entities = std::string(FIXTURE_ENTITIES) + ReplaceText(TURRET_ENTITY, from, to);
+            return turret;
+        };
+        const auto expectRefusal = [](const std::string& error, const std::string& part)
+        {
+            INFO(error);
+            CHECK(error.contains(part));
+        };
+
+        for (const auto* key : {"maxrange", "convergencetime", "yawconvergencetime", "pitchconvergencetime"})
+        {
+            CAPTURE(key);
+            expectRefusal(TurretRefusal(withTurret("\"toparc\" \"10\"", std::format("\"{}\" \"5\"", key))),
+                          std::format(R"(it has the key "{}", which IW4's turret spawn reads)", key));
+        }
+        expectRefusal(TurretRefusal(withTurret("\"weaponinfo\" \"fixture_turret_mp\"\n", "")), "it has no weaponinfo");
+        expectRefusal(TurretRefusal(withTurret("\"fixture_turret_mp\"", "\"fixture_missing_mp\"")), R"(its turret weapon "fixture_missing_mp" could not be ported)");
+        expectRefusal(TurretRefusal(withTurret("\"fixture_crate\"", "\"fixture_missing\"")), R"(its model "fixture_missing" could not be ported)");
+
+        {
+            TurretSource turret;
+            turret.m_change = [](Zone& zone)
+            {
+                zone.m_pools.GetAsset<IW3::AssetWeapon>(TURRET_WEAPON)->Asset()->weapClass = static_cast<IW3::weapClass_t>(1);
+            };
+            expectRefusal(TurretRefusal(turret), R"(its weaponinfo "fixture_turret_mp" is no turret)");
+        }
+        {
+            TurretSource turret;
+            turret.m_change = [](Zone& zone)
+            {
+                zone.m_pools.GetAsset<IW3::AssetWeapon>(TURRET_WEAPON)->Asset()->szClipName = "fixture_clip";
+            };
+            expectRefusal(TurretRefusal(turret), "its ammunition name is empty");
+        }
+        {
+            TurretSource turret;
+            turret.m_change = [](Zone& zone)
+            {
+                zone.m_pools.GetAsset<IW3::AssetWeapon>(TURRET_WEAPON)->Asset()->fAnimHorRotateInc = 0.0f;
+                zone.m_pools.GetAsset<IW3::AssetWeapon>(TURRET_WEAPON)->Asset()->weapClass = static_cast<IW3::weapClass_t>(8);
+            };
+            expectRefusal(TurretRefusal(turret), "is no turret");
+        }
+        expectRefusal(TurretRefusal({}, false), "it is a turret: IW4 refuses its use to a player standing more than 16 units above it");
+        expectRefusal(TurretRefusal({.m_change = AddTurretScript}, true, true), R"(it would replace IW4 weapon "fixture_turret_mp" of zone "ClipMapStockIW4", which the destination namespace loads under that name)");
+    }
+
+    TEST_CASE("IW3 turret and non-player weapons have no ammunition pools only when IW3 can't give them to a player", "[porting][iw3][iw4][weapon][ammo][turret]")
+    {
+        auto zone = CreateSourceZone(GameId::IW3, "TurretPoolsIW3");
+        auto* turret = AddTurretWeapon(*zone, "fixture_turret_mp");
+        const std::vector<const Zone*> zones{zone.get()};
+        const porting::iw3_iw4::AmmoPoolScope scope{.m_source_game = "iw3", .m_destination_zone = "fixture", .m_namespace_zones = {}};
+
+        CHECK(porting::iw3_iw4::IsIw3NeverHeldWithoutPools(*turret));
+        const auto pools = porting::iw3_iw4::Iw3AmmoPoolNames(*turret, zones, scope);
+        REQUIRE(pools);
+        CHECK(pools->m_ammo.empty());
+        CHECK(pools->m_clip.empty());
+        CHECK(pools->m_shared_ammo_cap.empty());
+
+        auto* nonPlayer = AddTurretWeapon(*zone, "fixture_nonplayer_mp", static_cast<IW3::weapClass_t>(8));
+        CHECK(porting::iw3_iw4::IsIw3NeverHeldWithoutPools(*nonPlayer));
+        const auto nonPlayerPools = porting::iw3_iw4::Iw3AmmoPoolNames(*nonPlayer, zones, scope);
+        REQUIRE(nonPlayerPools);
+        CHECK(nonPlayerPools->m_ammo.empty());
+        nonPlayer->szClipName = "fixture_clip";
+        CHECK(!porting::iw3_iw4::IsIw3NeverHeldWithoutPools(*nonPlayer));
+        CHECK(!porting::iw3_iw4::Iw3AmmoPoolNames(*nonPlayer, zones, scope));
+
+        auto* rifle = AddTurretWeapon(*zone, "fixture_rifle_mp", static_cast<IW3::weapClass_t>(0));
+        CHECK(!porting::iw3_iw4::IsIw3NeverHeldWithoutPools(*rifle));
+        CHECK(!porting::iw3_iw4::Iw3AmmoPoolNames(*rifle, zones, scope));
+
+        turret->szClipName = "fixture_clip";
+        CHECK(!porting::iw3_iw4::IsIw3NeverHeldWithoutPools(*turret));
+        CHECK(!porting::iw3_iw4::Iw3AmmoPoolNames(*turret, zones, scope));
+
+        turret->szAmmoName = "fixture_ammo";
+        const auto named = porting::iw3_iw4::Iw3AmmoPoolNames(*turret, zones, scope);
+        REQUIRE(named);
+        CHECK(named->m_ammo.starts_with("porting_iw3_ammo_") == named->m_ammo.starts_with("porting_"));
+        CHECK(!named->m_ammo.empty());
     }
 } // namespace

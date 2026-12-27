@@ -2,10 +2,13 @@
 
 #include "Asset/AssetRegistration.h"
 #include "Porting/ConversionContext.h"
+#include "Porting/DependencyIdentity.h"
 
 #include <cstddef>
 #include <expected>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace porting::iw3_iw4
 {
@@ -18,6 +21,8 @@ namespace porting::iw3_iw4
     };
 
     [[nodiscard]] std::string GeneratedPhysicsSoundPrefix(GameId sourceGame, const std::string& sourcePrefix);
+
+    [[nodiscard]] std::vector<std::pair<std::string, std::string>> PlannedPhysicsSoundsIW3ToIW4(const IdentityQuery& query, const std::string& prefix);
 
     std::expected<PhysicsSound, std::string>
         TransferPhysicsSoundIW3ToIW4(ConversionContext& conversion, const char* prefix, GenericAssetRegistration& registration);

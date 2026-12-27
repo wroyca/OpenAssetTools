@@ -103,6 +103,39 @@ namespace
         CHECK(((destinationIwi[4] & 1) != 0) == noPicmip);
     }
 
+    TEST_CASE("An IW3 image whose load definition names the other block format than its IWI takes the IWI's format", "[porting][iw3][iw4][image][iwi]")
+    {
+        const auto iwiFormat = GENERATE(DXT3, DXT5);
+        const auto loadDefFormat = iwiFormat == DXT3 ? DXT5 : DXT3;
+        CAPTURE(static_cast<int>(iwiFormat), static_cast<int>(loadDefFormat));
+
+        const auto iwiSpec = ExternalSpec(MAP_2D, iwiFormat, 16, 16, 1, true);
+        const auto sourceIwi = MakeIwi(iwiSpec, 6);
+        Destination destination(GameId::IW4, "ConflictingFormatIW4", true);
+        {
+            auto source = CreateSourceZone(GameId::IW3, "ConflictingFormatIW3Source");
+            AddIW3Image(*source, "picture", ExternalSpec(MAP_2D, loadDefFormat, 16, 16, 1, true));
+            MockSearchPath resources;
+            resources.AddFileData("images/picture.iwi", AsString(sourceIwi));
+            porting::AssetPorter porter(porting::SourceScope(*source, {}, &resources), destination.m_context);
+            const auto ported = porter.Port<IW3::AssetImage>("picture");
+            if (!ported)
+                FAIL(ported.error());
+            porter.Complete();
+        }
+
+        const auto loadedZone = WriteAndLoad(destination);
+        const auto* loaded = loadedZone->m_pools.GetAsset<IW4::AssetImage>("picture");
+        REQUIRE(loaded);
+        REQUIRE(loaded->Asset()->texture.loadDef);
+        CHECK(loaded->Asset()->texture.loadDef->format == iwiFormat);
+        CHECK(loaded->Asset()->texture.loadDef->resourceSize == 0);
+
+        const auto destinationIwi = ReadAll(*LoadWrittenIwd(destination), "images/picture.iwi");
+        CheckIwiHoldsTexture(destinationIwi, 8, iwiSpec);
+        CHECK(Payload(destinationIwi, 32) == Payload(sourceIwi, 28));
+    }
+
     TEST_CASE("IW4 images with pixels in an IWI port to IW3 with an IWI in the destination iwd", "[porting][iw4][iw3][image][iwi]")
     {
         const auto spec = GenerateExternalSpec();
@@ -220,13 +253,13 @@ namespace
             expectedError = "its IWI is 32x16x1 while the image is 16x16x1";
         }
 
-        SECTION("format that differs from the load definition")
+        SECTION("format that differs from the load definition in more than its alpha block")
         {
             auto other = spec;
-            other.m_format = DXT3;
+            other.m_format = DXT1;
             iwi = MakeIwi(other, 6);
             expectedError = std::format(
-                "its IWI format 12 loads as pixel format {} while the image's load definition has {}", static_cast<int>(DXT3), static_cast<int>(DXT5));
+                "its IWI format 11 loads as pixel format {} while the image's load definition has {}", static_cast<int>(DXT1), static_cast<int>(DXT5));
         }
 
         SECTION("mips that differ from the load definition")

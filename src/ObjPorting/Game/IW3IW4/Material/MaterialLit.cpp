@@ -156,6 +156,8 @@ namespace porting::iw3_iw4
         constexpr std::array<const char*, 3> IW4_UNLIT_MULTIPLY_LIN_DIGESTS{"0ce1fea1a6209dd04c60c3e0835962414a61a507100bb89b6630b0fbd3a15aba",
                                                                             "332d71a50f09e3bd990bfb2bda11b1cede3e7dc56393cf37acc5ce272048b68e",
                                                                             "508a9c48ffccd5cd8c6cc92e228d3d3ae04b466daf731160891df70749391548"};
+        constexpr std::array<const char*, 1> IW3_WORLD_A0C0_DIGESTS{"d9f4594a2b52d696e9144fb1f52f1aab52a4eb33ee5d51d50fcde6dc822da0f7"};
+        constexpr std::array<const char*, 1> IW4_WORLD_A0C0_DIGESTS{"9f14d53862d8d24366b142815aecd656693e2f819423285c3d4667b0b45c6f72"};
         constexpr std::array<const char*, 1> IW3_WORLD_UNLIT_FALLOFF_ADD_DIGESTS{"89941da4f01a4803826c4b7257067c478612c28a98090af9a24c11a547ba65ba"};
         constexpr std::array<const char*, 1> IW4_WORLD_UNLIT_FALLOFF_ADD_LIN_DIGESTS{"f4eb95c34c0cdf63e6a92825a94088adec668f073e0e988b79c290602371e619"};
         constexpr std::array<const char*, 1> IW4_WORLD_UNLIT_FALLOFF_SCREEN_LIN_DIGESTS{"cd6932a3531687dde95ed915f5d500dddd36722bc69c3a6e19f812211438117c"};
@@ -191,6 +193,11 @@ namespace porting::iw3_iw4
         constexpr std::array<const char*, 3> IW4_UNLIT_BLEND_LIN_DIGESTS{"3e08b52f6f5ce0d91fbf57fce48e559312e3d52c4f5d705469bb045174829a30",
                                                                          "872f5b12d150ed478bdbca47e7243c8877744a29c13661aae9ea12843233f43d",
                                                                          "d57944b16a789ee58f1cd93da039e1408874ff93baf58dcc456c90c4c10747a5"};
+        constexpr std::array<const char*, 1> IW4_WORLD_UNLIT_SCREEN_LIN_DIGESTS{"de63cb71121c79330b53b4c0be62ad461fe8f9f2d95af3f107f91fd6249e2f7e"};
+        constexpr std::array<const char*, 1> IW3_WORLD_UNLIT_NOFOG_DIGESTS{"bcd8d9cc2fd4ab78920739952c495ba3b0e371685211159212c1d695b51f3ac9"};
+        constexpr std::array<const char*, 1> IW4_WORLD_UNLIT_NOFOG_DIGESTS{"f93bc95da93637f4a25094f5a6ffa5d370adbcfce1f81441a62e15cfb8d7b08c"};
+        constexpr std::array<const char*, 1> IW3_UNLIT_NOFOG_DIGESTS{"bcb3a6988146a89436a676b9ff324b54631f6e39e79df50eba38c9c446d7c226"};
+        constexpr std::array<const char*, 1> IW4_UNLIT_NOFOG_DIGESTS{"de0b8c95d936bd8d9394f6651cf3a4ef803a2334d90efd0567ffd341b65e9d5e"};
         constexpr std::array<const char*, 1> IW3_UNLIT_ADD_DIGESTS{"5e089462a4bb1e43f9f0117d75481cdf5885581232d23612b73bda9f144c30b7"};
         constexpr std::array<const char*, 1> IW4_UNLIT_ADD_LIN_DIGESTS{"9f7c323a8ea35592ef82e24d2f4433160f9477cdc465794533f5b5e2e669eaa7"};
         constexpr std::array<const char*, 1> IW3_EFFECT_DIGESTS{"276bd3637056b10ebdd73c0242f944f85150577fa269858d12fa1704cfe977d7"};
@@ -320,8 +327,8 @@ namespace porting::iw3_iw4
         };
 
         constexpr std::array BOTH_CULLS{LitCull::BACK, LitCull::NONE};
-        constexpr std::array NO_CULL{LitCull::NONE};
         constexpr std::array BACK_CULL{LitCull::BACK};
+        constexpr std::array NO_CULL{LitCull::NONE};
 
         constexpr std::array IW3_LIT_PASSES{
             PassState{.m_bits_0 = 0x00128812u, .m_bits_1 = 0x0000000du, .m_follows_cull = true },
@@ -426,6 +433,28 @@ namespace porting::iw3_iw4
         constexpr std::array<signed char, IW4::TECHNIQUE_COUNT> IW4_WORLD_BLEND_SLOTS{
             -1, -1, -1, -1, 0,  -1, -1, -1, -1, 1,  1,  1,  1,  1, 1, 1, 1,  1,  1,  1,  1, 1,  1, -1,
             -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, 2, 2, 2, -1, -1, -1, -1, 3, -1, 0, -1,
+        };
+
+        constexpr std::array IW3_WORLD_ADD_PASSES{
+            PassState{.m_bits_0 = 0x19288922u, .m_bits_1 = 0x0000000cu, .m_follows_cull = true},
+            PassState{.m_bits_0 = 0x18128928u, .m_bits_1 = 0xe004004cu, .m_follows_cull = true},
+            PassState{.m_bits_0 = 0x88128812u, .m_bits_1 = 0xe49e492cu, .m_follows_cull = false},
+            PassState{.m_bits_0 = 0x18128941u, .m_bits_1 = 0x0000002cu, .m_follows_cull = true},
+        };
+
+        constexpr std::array<signed char, IW3::TECHNIQUE_COUNT> IW3_WORLD_ADD_SLOTS{
+            -1, -1, -1, -1, 0, -1, -1, 0, 0, 0, 0, 0, 0, 0, -1, -1, -1, -1, -1, -1, -1, 1, 1, 1, -1, -1, -1, -1, 2, -1, -1, 3, 0, -1,
+        };
+
+        constexpr std::array IW4_WORLD_ADD_PASSES{
+            PassState{.m_bits_0 = 0x59218922u, .m_bits_1 = 0x0000000cu, .m_follows_cull = true},
+            PassState{.m_bits_0 = 0x58128922u, .m_bits_1 = 0xe004004cu, .m_follows_cull = true},
+            PassState{.m_bits_0 = 0x88128812u, .m_bits_1 = 0xe49e492cu, .m_follows_cull = false},
+        };
+
+        constexpr std::array<signed char, IW4::TECHNIQUE_COUNT> IW4_WORLD_ADD_SLOTS{
+            -1, -1, -1, -1, 0,  -1, -1, -1, -1, 0,  0,  0,  0,  0, 0, 0, 0,  0,  0,  0,  0, 0,  0, -1,
+            -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, 1, 1, 1, -1, -1, -1, -1, 2, -1, 0, -1,
         };
 
         constexpr std::array IW3_ALPHA_TESTED_PASSES{
@@ -703,6 +732,16 @@ namespace porting::iw3_iw4
             PassState{.m_bits_0 = 0x88128812u, .m_bits_1 = 0xe49e492cu, .m_follows_cull = false},
         };
 
+        constexpr std::array IW3_WORLD_UNLIT_BLEND_ADD_PASSES{
+            PassState{.m_bits_0 = 0x19288922u, .m_bits_1 = 0x0000000cu, .m_follows_cull = true },
+            PassState{.m_bits_0 = 0x88128812u, .m_bits_1 = 0xe49e492cu, .m_follows_cull = false},
+        };
+
+        constexpr std::array IW4_WORLD_UNLIT_BLEND_ADD_PASSES{
+            PassState{.m_bits_0 = 0x59288922u, .m_bits_1 = 0x0000000cu, .m_follows_cull = true },
+            PassState{.m_bits_0 = 0x88128812u, .m_bits_1 = 0xe49e492cu, .m_follows_cull = false},
+        };
+
         constexpr std::array IW3_UNLIT_SCREEN_PASSES{
             PassState{.m_bits_0 = 0x1812892au, .m_bits_1 = 0x0000000cu, .m_follows_cull = true },
             PassState{.m_bits_0 = 0x88128812u, .m_bits_1 = 0xe49e492cu, .m_follows_cull = false},
@@ -800,6 +839,8 @@ namespace porting::iw3_iw4
         constexpr LitStateRules IW4_BLEND_RULES{.m_slots = IW4_BLEND_SLOTS, .m_passes = IW4_BLEND_PASSES, .m_culls = BOTH_CULLS};
         constexpr LitStateRules IW3_WORLD_BLEND_RULES{.m_slots = IW3_WORLD_BLEND_SLOTS, .m_passes = IW3_BLEND_PASSES, .m_culls = BOTH_CULLS};
         constexpr LitStateRules IW4_WORLD_BLEND_RULES{.m_slots = IW4_WORLD_BLEND_SLOTS, .m_passes = IW4_BLEND_PASSES, .m_culls = BOTH_CULLS};
+        constexpr LitStateRules IW3_WORLD_ADD_RULES{.m_slots = IW3_WORLD_ADD_SLOTS, .m_passes = IW3_WORLD_ADD_PASSES, .m_culls = BACK_CULL};
+        constexpr LitStateRules IW4_WORLD_ADD_RULES{.m_slots = IW4_WORLD_ADD_SLOTS, .m_passes = IW4_WORLD_ADD_PASSES, .m_culls = BACK_CULL};
         constexpr LitStateRules IW3_WORLD_SHADOW_CASTER_RULES{
             .m_slots = IW3_WORLD_SHADOW_CASTER_SLOTS, .m_passes = WORLD_SHADOW_CASTER_PASSES, .m_culls = NO_CULL};
         constexpr LitStateRules IW4_WORLD_SHADOW_CASTER_RULES{
@@ -831,6 +872,10 @@ namespace porting::iw3_iw4
             .m_slots = IW4_WORLD_UNLIT_MULTIPLY_SLOTS, .m_passes = IW4_WORLD_UNLIT_MULTIPLY_PASSES, .m_culls = BOTH_CULLS};
         constexpr LitStateRules IW3_UNLIT_ADD_RULES{.m_slots = IW3_UNLIT_SLOTS, .m_passes = IW3_UNLIT_ADD_PASSES, .m_culls = BOTH_CULLS};
         constexpr LitStateRules IW4_UNLIT_ADD_RULES{.m_slots = IW4_UNLIT_SLOTS, .m_passes = IW4_UNLIT_ADD_PASSES, .m_culls = BOTH_CULLS};
+        constexpr LitStateRules IW3_WORLD_UNLIT_BLEND_ADD_RULES{
+            .m_slots = IW3_UNLIT_SLOTS, .m_passes = IW3_WORLD_UNLIT_BLEND_ADD_PASSES, .m_culls = BOTH_CULLS};
+        constexpr LitStateRules IW4_WORLD_UNLIT_BLEND_ADD_RULES{
+            .m_slots = IW4_UNLIT_SLOTS, .m_passes = IW4_WORLD_UNLIT_BLEND_ADD_PASSES, .m_culls = BOTH_CULLS};
         constexpr LitStateRules IW3_UNLIT_SCREEN_RULES{.m_slots = IW3_UNLIT_SLOTS, .m_passes = IW3_UNLIT_SCREEN_PASSES, .m_culls = BOTH_CULLS};
         constexpr LitStateRules IW4_UNLIT_SCREEN_RULES{.m_slots = IW4_UNLIT_SLOTS, .m_passes = IW4_UNLIT_SCREEN_PASSES, .m_culls = BOTH_CULLS};
         constexpr LitStateRules IW3_WORLD_UNLIT_DISTFALLOFF_RULES{
@@ -862,6 +907,20 @@ namespace porting::iw3_iw4
                                           LitSort::DECAL_TOP_1,
                                           LitSort::DECAL_TOP_2,
                                           LitSort::DECAL_TOP_3};
+        constexpr std::array WORLD_REPLACE_SORTS{LitSort::OPAQUE,
+                                                 LitSort::WINDOW_INSIDE,
+                                                 LitSort::DECAL_BOTTOM_1,
+                                                 LitSort::DECAL_BOTTOM_2,
+                                                 LitSort::DECAL_BOTTOM_3,
+                                                 LitSort::STATIC_DECAL,
+                                                 LitSort::DECAL_MIDDLE_1,
+                                                 LitSort::DECAL_MIDDLE_2,
+                                                 LitSort::DECAL_MIDDLE_3,
+                                                 LitSort::WEAPON_IMPACT,
+                                                 LitSort::DECAL_TOP_1,
+                                                 LitSort::DECAL_TOP_2,
+                                                 LitSort::DECAL_TOP_3};
+        constexpr std::array WORLD_ADD_SORTS{LitSort::BLEND_ADDITIVE};
         constexpr std::array NO_CAMERA_WORLD_SORTS{LitSort::NO_CAMERA_WORLD};
         constexpr std::array NO_CAMERA_MODEL_SORTS{LitSort::NO_CAMERA_MODEL};
         constexpr std::array TOOLS_BLEND_SORTS{LitSort::EFFECT_BLEND_ADDITIVE};
@@ -1085,6 +1144,12 @@ namespace porting::iw3_iw4
                                   const std::span<const char* const> iw4Digests)
         {
             return Unlit("mc_unlit", iw4Techset, blend, sorts, iw3Rules, iw4Rules, IW3_UNLIT_DIGESTS, iw4Digests);
+        }
+
+        constexpr LitFamily UnlitNofog(LitFamily family)
+        {
+            family.m_sun_fog = false;
+            return family;
         }
 
         constexpr LitFamily AlphaTestedUnlit(LitFamily family)
@@ -1322,6 +1387,22 @@ namespace porting::iw3_iw4
                   IW4_UNLIT_REPLACE_RULES,
                   IW4_UNLIT_REPLACE_LIN_NOCAST_DIGESTS),
             Unlit("mc_unlit_blend_lin", LitBlend::BLEND, UNLIT_BLEND_SORTS, IW3_UNLIT_BLEND_RULES, IW4_UNLIT_BLEND_RULES, IW4_UNLIT_BLEND_LIN_DIGESTS),
+            UnlitNofog(Unlit("mc_unlit_nofog",
+                             "mc_unlit_nofog",
+                             LitBlend::REPLACE,
+                             OPAQUE_SORTS,
+                             IW3_UNLIT_REPLACE_RULES,
+                             IW4_UNLIT_REPLACE_RULES,
+                             IW3_UNLIT_NOFOG_DIGESTS,
+                             IW4_UNLIT_NOFOG_DIGESTS)),
+            UnlitNofog(Unlit("mc_unlit_nofog",
+                             "mc_unlit_nofog",
+                             LitBlend::BLEND,
+                             UNLIT_BLEND_SORTS,
+                             IW3_UNLIT_BLEND_RULES,
+                             IW4_UNLIT_BLEND_RULES,
+                             IW3_UNLIT_NOFOG_DIGESTS,
+                             IW4_UNLIT_NOFOG_DIGESTS)),
             Unlit("mc_unlit_replace",
                   "mc_unlit_replace_lin_nocast",
                   LitBlend::REPLACE,
@@ -1478,6 +1559,20 @@ namespace porting::iw3_iw4
                               IW4_R0C0P0_NOCAST_DIGESTS)),
         };
 
+        constexpr LitFamily UnreadFeather(const LitFamily& family)
+        {
+            auto unread = family;
+            unread.m_unread_feather = true;
+            return unread;
+        }
+
+        constexpr LitFamily Untinted(const LitFamily& family)
+        {
+            auto untinted = family;
+            untinted.m_tint = false;
+            return untinted;
+        }
+
         constexpr LitFamily World(const LitFamily& family)
         {
             auto world = family;
@@ -1500,7 +1595,7 @@ namespace porting::iw3_iw4
                              true,
                              0x52,
                              0x52,
-                             OPAQUE_SORTS,
+                             WORLD_REPLACE_SORTS,
                              IW3_WORLD_LIT_RULES,
                              IW4_WORLD_LIT_RULES,
                              iw3Digests,
@@ -1522,7 +1617,7 @@ namespace porting::iw3_iw4
                              false,
                              0x12,
                              0x12,
-                             OPAQUE_SORTS,
+                             WORLD_REPLACE_SORTS,
                              IW3_WORLD_LIT_RULES,
                              IW4_WORLD_LIT_NOCAST_RULES,
                              iw3Digests,
@@ -1572,6 +1667,26 @@ namespace porting::iw3_iw4
                              iw4Digests));
         }
 
+        constexpr LitFamily WorldAdditive(const char* techset, const std::span<const char* const> iw3Digests, const std::span<const char* const> iw4Digests)
+        {
+            auto family = World(Lit(techset,
+                                    techset,
+                                    false,
+                                    false,
+                                    LitAlphaTest::NONE,
+                                    LitBlend::ADD,
+                                    false,
+                                    0x12,
+                                    0x12,
+                                    WORLD_ADD_SORTS,
+                                    IW3_WORLD_ADD_RULES,
+                                    IW4_WORLD_ADD_RULES,
+                                    iw3Digests,
+                                    iw4Digests));
+            family.m_add_without_alpha = true;
+            return family;
+        }
+
         constexpr LitFamily WorldUnlit(const char* iw3Techset,
                                        const char* iw4Techset,
                                        const LitBlend blend,
@@ -1587,6 +1702,21 @@ namespace porting::iw3_iw4
             family.m_shading = LitShading::UNLIT;
             family.m_normal = false;
             family.m_sun_fog = sunFog;
+            return family;
+        }
+
+        constexpr LitFamily WorldUnlitBlendAdd()
+        {
+            auto family = WorldUnlit("wc_unlit_blend",
+                                     "wc_unlit_blend_lin",
+                                     LitBlend::ADD,
+                                     WORLD_UNLIT_EFFECT_SORTS,
+                                     IW3_WORLD_UNLIT_BLEND_ADD_RULES,
+                                     IW4_WORLD_UNLIT_BLEND_ADD_RULES,
+                                     IW3_WORLD_UNLIT_DIGESTS,
+                                     IW4_WORLD_UNLIT_LIN_DIGESTS,
+                                     true);
+            family.m_add_without_alpha = true;
             return family;
         }
 
@@ -1744,6 +1874,7 @@ namespace porting::iw3_iw4
             WorldBlended("wc_l_sm_b0c0d0s0", true, true, IW3_WORLD_B0C0D0S0_DIGESTS, IW4_WORLD_B0C0D0S0_DIGESTS),
             WorldBlended("wc_l_sm_b0c0d0n0", false, true, IW3_WORLD_B0C0D0N0_DIGESTS, IW4_WORLD_B0C0D0N0_DIGESTS),
             WorldBlended("wc_l_sm_b0c0d0", false, true, IW3_WORLD_B0C0D0_DIGESTS, IW4_WORLD_B0C0D0_DIGESTS),
+            WorldAdditive("wc_l_sm_a0c0", IW3_WORLD_A0C0_DIGESTS, IW4_WORLD_A0C0_DIGESTS),
             WorldUnlit("wc_unlit_multiply",
                        "wc_unlit_multiply_lin",
                        LitBlend::MULTIPLY,
@@ -1780,6 +1911,15 @@ namespace porting::iw3_iw4
                        IW3_WORLD_UNLIT_ADD_DIGESTS,
                        IW4_WORLD_UNLIT_ADD_LIN_DIGESTS,
                        false),
+            WorldUnlit("wc_unlit_add",
+                       "wc_unlit_screen_lin",
+                       LitBlend::SCREEN,
+                       WORLD_UNLIT_EFFECT_SORTS,
+                       IW3_UNLIT_SCREEN_RULES,
+                       IW4_UNLIT_SCREEN_RULES,
+                       IW3_WORLD_UNLIT_ADD_DIGESTS,
+                       IW4_WORLD_UNLIT_SCREEN_LIN_DIGESTS,
+                       false),
             WorldUnlit("wc_unlit",
                        "wc_unlit_replace_lin_nocast",
                        LitBlend::REPLACE,
@@ -1789,15 +1929,34 @@ namespace porting::iw3_iw4
                        IW3_WORLD_UNLIT_DIGESTS,
                        IW4_WORLD_UNLIT_LIN_DIGESTS,
                        true),
-            WorldUnlit("wc_unlit",
-                       "wc_unlit_blend_lin",
-                       LitBlend::BLEND,
-                       BLEND_SORTS,
-                       IW3_UNLIT_BLEND_RULES,
-                       IW4_UNLIT_BLEND_RULES,
-                       IW3_WORLD_UNLIT_DIGESTS,
-                       IW4_WORLD_UNLIT_LIN_DIGESTS,
-                       true),
+            UnreadFeather(WorldUnlit("wc_unlit",
+                                     "wc_unlit_blend_lin",
+                                     LitBlend::BLEND,
+                                     BLEND_SORTS,
+                                     IW3_UNLIT_BLEND_RULES,
+                                     IW4_UNLIT_BLEND_RULES,
+                                     IW3_WORLD_UNLIT_DIGESTS,
+                                     IW4_WORLD_UNLIT_LIN_DIGESTS,
+                                     true)),
+            WorldUnlitBlendAdd(),
+            WorldUnlit("wc_unlit_nofog",
+                       "wc_unlit_nofog",
+                       LitBlend::REPLACE,
+                       OPAQUE_SORTS,
+                       IW3_UNLIT_REPLACE_RULES,
+                       IW4_UNLIT_REPLACE_RULES,
+                       IW3_WORLD_UNLIT_NOFOG_DIGESTS,
+                       IW4_WORLD_UNLIT_NOFOG_DIGESTS,
+                       false),
+            UnreadFeather(WorldUnlit("wc_unlit_nofog",
+                                     "wc_unlit_nofog",
+                                     LitBlend::BLEND,
+                                     BLEND_SORTS,
+                                     IW3_UNLIT_BLEND_RULES,
+                                     IW4_UNLIT_BLEND_RULES,
+                                     IW3_WORLD_UNLIT_NOFOG_DIGESTS,
+                                     IW4_WORLD_UNLIT_NOFOG_DIGESTS,
+                                     false)),
             AlphaTestedUnlit(WorldUnlit("wc_unlit_alphatest",
                                         "wc_unlit_replace_lin_nocast",
                                         LitBlend::REPLACE,
@@ -1810,7 +1969,7 @@ namespace porting::iw3_iw4
             WorldUnlit("wc_unlit_replace",
                        "wc_unlit_replace_lin_nocast",
                        LitBlend::REPLACE,
-                       OPAQUE_SORTS,
+                       WORLD_REPLACE_SORTS,
                        IW3_UNLIT_REPLACE_PREPASS_RULES,
                        IW4_UNLIT_REPLACE_RULES,
                        IW3_WORLD_UNLIT_REPLACE_DIGESTS,
@@ -2043,10 +2202,14 @@ namespace porting::iw3_iw4
             "a2967554e1529d3f88f0acdb83d5571d53976d2ba116237477e67b13c352667a"};
         constexpr std::array<const char*, 1> IW3_EFFECT_ZFEATHER_OUTDOOR_DIGESTS{"e3d69c98cc6da0f4eed7e02ec620897e0128f773c06c1ca3eab8ef3bd730fcb8"};
         constexpr std::array<const char*, 1> IW4_EFFECT_ZFEATHER_OUTDOOR_BLEND_DIGESTS{"7aab0ff0b5926b8e83feaf7b71dd2c8bd2916fde289c4a74268e027cee4d9457"};
+        constexpr std::array<const char*, 1> IW3_EFFECT_ADD_EYEOFFSET_DIGESTS{"391d601ded18396dc175783e234fbe252e49b0bfe5125edc31ab6465c1a1a3f3"};
+        constexpr std::array<const char*, 1> IW4_EFFECT_ADD_EYEOFFSET_DIGESTS{"a00ef3f1070e4e4502bcf00008d5419ab5358e1474d047d7b7af0b055c770b9a"};
         constexpr std::array<const char*, 1> IW3_EFFECT_ZFEATHER_ADD_NOFOG_EYEOFFSET_DIGESTS{
             "11a78d5ca0074546dd9b5bba68e1e7c9624e559f8fc61ea97aaca1239a2c6eaf"};
         constexpr std::array<const char*, 1> IW4_EFFECT_ZFEATHER_ADD_NOFOG_EYEOFFSET_DIGESTS{
             "a2186b65088d79a6488625a362d0f02c0f8c52a2d33e7d3a54f8b8965af2296f"};
+        constexpr std::array<const char*, 1> IW3_EFFECT_ZFEATHER_ADD_EYEOFFSET_DIGESTS{"08c71209d307667f9bca0ee63e691313007044d5a0a3de24a49cd41760cdc794"};
+        constexpr std::array<const char*, 1> IW4_EFFECT_ZFEATHER_ADD_EYEOFFSET_DIGESTS{"1a0777167c1e752c6600cc3d9e9580223f52d4ce0749c3bee93ae425d927d472"};
         constexpr std::array<const char*, 1> IW3_DISTORTION_SCALE_ZFEATHER_DIGESTS{"de63c369083848e9fbc5d1482289049d27e22e4c4b58558957dcd4842c8e9774"};
         constexpr std::array<const char*, 1> IW4_DISTORTION_SCALE_ZFEATHER_DIGESTS{"82c71e711ece49415b6a6856152024ad2b7bf5f02d82082c488427a2bfbbd7be"};
 
@@ -2273,6 +2436,24 @@ namespace porting::iw3_iw4
                           IW4_EFFECT_BLEND_RULES,
                           IW3_EFFECT_ZFEATHER_OUTDOOR_DIGESTS,
                           IW4_EFFECT_ZFEATHER_OUTDOOR_BLEND_DIGESTS)),
+            UnreadFeather(Untinted(EyeOffset(Effect("effect_add_eyeoffset",
+                                                    "effect_add_eyeoffset",
+                                                    LitGeometry::CODE,
+                                                    LitBlend::ADD,
+                                                    false,
+                                                    IW3_EFFECT_ADD_RULES,
+                                                    IW4_EFFECT_ADD_RULES,
+                                                    IW3_EFFECT_ADD_EYEOFFSET_DIGESTS,
+                                                    IW4_EFFECT_ADD_EYEOFFSET_DIGESTS)))),
+            UnreadFeather(Untinted(EyeOffset(Effect("mc_effect_add_eyeoffset",
+                                                    "mc_effect_add_eyeoffset",
+                                                    LitGeometry::MODEL,
+                                                    LitBlend::SCREEN,
+                                                    false,
+                                                    IW3_EFFECT_SCREEN_RULES,
+                                                    IW4_EFFECT_SCREEN_RULES,
+                                                    IW3_EFFECT_ADD_EYEOFFSET_DIGESTS,
+                                                    IW4_EFFECT_ADD_EYEOFFSET_DIGESTS)))),
             EyeOffset(Effect("effect_zfeather_add_nofog_eyeoffset",
                              "effect_zfeather_add_nofog_eyeoffset",
                              LitGeometry::CODE,
@@ -2282,6 +2463,15 @@ namespace porting::iw3_iw4
                              IW4_EFFECT_ZFEATHER_ADD_RULES,
                              IW3_EFFECT_ZFEATHER_ADD_NOFOG_EYEOFFSET_DIGESTS,
                              IW4_EFFECT_ZFEATHER_ADD_NOFOG_EYEOFFSET_DIGESTS)),
+            EyeOffset(Effect("effect_zfeather_add_eyeoffset",
+                             "effect_zfeather_add_eyeoffset",
+                             LitGeometry::CODE,
+                             LitBlend::ADD,
+                             true,
+                             IW3_EFFECT_ADD_RULES,
+                             IW4_EFFECT_ZFEATHER_ADD_RULES,
+                             IW3_EFFECT_ZFEATHER_ADD_EYEOFFSET_DIGESTS,
+                             IW4_EFFECT_ZFEATHER_ADD_EYEOFFSET_DIGESTS)),
             Effect("effect_zfeather_nofog",
                    "effect_zfeather_blend_nofog",
                    LitGeometry::CODE,
@@ -2783,7 +2973,17 @@ namespace porting::iw3_iw4
                 properties.m_textures.emplace_back(lit);
             }
 
-            const auto expectedConstants = ExpectedConstants(family, iw4);
+            auto expectedConstants = ExpectedConstants(family, iw4);
+            const auto unreadFeather = family.m_unread_feather && std::ranges::any_of(std::span(constantTable, constantCount),
+                                                                                       [](const ConstantDef_t& constant)
+                                                                                       {
+                                                                                           return constant.nameHash == FEATHER_PARMS_HASH;
+                                                                                       });
+            if (unreadFeather)
+            {
+                expectedConstants.emplace_back(FEATHER_PARMS_HASH);
+                std::ranges::sort(expectedConstants);
+            }
             if (constantCount != expectedConstants.size())
                 return std::unexpected(std::format("it has {} constants where its technique set family has {}", constantCount, expectedConstants.size()));
 
@@ -2823,6 +3023,8 @@ namespace porting::iw3_iw4
                 properties.m_distortion_scale = literalOf(DISTORTION_SCALE_HASH);
             if (family.m_eye_offset)
                 properties.m_eye_offset = literalOf(EYE_OFFSET_PARMS_HASH);
+            if (unreadFeather)
+                properties.m_feather = literalOf(FEATHER_PARMS_HASH);
             if (family.m_falloff)
                 properties.m_falloff = FalloffParameters{
                     .m_begin_color = literalOf(FALLOFF_BEGIN_COLOR_HASH),
@@ -3264,7 +3466,11 @@ namespace porting::iw3_iw4
 
         template<typename Techset_t, typename ResolvePixelShader_t>
         std::optional<std::string>
-            CheckContribution(const Techset_t& techset, const LitStateRules& rules, const LitFamily& family, const ResolvePixelShader_t& resolvePixelShader)
+            CheckContribution(const Techset_t& techset,
+                              const LitStateRules& rules,
+                              const std::span<const unsigned> debugSlots,
+                              const LitFamily& family,
+                              const ResolvePixelShader_t& resolvePixelShader)
         {
             if (family.m_shading == LitShading::SKY)
                 return CheckSkySampling(techset, rules, resolvePixelShader);
@@ -3276,8 +3482,13 @@ namespace porting::iw3_iw4
 
             for (auto i = 0u; i < rules.m_slots.size(); i++)
             {
-                if (rules.m_slots[i] < 0)
+                if (rules.m_slots[i] < 0 || std::ranges::find(debugSlots, i) != debugSlots.end())
                     continue;
+                if constexpr (std::is_same_v<Techset_t, IW3::MaterialTechniqueSet>)
+                {
+                    if (i == IW3::TECHNIQUE_SHADOWCOOKIE_RECEIVER)
+                        continue;
+                }
 
                 const auto& technique = *techset.techniques[i];
                 for (auto p = 0u; p < technique.passCount; p++)
@@ -3320,7 +3531,13 @@ namespace porting::iw3_iw4
                             technique.name,
                             i,
                             p);
-                    if ((family.m_blend == LitBlend::ADD || family.m_blend == LitBlend::SCREEN) && !alpha->m_color)
+                    if (family.m_add_without_alpha && alpha->m_color)
+                        return std::format(
+                            R"(its technique "{}" in slot {} scales the color it adds by the color map's alpha in pass {}, which its family's doesn't)",
+                            technique.name,
+                            i,
+                            p);
+                    if ((family.m_blend == LitBlend::ADD || family.m_blend == LitBlend::SCREEN) && !family.m_add_without_alpha && !alpha->m_color)
                         return std::format(
                             R"(its technique "{}" in slot {} adds color that isn't scaled by the color map's alpha in pass {}, which the additive blend relies on)",
                             technique.name,
@@ -3470,9 +3687,19 @@ namespace porting::iw3_iw4
                                  {
                                      return !IsDecalSort(candidate);
                                  });
-            const auto* decals = std::ranges::any_of(family.m_sorts, IsDecalSort) ? ", nor a decal one" : "";
-            if (layers.size() == 1)
-                return std::format("its sort key {} is not the {} one, {}{}", sortKey, SortName(layers[0]), keyOf(layers[0]), decals);
+            const auto decals = std::ranges::any_of(family.m_sorts, IsDecalSort);
+            if (layers.size() == 1 || std::ranges::contains(layers, LitSort::OPAQUE))
+            {
+                std::vector<std::string> named;
+                for (const auto layer : layers)
+                    named.emplace_back(std::format("the {} one, {}", SortName(layer), keyOf(layer)));
+                if (decals)
+                    named.emplace_back("a decal one");
+                std::string listed;
+                for (auto i = 0u; i < named.size(); i++)
+                    listed += std::format("{}{}", i == 0 ? "" : i + 1 == named.size() ? ", nor " : ", ", named[i]);
+                return std::format("its sort key {} is not {}", sortKey, listed);
+            }
 
             std::string accepted;
             for (auto i = 0u; i < layers.size(); i++)
@@ -3480,7 +3707,7 @@ namespace porting::iw3_iw4
                 const auto* separator = i == 0 ? "" : i + 1 == layers.size() ? " and " : ", ";
                 accepted += std::format("{}{} ({})", separator, SortName(layers[i]), keyOf(layers[i]));
             }
-            return std::format("its sort key {} is not one of the translucent ones, {}{}", sortKey, accepted, decals);
+            return std::format("its sort key {} is not one of the translucent ones, {}{}", sortKey, accepted, decals ? ", nor a decal one" : "");
         }
 
         unsigned char GameFlagsOf(const LitFamily& family, const bool iw4)
@@ -4139,7 +4366,7 @@ namespace porting::iw3_iw4
         {
             if (auto error = CheckCoverage(techset, rules, IW3_DEBUG_BUMPMAP_SLOTS, family, verifiedUnpremultiplied, resolve))
                 return error;
-            if (auto error = CheckContribution(techset, rules, family, resolve))
+            if (auto error = CheckContribution(techset, rules, IW3_DEBUG_BUMPMAP_SLOTS, family, resolve))
                 return error;
         }
         if (auto error = CheckFeather(techset, family, IW3::TEXTURE_SRC_CODE_FLOATZ, resolve))
@@ -4180,7 +4407,7 @@ namespace porting::iw3_iw4
         {
             if (auto error = CheckCoverage(techset, rules, IW4_DEBUG_BUMPMAP_SLOTS, family, verifiedUnpremultiplied, resolve))
                 return error;
-            if (auto error = CheckContribution(techset, rules, family, resolve))
+            if (auto error = CheckContribution(techset, rules, IW4_DEBUG_BUMPMAP_SLOTS, family, resolve))
                 return error;
         }
         if (auto error = CheckFeather(techset, family, IW4::TEXTURE_SRC_CODE_FLOATZ, resolve))

@@ -174,6 +174,17 @@ namespace
                 zones.emplace_back(entry.path().stem().string());
         }
         std::ranges::sort(zones);
+        if (const auto* only = std::getenv("OAT_SURVEY_ZONES"))
+        {
+            std::vector<std::string> names;
+            for (const auto& part : std::views::split(std::string_view(only), ','))
+                names.emplace_back(std::string_view(part));
+            std::erase_if(zones,
+                          [&names](const std::string& zone)
+                          {
+                              return std::ranges::find(names, zone) == names.end();
+                          });
+        }
         return zones;
     }
 

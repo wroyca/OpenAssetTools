@@ -1,6 +1,7 @@
 #include "AmmoPools.h"
 
 #include "Algorithms/AlgorithmSha256.h"
+#include "Game/IW3IW4/WeaponTransfer.h"
 #include "Pool/XAssetInfo.h"
 
 #include <algorithm>
@@ -200,9 +201,18 @@ namespace porting::iw3_iw4
         return names;
     }
 
+    bool IsIw3NeverHeldWithoutPools(const IW3::WeaponDef& weapon)
+    {
+        const auto weaponClass = DecodeWeaponValue<WeaponClassEncoding>(WeaponGame::IW3, weapon.weapClass);
+        return weaponClass && (*weaponClass == WeaponClass::TURRET || *weaponClass == WeaponClass::NON_PLAYER) && PoolString(weapon.szAmmoName).empty() && PoolString(weapon.szClipName).empty()
+               && PoolString(weapon.szSharedAmmoCapName).empty();
+    }
+
     std::expected<Iw4AmmoPools, std::string> Iw3AmmoPoolIdentities(const IW3::WeaponDef& weapon, const std::span<const Zone* const> sourceZones)
     {
         const auto ammo = PoolString(weapon.szAmmoName);
+        if (ammo.empty() && IsIw3NeverHeldWithoutPools(weapon))
+            return Iw4AmmoPools{};
         if (ammo.empty())
             return std::unexpected("its ammunition name is empty: IW3 then counts it as always having ammunition when it picks a weapon to switch to "
                                    "(0x40A8D0), where IW4 counts its ammunition (0x14009BBC0), and the client's weapon cycling, which would have to "
@@ -251,6 +261,8 @@ namespace porting::iw3_iw4
             return std::unexpected(identities.error());
 
         Iw4AmmoPools names;
+        if (identities->m_ammo.empty())
+            return names;
         names.m_ammo = AmmoPoolName(scope, AmmoPoolKind::AMMO, identities->m_ammo);
         names.m_clip = AmmoPoolName(scope, AmmoPoolKind::CLIP, identities->m_clip);
         if (!identities->m_shared_ammo_cap.empty())

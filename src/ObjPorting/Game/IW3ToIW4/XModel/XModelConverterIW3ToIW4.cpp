@@ -1,5 +1,6 @@
 #include "XModelConverterIW3ToIW4.h"
 
+#include "Game/IW3IW4/Naming.h"
 #include "Game/IW3IW4/Material/MaterialLit.h"
 #include "Game/IW3IW4/WorldModelTransfer.h"
 #include "Game/IW3IW4/XModel/PhysicsTransfer.h"
@@ -463,7 +464,7 @@ namespace porting::iw3_to_iw4
         }
 
         auto physPreset = conversion.PortIsolatedDependency<IW3::AssetPhysPreset, IW4::AssetPhysPreset>(
-            source.physPreset, IsolationRule{.m_max_name_length = 63u}, registration);
+            source.physPreset, IsolationOf(iw3_iw4::PhysPresetNaming()), registration);
         if (!physPreset)
             return std::unexpected(std::format("its phys preset could not be ported: {}", physPreset.error()));
         model->physPreset = *physPreset;
@@ -484,5 +485,17 @@ namespace porting::iw3_to_iw4
 
         registration.SetAsset(model);
         return context.AddAsset(std::move(registration));
+    }
+
+    std::vector<DependencyIdentity> XModelConverterIW3ToIW4::IdentitiesOf([[maybe_unused]] const XAssetInfoGeneric& sourceAsset,
+                                                        const asset_type_t dependencyType,
+                                                        [[maybe_unused]] const std::string& dependencyName,
+                                                        [[maybe_unused]] const IdentityQuery& query) const
+    {
+        if (dependencyType == IW3::ASSET_TYPE_MATERIAL)
+            return {Isolated(iw3_iw4::MaterialNaming())};
+        if (dependencyType == IW3::ASSET_TYPE_PHYSPRESET)
+            return {Isolated(iw3_iw4::PhysPresetNaming())};
+        return {Dependency()};
     }
 } // namespace porting::iw3_to_iw4

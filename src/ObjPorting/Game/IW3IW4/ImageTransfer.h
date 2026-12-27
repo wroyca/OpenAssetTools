@@ -1,5 +1,8 @@
 #pragma once
 
+#include "Naming.h"
+#include "Porting/DependencyIdentity.h"
+
 #include "Game/IW3/IW3.h"
 #include "Game/IW4/IW4.h"
 #include "Porting/ConversionContext.h"
@@ -70,6 +73,9 @@ namespace porting::iw3_iw4
         int m_d3d_format;
         bool m_has_mip_maps;
     };
+
+    [[nodiscard]] std::expected<int, std::string>
+        RuntimeExternalFormat(const ConversionContext& conversion, const std::string& sourceName, int sourceVersion, int loadDefFormat);
 
     using IwiTransform = std::function<std::optional<std::string>(Iwi& iwi)>;
 
@@ -150,9 +156,10 @@ namespace porting::iw3_iw4
     template<AssetDefinition SourceAsset_t, AssetDefinition DestinationAsset_t> IsolationRule ImageIsolation(const ConversionContext& conversion)
     {
         constexpr auto toIw3 = std::is_same_v<typename DestinationAsset_t::Type, IW3::GfxImage>;
+        const auto naming = ImageNaming();
         return IsolationRule{
-            .m_max_name_length = MAX_IMAGE_NAME,
-            .m_kept_prefixes = {"~"},
+            .m_max_name_length = naming.m_max_name_length,
+            .m_kept_prefixes = naming.m_kept_prefixes,
             .m_stock_equivalence =
                 [&conversion](const XAssetInfoGeneric& source, const XAssetInfoGeneric& stock, const AssetLookup&) -> std::optional<std::string>
             {
@@ -173,13 +180,14 @@ namespace porting::iw3_iw4
     }
 
     [[nodiscard]] bool IsBuiltinImage(std::string_view name, GameId destinationGame);
+    [[nodiscard]] DependencyIdentity TextureImageIdentity(std::string_view name, GameId destinationGame);
 
     template<AssetDefinition SourceAsset_t, AssetDefinition DestinationAsset_t>
     std::expected<typename DestinationAsset_t::Type*, std::string>
         PortTextureImage(ConversionContext& conversion, const typename SourceAsset_t::Type* image, GenericAssetRegistration& registration)
     {
         const auto unprefixed = image && image->name ? std::string_view(image->name).substr(image->name[0] == ',' ? 1 : 0) : std::string_view();
-        if (!image || !image->name || !IsBuiltinImage(unprefixed, conversion.GetDestinationZone().m_game_id))
+        if (!image || !image->name || TextureImageIdentity(unprefixed, conversion.GetDestinationZone().m_game_id).m_kind != IdentityKind::STOCK)
             return conversion.PortIsolatedDependency<SourceAsset_t, DestinationAsset_t>(
                 image, ImageIsolation<SourceAsset_t, DestinationAsset_t>(conversion), registration);
 

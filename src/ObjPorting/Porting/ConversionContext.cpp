@@ -87,6 +87,11 @@ std::string ConversionContext::MapOwnedDestinationName(const std::string& source
     return m_state.MapOwnedDestinationName(sourceAssetName);
 }
 
+void ConversionContext::RecordSourceUse(const XAssetInfoGeneric& source, const std::string& destinationName) const
+{
+    m_state.RecordSourceUse(source, destinationName);
+}
+
 const std::vector<const Zone*>& ConversionContext::SourceZones() const
 {
     return m_state.GetSourceZones();
@@ -188,12 +193,53 @@ std::expected<XAssetInfoGeneric*, std::string> ConversionContext::PortDependency
     return destination;
 }
 
+std::expected<XAssetInfoGeneric*, std::string> ConversionContext::PortPublicDependency(const asset_type_t sourceAssetType,
+                                                                                 const void* sourceAsset,
+                                                                                 const asset_type_t destinationAssetType,
+                                                                                 GenericAssetRegistration& registration)
+{
+    if (!sourceAsset)
+        return nullptr;
+
+    const auto dependency = std::ranges::find_if(m_source.m_dependencies,
+                                                 [sourceAssetType, sourceAsset](const XAssetInfoGeneric* candidate)
+                                                 {
+                                                     return candidate->m_type == sourceAssetType && candidate->m_ptr == sourceAsset;
+                                                 });
+
+    if (dependency == m_source.m_dependencies.end())
+        return std::unexpected(std::format("it refers to an asset that is not among the dependencies recorded for {}", DescribeAsset(m_source)));
+
+    auto result = m_state.PortDependency(**dependency, m_context, true);
+    if (!result)
+        return std::unexpected(std::move(result).error());
+
+    auto* destination = *result;
+    if (destination->m_type != destinationAssetType)
+        return std::unexpected(std::format("{} was ported to an asset of another type", DescribeAsset(**dependency)));
+
+    registration.AddDependency(destination);
+    return destination;
+}
+
 std::expected<std::string, std::string> ConversionContext::PortNamedDependency(const asset_type_t sourceAssetType,
                                                                                const std::string& sourceAssetName,
                                                                                const asset_type_t destinationAssetType,
                                                                                GenericAssetRegistration& registration)
 {
     return PortNamedDependency(sourceAssetType, sourceAssetName, destinationAssetType, m_names, registration);
+}
+
+std::expected<std::string, std::string> ConversionContext::PortPublicNamedDependency(const asset_type_t sourceAssetType,
+                                                                                     const std::string& sourceAssetName,
+                                                                                     const asset_type_t destinationAssetType,
+                                                                                     GenericAssetRegistration& registration)
+{
+    auto result = m_state.PortNamedDependency(sourceAssetType, sourceAssetName, destinationAssetType, m_names, m_context, true);
+    if (result)
+        registration.AddIndirectAssetReference(IndirectAssetReference(destinationAssetType, *result));
+
+    return result;
 }
 
 std::expected<XAssetInfoGeneric*, std::string> ConversionContext::PortIsolatedDependency(const asset_type_t sourceAssetType,

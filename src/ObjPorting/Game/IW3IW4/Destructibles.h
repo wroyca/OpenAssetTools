@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ScriptFunctions.h"
 #include "ScriptReferences.h"
 
 #include <cstdint>
@@ -77,7 +78,6 @@ namespace porting::iw3_iw4
     };
 
     [[nodiscard]] std::string_view DestructibleOperationName(DestructibleOperation operation);
-    [[nodiscard]] std::uint64_t ScriptFingerprint(const std::vector<ScriptToken>& tokens);
     [[nodiscard]] std::expected<void, std::string> CheckIw3DestructibleRuntime(std::string_view text);
     [[nodiscard]] std::expected<std::vector<DestructibleType>, std::string> EvaluateIw3DestructibleTypes(std::string_view text,
                                                                                                          const std::vector<std::string>& types);

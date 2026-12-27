@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Game/IW3IW4/Material/AdmittedTechniques.h"
 #include "SearchPath/IWD.h"
 #include "SearchPath/SearchPaths.h"
 #include "Zone/Zone.h"
@@ -67,8 +68,10 @@ namespace stock_test
     inline std::unique_ptr<SearchPaths> LoadIw4xResources(const fs::path& mainDirectory)
     {
         auto searchPaths = std::make_unique<SearchPaths>();
-        for (const auto& directory : {mainDirectory / "iw4x" / "stage", mainDirectory})
+        for (const auto& directory : {mainDirectory / "iw4", mainDirectory})
         {
+            if (!fs::is_directory(directory))
+                continue;
             std::vector<fs::path> iwds;
             for (const auto& entry : fs::directory_iterator(directory))
             {
@@ -91,6 +94,33 @@ namespace stock_test
         auto zone = ZoneLoading::LoadZone((zoneDirectory / (name + ".ff")).string(), std::nullopt);
         REQUIRE(zone);
         return std::move(*zone);
+    }
+
+    inline void LoadIw4xStockZones(const fs::path& zoneDirectory,
+                                   std::vector<std::unique_ptr<Zone>>& owned,
+                                   std::vector<const Zone*>& zones,
+                                   const std::initializer_list<const char*> stockNames)
+    {
+        std::vector<std::string> names{"../iw3/common_mp"};
+        names.insert(names.end(), stockNames.begin(), stockNames.end());
+        names.emplace_back("../iw4/patch_mp");
+        names.emplace_back("../iw4/code_post_gfx_mp");
+        for (const auto& name : names)
+            zones.emplace_back(owned.emplace_back(LoadStockZone(zoneDirectory, name)).get());
+    }
+
+    inline void AddAdmittedTechniques(const fs::path& zoneDirectory, std::vector<std::unique_ptr<Zone>>& owned, std::vector<const Zone*>& zones)
+    {
+        std::vector<const Zone*> techniqueZones;
+        for (const std::string name : {"code_post_gfx", "common", "so_ghillies", "co_hunted"})
+        {
+            if (fs::exists(zoneDirectory / (name + ".ff")))
+                techniqueZones.emplace_back(owned.emplace_back(LoadStockZone(zoneDirectory, name)).get());
+        }
+        auto admitted = porting::iw3_iw4::CreateAdmittedTechniqueZone(porting::DestinationStock(zones), techniqueZones);
+        if (!admitted)
+            FAIL(admitted.error());
+        zones.emplace_back(owned.emplace_back(std::move(*admitted)).get());
     }
 
     inline std::string Generalize(const std::string& error)

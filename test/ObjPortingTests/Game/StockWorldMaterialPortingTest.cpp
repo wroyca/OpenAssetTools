@@ -478,7 +478,7 @@ namespace
         cases.emplace_back("wc/world_alpha_flag", "its game flags 0x92 are none of 0x52, 0x12, with or without the no-marks flag 0x4");
 
         world(*source, "wc/world_translucent_sort")->info.sortKey = 43;
-        cases.emplace_back("wc/world_translucent_sort", "its sort key 43 is not the opaque one, 4, nor a decal one");
+        cases.emplace_back("wc/world_translucent_sort", "its sort key 43 is not the opaque one, 4, the window inside one, 38, nor a decal one");
 
         auto* offset = world(*source, "wc/world_offset");
         for (auto i = 0u; i < offset->stateBitsCount; i++)

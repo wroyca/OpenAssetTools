@@ -400,7 +400,7 @@ namespace porting::iw3_iw4
     }
 
     std::expected<ConvertedWorld, std::string>
-        PortWorld(AssetPorter& porter, Zone& destination, const std::string& sourceMapName, const std::string& destinationMapName)
+        PortWorldAssets(AssetPorter& porter, Zone& destination, const std::string& sourceMapName, const std::string& destinationMapName)
     {
         const auto refuse = [&destination](std::string reason) -> std::expected<ConvertedWorld, std::string>
         {
@@ -442,13 +442,28 @@ namespace porting::iw3_iw4
         if (!script)
             return refuse(std::move(script).error());
         world.m_level_script = *script;
+        world.m_map_ents = destination.m_pools.GetAsset<IW4::AssetMapEnts>(world.m_bsp_name);
+        world.m_fx_world = destination.m_pools.GetAsset<IW4::AssetFxWorld>(world.m_bsp_name);
+        return world;
+    }
+
+    std::expected<ConvertedWorld, std::string>
+        PortWorld(AssetPorter& porter, Zone& destination, const std::string& sourceMapName, const std::string& destinationMapName)
+    {
+        const auto refuse = [&destination](std::string reason) -> std::expected<ConvertedWorld, std::string>
+        {
+            if (destination.IsValid())
+                destination.Invalidate(reason);
+            return std::unexpected(std::move(reason));
+        };
+
+        auto world = PortWorldAssets(porter, destination, sourceMapName, destinationMapName);
+        if (!world)
+            return world;
 
         porter.Complete();
         if (!destination.IsValid())
             return std::unexpected(destination.InvalidationReason());
-
-        world.m_map_ents = destination.m_pools.GetAsset<IW4::AssetMapEnts>(world.m_bsp_name);
-        world.m_fx_world = destination.m_pools.GetAsset<IW4::AssetFxWorld>(world.m_bsp_name);
 
         const auto errors = ValidateWorld(destination, destinationMapName);
         if (!errors.empty())

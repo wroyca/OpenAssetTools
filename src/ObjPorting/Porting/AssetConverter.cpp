@@ -15,4 +15,12 @@ namespace porting
 
         return nullptr;
     }
+
+    const IAssetConverter* FindAssetConverter(const GameId sourceGame, const GameId destinationGame, const XAssetInfoGeneric& sourceAsset)
+    {
+        if (sourceGame == GameId::IW3 && destinationGame == GameId::IW4)
+            return iw3_to_iw4::FindAssetConverter(sourceAsset);
+
+        return FindAssetConverter(sourceGame, destinationGame, sourceAsset.m_type);
+    }
 } // namespace porting
