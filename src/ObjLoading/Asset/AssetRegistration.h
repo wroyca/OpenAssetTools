@@ -7,6 +7,7 @@
 #include <memory>
 #include <string>
 #include <unordered_set>
+#include <vector>
 
 class GenericAssetRegistration
 {
@@ -29,7 +30,8 @@ protected:
     asset_type_t m_type;
     std::string m_name;
     void* m_asset;
-    std::unordered_set<XAssetInfoGeneric*> m_dependencies;
+    std::vector<XAssetInfoGeneric*> m_dependencies;
+    std::unordered_set<XAssetInfoGeneric*> m_dependency_lookup;
     std::unordered_set<scr_string_t> m_used_script_strings;
     std::unordered_set<IndirectAssetReference> m_indirect_asset_references;
 };

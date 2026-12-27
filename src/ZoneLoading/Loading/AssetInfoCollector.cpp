@@ -10,15 +10,7 @@ AssetInfoCollector::AssetInfoCollector(Zone& zone)
 
 std::vector<XAssetInfoGeneric*> AssetInfoCollector::GetDependencies() const
 {
-    std::vector<XAssetInfoGeneric*> dependencies;
-    if (!m_dependencies.empty())
-    {
-        dependencies.reserve(m_dependencies.size());
-        for (auto dependency : m_dependencies)
-            dependencies.push_back(dependency);
-    }
-
-    return dependencies;
+    return m_dependencies;
 }
 
 std::vector<scr_string_t> AssetInfoCollector::GetUsedScriptStrings() const
@@ -55,11 +47,8 @@ std::optional<XAssetInfoGeneric*> AssetInfoCollector::Visit_Dependency(const ass
     if (assetInfo == nullptr)
         return std::nullopt;
 
-    const auto existingEntry = m_dependencies.find(assetInfo);
-    if (existingEntry != m_dependencies.end())
-        return std::nullopt;
-
-    m_dependencies.emplace(assetInfo);
+    if (m_dependency_lookup.emplace(assetInfo).second)
+        m_dependencies.emplace_back(assetInfo);
 
     return std::nullopt;
 }
