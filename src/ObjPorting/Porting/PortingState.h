@@ -198,6 +198,7 @@ namespace porting
         void PermitMapOwnedSingleton(asset_type_t destinationAssetType, const std::string& assetName);
         void RecordSourceUse(const XAssetInfoGeneric& source, const std::string& destinationName);
         [[nodiscard]] std::optional<SourceOutcome> OutcomeOf(const XAssetInfoGeneric& source) const;
+        [[nodiscard]] std::vector<std::string> ConvertedDestinations(asset_type_t sourceAssetType) const;
         [[nodiscard]] const std::vector<RuntimeRequirement>& GetRuntimeRequirements() const;
 
         void Complete();

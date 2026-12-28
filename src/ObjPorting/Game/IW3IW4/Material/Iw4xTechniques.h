@@ -32,7 +32,8 @@ namespace porting::iw3_iw4
                                                           RuntimeCapability::IW4X_IW3_SOUND_PITCH,
                                                           RuntimeCapability::IW4X_IW3_OLDSCHOOL_PICKUPS,
                                                           RuntimeCapability::IW4X_IW3_TURRET_USE,
-                                                          RuntimeCapability::IW4X_IW3_GLOBAL_EFFECTS};
+                                                          RuntimeCapability::IW4X_IW3_GLOBAL_EFFECTS,
+                                                          RuntimeCapability::IW4X_IW3_GAMMA_BLEND};
 
     inline std::vector<RuntimeCapability> Iw4xRuntimeCapabilities()
     {

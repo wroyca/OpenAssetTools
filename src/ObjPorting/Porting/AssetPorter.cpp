@@ -93,6 +93,11 @@ std::optional<SourceOutcome> AssetPorter::OutcomeOf(const XAssetInfoGeneric& sou
     return m_state.OutcomeOf(*source);
 }
 
+std::vector<std::string> AssetPorter::ConvertedDestinations(const asset_type_t sourceAssetType) const
+{
+    return m_state.ConvertedDestinations(sourceAssetType);
+}
+
 void AssetPorter::PermitMapOwnedSingleton(const asset_type_t destinationAssetType, const std::string& assetName)
 {
     m_state.PermitMapOwnedSingleton(destinationAssetType, assetName);

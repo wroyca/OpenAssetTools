@@ -37,6 +37,7 @@ namespace porting
         [[nodiscard]] const DestinationStock& GetDestinationStock() const;
         [[nodiscard]] std::string MapOwnedDestinationName(const std::string& sourceAssetName) const;
         [[nodiscard]] std::optional<SourceOutcome> OutcomeOf(const XAssetInfoGeneric& sourceAsset) const;
+        [[nodiscard]] std::vector<std::string> ConvertedDestinations(asset_type_t sourceAssetType) const;
         void PermitMapOwnedSingleton(asset_type_t destinationAssetType, const std::string& assetName);
         void ExpectDestinationNames(const XAssetInfoGeneric& sourceAsset, const std::vector<std::string>& destinationAssetNames);
         void RequirePlannedSources();

@@ -1,6 +1,7 @@
 #include "FastfileConversionIW3ToIW4.h"
 
 #include "Game/IW3/IW3.h"
+#include "Game/IW3IW4/RawFileText.h"
 #include "Game/IW3IW4/ScriptCompatibility.h"
 #include "Game/IW3IW4/ScriptReferences.h"
 #include "Game/IW3IW4/WorldCompatibility.h"
@@ -209,6 +210,7 @@ namespace porting::iw3_iw4
                     return std::move(m_result);
                 }
                 Convert();
+                AddGammaBlendMaterials();
                 Account();
                 m_result.m_capabilities = CapabilityManifest(m_porter.RuntimeRequirements(),
                                                              [this](const RuntimeRequirement& requirement)
@@ -775,6 +777,56 @@ namespace porting::iw3_iw4
                 const auto name = Normalized(source.m_name);
                 return (IsWorldType(source.m_type) && name == Normalized(WorldBspName(m_source_map)))
                        || (source.m_type == IW3::ASSET_TYPE_RAWFILE && name == LevelScript(m_source_map));
+            }
+
+            void AddGammaBlendMaterials()
+            {
+                if (!m_world_converted || !m_destination.IsValid())
+                    return;
+                auto* record = m_destination.m_pools.GetAsset<IW4::AssetRawFile>(WorldCompatibilityRecordName(m_result.m_bsp_name));
+                if (!record || !record->Asset())
+                    return;
+                const auto text = Iw4RawFileText(*record->Asset());
+                if (!text)
+                {
+                    Failed("the compatibility record of the world can't be decompressed");
+                    return;
+                }
+                auto compatibility = ReadWorldCompatibility(*text);
+                if (!compatibility)
+                {
+                    Failed(std::format("the compatibility record of the world can't be read back: {}", compatibility.error()));
+                    return;
+                }
+                if (!compatibility->m_iw3_fog_blend)
+                    return;
+
+                std::set<std::string> materials;
+                for (const auto& name : m_porter.ConvertedDestinations(IW3::ASSET_TYPE_MATERIAL))
+                {
+                    const auto* material = m_destination.m_pools.GetAsset<IW4::AssetMaterial>(name);
+                    if (!material || !material->Asset()->stateBitsTable)
+                        continue;
+                    const auto& asset = *material->Asset();
+                    for (auto i = 0u; i < asset.stateBitsCount; i++)
+                    {
+                        const auto& bits = asset.stateBitsTable[i].loadBits.structured;
+                        if (bits.blendOpRgb != 0u && bits.gammaWrite != 0u)
+                        {
+                            materials.emplace(name);
+                            break;
+                        }
+                    }
+                }
+                if (materials.empty())
+                    return;
+
+                compatibility->m_iw3_gamma_blend_materials.assign(materials.begin(), materials.end());
+                const auto written = WriteWorldCompatibility(*compatibility);
+                auto* raw = record->Asset();
+                raw->compressedLen = 0;
+                raw->data.buffer = m_destination.Memory().Dup(written.c_str());
+                raw->len = static_cast<int>(written.size());
             }
 
             bool IsWorldRequirement(const RuntimeRequirement& requirement) const

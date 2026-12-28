@@ -1463,6 +1463,17 @@ void PortingState::RecordSourceUse(const XAssetInfoGeneric& source, const std::s
     m_source_uses.try_emplace(&source, destinationName);
 }
 
+std::vector<std::string> PortingState::ConvertedDestinations(const asset_type_t sourceAssetType) const
+{
+    std::vector<std::string> destinations;
+    for (const auto& conversion : m_conversions)
+    {
+        if (conversion->GetStatus() == Conversion::Status::CONVERTED && conversion->GetSource() && conversion->GetSource()->m_type == sourceAssetType)
+            destinations.emplace_back(conversion->GetDestinationName());
+    }
+    return destinations;
+}
+
 std::optional<SourceOutcome> PortingState::OutcomeOf(const XAssetInfoGeneric& source) const
 {
     for (auto conversion = m_conversions_by_source.lower_bound(std::make_pair(&source, std::string()));

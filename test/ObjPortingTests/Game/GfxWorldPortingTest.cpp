@@ -623,6 +623,8 @@ namespace
         const auto compatibility = porting::iw3_iw4::ReadWorldCompatibility(std::string_view(record->Asset()->data.buffer, record->Asset()->len));
         REQUIRE(compatibility);
         CHECK(compatibility->m_iw3_reflection_probes);
+        CHECK(compatibility->m_iw3_fog_blend);
+        CHECK(compatibility->m_iw3_glow);
     }
 
     TEST_CASE("IW3 GfxWorlds that IW4 cannot represent are refused before anything is registered", "[porting][iw3][iw4][gfxworld]")
@@ -1512,10 +1514,35 @@ namespace
                                       return record.m_capability == porting::RuntimeCapability::IW4X_IW3_REFLECTION_PROBES && record.m_world
                                              && record.m_side == porting::RuntimeSide::RENDERER;
                                   }));
+        CHECK(std::ranges::any_of(result.m_capabilities,
+                                  [](const porting::CapabilityRecord& record)
+                                  {
+                                      return record.m_capability == porting::RuntimeCapability::IW4X_IW3_GAMMA_BLEND && record.m_world
+                                             && record.m_side == porting::RuntimeSide::RENDERER;
+                                  }));
 
         source.reset();
         const auto loaded = WriteAndLoad(destination);
         CHECK(porting::iw3_iw4::ValidateWorld(*loaded, "mp_iw3_fixture").empty());
+        {
+            const auto* record = loaded->m_pools.GetAsset<IW4::AssetRawFile>(porting::iw3_iw4::WorldCompatibilityRecordName("maps/mp/mp_iw3_fixture.d3dbsp"));
+            REQUIRE(record);
+            const auto compatibility = porting::iw3_iw4::ReadWorldCompatibility(std::string_view(record->Asset()->data.buffer, record->Asset()->len));
+            REQUIRE(compatibility);
+            CHECK(compatibility->m_iw3_fog_blend);
+            CHECK(compatibility->m_iw3_glow);
+            std::set<std::string> blended;
+            for (const auto* material : loaded->m_pools.PoolAssets<IW4::AssetMaterial>())
+            {
+                for (auto i = 0u; i < material->Asset()->stateBitsCount; i++)
+                {
+                    const auto& bits = material->Asset()->stateBitsTable[i].loadBits.structured;
+                    if (bits.blendOpRgb != 0u && bits.gammaWrite != 0u)
+                        blended.emplace(material->m_name);
+                }
+            }
+            CHECK(std::set<std::string>(compatibility->m_iw3_gamma_blend_materials.begin(), compatibility->m_iw3_gamma_blend_materials.end()) == blended);
+        }
         const auto* table = loaded->m_pools.GetAsset<IW4::AssetImpactFx>("");
         REQUIRE(table);
         const auto* effect = table->Asset()->table[0].nonflesh[1];

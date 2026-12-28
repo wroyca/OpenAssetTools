@@ -387,8 +387,26 @@ namespace porting::iw3_iw4
                     const auto compatibility = ReadWorldCompatibility(*text);
                     check.Require(compatibility.has_value(), "the world record can't be read: {}", compatibility ? std::string() : compatibility.error());
                     if (compatibility)
+                    {
                         check.Require(!compatibility->m_iw3_reflection_probes || draw.reflectionProbeCount > 0,
                                       "the world record declares IW3 reflection probes and the GfxWorld has none");
+                        check.Require(compatibility->m_iw3_gamma_blend_materials.empty() || compatibility->m_iw3_fog_blend,
+                                      "the world record names materials to blend the IW3 way without asking for the IW3 fog blend");
+                        for (const auto& name : compatibility->m_iw3_gamma_blend_materials)
+                        {
+                            const auto* material = Find<IW4::AssetMaterial>(zone, name);
+                            auto blends = false;
+                            if (material && material->Asset() && material->Asset()->stateBitsTable)
+                            {
+                                for (auto i = 0u; i < material->Asset()->stateBitsCount && !blends; i++)
+                                {
+                                    const auto& bits = material->Asset()->stateBitsTable[i].loadBits.structured;
+                                    blends = bits.blendOpRgb != 0u && bits.gammaWrite != 0u;
+                                }
+                            }
+                            check.Require(blends, R"(the world record names the material "{}" to blend the IW3 way, and the zone holds no such blended material)", name);
+                        }
+                    }
                 }
             }
         }

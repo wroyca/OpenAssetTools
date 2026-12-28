@@ -675,6 +675,13 @@ namespace porting::iw3_to_iw4
 
         WorldCompatibility compatibility;
         compatibility.m_iw3_reflection_probes = source.reflectionProbeCount > 0u && conversion.HasCapability(RuntimeCapability::IW4X_IW3_REFLECTION_PROBES);
+        if (conversion.HasCapability(RuntimeCapability::IW4X_IW3_GAMMA_BLEND))
+        {
+            if (auto error = conversion.RequireCapability(RuntimeCapability::IW4X_IW3_GAMMA_BLEND, IW4::ASSET_TYPE_GFXWORLD))
+                return std::unexpected(std::move(*error));
+            compatibility.m_iw3_fog_blend = true;
+            compatibility.m_iw3_glow = true;
+        }
         if (auto error = AddWorldCompatibility(conversion, compatibility))
             return std::unexpected(std::move(*error));
 

@@ -1372,11 +1372,27 @@ namespace
         CHECK(text == "iw4x world compatibility 1\nrenderer iw3_reflection_probes\n");
         CHECK(ReadWorldCompatibility(text) == WorldCompatibility{.m_iw3_reflection_probes = true});
         CHECK(ReadWorldCompatibility("iw4x world compatibility 1\n") == WorldCompatibility{});
+        const auto both = WriteWorldCompatibility(WorldCompatibility{.m_iw3_reflection_probes = true, .m_iw3_fog_blend = true});
+        CHECK(both == "iw4x world compatibility 1\nrenderer iw3_reflection_probes\nrenderer iw3_fog_blend\n");
+        CHECK(ReadWorldCompatibility(both) == WorldCompatibility{.m_iw3_reflection_probes = true, .m_iw3_fog_blend = true});
+        CHECK(ReadWorldCompatibility("iw4x world compatibility 1\nrenderer iw3_fog_blend\n") == WorldCompatibility{.m_iw3_fog_blend = true});
+        const WorldCompatibility blended{.m_iw3_fog_blend = true, .m_iw3_glow = true, .m_iw3_gamma_blend_materials = {"porting_iw3_a", "gfx_b"}};
+        const auto blendedText = WriteWorldCompatibility(blended);
+        CHECK(blendedText
+              == "iw4x world compatibility 1\nrenderer iw3_fog_blend\nrenderer iw3_glow\nrenderer iw3_gamma_blend porting_iw3_a\nrenderer iw3_gamma_blend gfx_b\n");
+        CHECK(ReadWorldCompatibility("iw4x world compatibility 1\nrenderer iw3_glow\n") == WorldCompatibility{.m_iw3_glow = true});
+        CHECK(ReadWorldCompatibility(blendedText) == blended);
         for (const auto* refused : {"",
                                     "iw4x world compatibility 2\nrenderer iw3_reflection_probes\n",
                                     "iw4x world compatibility 1\niw3_reflection_probes\n",
                                     "iw4x world compatibility 1\nrenderer iw3_reflection_probes\nrenderer iw3_reflection_probes\n",
-                                    "iw4x world compatibility 1\nrenderer iw3_fog\n"})
+                                    "iw4x world compatibility 1\nrenderer iw3_fog\n",
+                                    "iw4x world compatibility 1\nrenderer iw3_fog_blend\nrenderer iw3_fog_blend\n",
+                                    "iw4x world compatibility 1\nrenderer iw3_glow\nrenderer iw3_glow\n",
+                                    "iw4x world compatibility 1\nrenderer iw3_glow x\n",
+                                    "iw4x world compatibility 1\nrenderer iw3_gamma_blend\n",
+                                    "iw4x world compatibility 1\nrenderer iw3_gamma_blend a b\n",
+                                    "iw4x world compatibility 1\nrenderer iw3_gamma_blend a\nrenderer iw3_gamma_blend a\n"})
         {
             CAPTURE(refused);
             CHECK(!ReadWorldCompatibility(refused));

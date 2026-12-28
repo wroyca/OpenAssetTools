@@ -24,6 +24,7 @@ namespace porting
         IW4X_IW3_OLDSCHOOL_PICKUPS,
         IW4X_IW3_TURRET_USE,
         IW4X_IW3_GLOBAL_EFFECTS,
+        IW4X_IW3_GAMMA_BLEND,
     };
 
     constexpr const char* RuntimeCapabilityName(const RuntimeCapability capability)
@@ -60,6 +61,8 @@ namespace porting
             return "IW4x IW3 turret use";
         case RuntimeCapability::IW4X_IW3_GLOBAL_EFFECTS:
             return "IW4x IW3 global effects service";
+        case RuntimeCapability::IW4X_IW3_GAMMA_BLEND:
+            return "IW4x IW3 gamma-space blending";
         }
         return "unknown";
     }
