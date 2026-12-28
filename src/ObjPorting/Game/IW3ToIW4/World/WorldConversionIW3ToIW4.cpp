@@ -12,6 +12,7 @@
 #include <cmath>
 #include <format>
 #include <optional>
+#include <set>
 #include <string_view>
 
 namespace porting::iw3_iw4
@@ -316,8 +317,15 @@ namespace porting::iw3_iw4
             for (auto i = 0u; i < gfxWorld.dpvs.smodelCount; i++)
             {
                 const auto* model = gfxWorld.dpvs.smodelDrawInsts[i].model;
-                if (model)
-                    check.Require(model->name && Holds<IW4::AssetXModel>(zone, model->name), "static model {} draws a model the zone doesn't hold", i);
+                if (!model)
+                    continue;
+                check.Require(model->name && Holds<IW4::AssetXModel>(zone, model->name), "static model {} draws a model the zone doesn't hold", i);
+                for (auto lod = 0u; lod < model->numLods; lod++)
+                    check.Require(model->lodInfo[lod].numsurfs <= 16u,
+                                  "static model {} draws {} surfaces in level of detail {}, and IW4 encodes at most 16 in a static model's draw",
+                                  i,
+                                  model->lodInfo[lod].numsurfs,
+                                  lod);
             }
             for (auto i = 0u; i < clipMap.numStaticModels; i++)
             {
@@ -327,16 +335,35 @@ namespace porting::iw3_iw4
                               i);
                 if (!collision.xmodel || !collision.xmodel->name)
                     continue;
+                std::set<const void*> undrawn;
+                if (collision.xmodel->numLods && collision.xmodel->lodInfo[0].modelSurfs)
+                {
+                    const auto& surfaces = *collision.xmodel->lodInfo[0].modelSurfs;
+                    for (auto s = 0u; s < collision.xmodel->lodInfo[0].numsurfs; s++)
+                        undrawn.emplace(surfaces.surfs[s].verts0);
+                }
                 auto drawn = false;
                 for (auto j = 0u; j < gfxWorld.dpvs.smodelCount && !drawn; j++)
                 {
                     const auto& draw = gfxWorld.dpvs.smodelDrawInsts[j];
-                    if (!draw.model || !draw.model->name || std::string_view(draw.model->name) != collision.xmodel->name)
+                    if (!draw.model || !draw.model->name)
                         continue;
                     auto close = true;
                     for (auto axis = 0; axis < 3; axis++)
                         close &= std::fabs(draw.placement.origin[axis] - collision.origin[axis]) <= 0.5f;
-                    drawn = close;
+                    if (!close)
+                        continue;
+                    if (std::string_view(draw.model->name) == collision.xmodel->name)
+                    {
+                        drawn = true;
+                        continue;
+                    }
+                    if (undrawn.empty() || !draw.model->numLods || !draw.model->lodInfo[0].modelSurfs)
+                        continue;
+                    const auto& surfaces = *draw.model->lodInfo[0].modelSurfs;
+                    for (auto s = 0u; s < draw.model->lodInfo[0].numsurfs; s++)
+                        undrawn.erase(surfaces.surfs[s].verts0);
+                    drawn = undrawn.empty();
                 }
                 check.Require(drawn, R"(collision static model {} ("{}") has no drawn static model of the same model and origin)", i, collision.xmodel->name);
             }

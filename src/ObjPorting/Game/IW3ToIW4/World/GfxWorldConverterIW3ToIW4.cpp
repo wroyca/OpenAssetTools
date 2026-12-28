@@ -11,6 +11,7 @@
 #include "Game/IW3IW4/WorldBrushPlan.h"
 #include "Game/IW3IW4/WorldCompatibility.h"
 #include "Game/IW3IW4/WorldModelTransfer.h"
+#include "Game/IW3IW4/XModel/XModelTransfer.h"
 #include "ReflectionProbeConverterIW3ToIW4.h"
 
 #include <algorithm>
@@ -31,6 +32,7 @@ namespace porting::iw3_to_iw4
     {
         constexpr auto MAX_PROBES = 0xFFu;
         constexpr auto WORLD_FOG_PREFERENCE = std::array{1u, 3u, 2u};
+        constexpr auto IW4_STATIC_MODEL_LOD_SURFACES = 16u;
 
         static_assert(sizeof(IW3::GfxWorldVertex) == sizeof(IW4::GfxWorldVertex));
         static_assert(sizeof(IW3::GfxLightGridEntry) == sizeof(IW4::GfxLightGridEntry));
@@ -204,6 +206,140 @@ namespace porting::iw3_to_iw4
                 }
             }
             return regions;
+        }
+
+        unsigned StaticModelPartCount(const IW4::XModel& model)
+        {
+            auto parts = 1u;
+            for (auto lod = 0u; lod < model.numLods; lod++)
+                parts = std::max(parts, (model.lodInfo[lod].numsurfs + IW4_STATIC_MODEL_LOD_SURFACES - 1u) / IW4_STATIC_MODEL_LOD_SURFACES);
+            return parts;
+        }
+
+        std::expected<std::vector<IW4::XModel*>, std::string> SplitStaticModel(ConversionContext& conversion,
+                                                                              const IW3::XModel& sourceModel,
+                                                                              const IW4::XModel& model,
+                                                                              const unsigned partCount,
+                                                                              GenericAssetRegistration& registration)
+        {
+            auto& memory = conversion.GetMemory();
+            const auto* asset = conversion.GetDestinationZone().m_pools.GetAsset<IW4::AssetXModel>(model.name);
+            if (!asset || asset->Asset() != &model)
+                return std::unexpected(std::format(R"(its model "{}" draws more than {} surfaces in a level of detail, which IW4 can't draw as one static model, and the destination zone doesn't hold it to draw it in parts)",
+                                                   model.name,
+                                                   IW4_STATIC_MODEL_LOD_SURFACES));
+            const auto source = conversion.ResolveSourceDependency(IW3::ASSET_TYPE_XMODEL, &sourceModel);
+            if (!source)
+                return std::unexpected(source.error());
+
+            std::vector<IW4::XModel*> parts;
+            for (auto p = 0u; p < partCount; p++)
+            {
+                const auto first = p * IW4_STATIC_MODEL_LOD_SURFACES;
+                auto lods = 0u;
+                while (lods < model.numLods && model.lodInfo[lods].numsurfs > first)
+                    lods++;
+                for (auto lod = lods; lod < model.numLods; lod++)
+                {
+                    if (model.lodInfo[lod].numsurfs > first)
+                        return std::unexpected(std::format(R"(its model "{}" has more surfaces in level of detail {} than in level of detail {}, so its parts of {} surfaces don't keep its levels of detail)",
+                                                           model.name,
+                                                           lod,
+                                                           lods,
+                                                           IW4_STATIC_MODEL_LOD_SURFACES));
+                }
+
+                const auto name = PrivateAssetName(**source, {}, std::format("static model part {}", p));
+                if (auto error = conversion.ReserveOutput(IW4::ASSET_TYPE_XMODEL, name))
+                    return std::unexpected(std::format(R"(part {} of its model "{}" can't be created: {})", p, model.name, *error));
+
+                auto* part = memory.Alloc<IW4::XModel>();
+                *part = model;
+                part->name = memory.Dup(name.c_str());
+
+                auto surfaceCount = 0u;
+                for (auto lod = 0u; lod < lods; lod++)
+                    surfaceCount += std::min(IW4_STATIC_MODEL_LOD_SURFACES, model.lodInfo[lod].numsurfs - first);
+                part->materialHandles = memory.Alloc<IW4::Material*>(surfaceCount);
+
+                AssetRegistration<IW4::AssetXModel> partRegistration(name, part);
+                auto next = 0u;
+                for (auto lod = 0u; lod < std::extent_v<decltype(model.lodInfo)>; lod++)
+                {
+                    auto& info = part->lodInfo[lod];
+                    if (lod >= lods)
+                    {
+                        info.numsurfs = 0;
+                        info.surfIndex = 0;
+                        info.modelSurfs = nullptr;
+                        continue;
+                    }
+
+                    const auto& from = model.lodInfo[lod];
+                    const auto count = std::min(IW4_STATIC_MODEL_LOD_SURFACES, from.numsurfs - first);
+                    auto* surfaces = memory.Alloc<IW4::XModelSurfs>();
+                    surfaces->name = memory.Dup(std::format("{}_lod{}", name, lod).c_str());
+                    surfaces->numsurfs = static_cast<std::uint16_t>(count);
+                    surfaces->surfs = from.modelSurfs->surfs + first;
+                    for (auto i = 0u; i < count; i++)
+                        AddPartBits(surfaces->partBits, surfaces->surfs[i].partBits);
+                    info.numsurfs = static_cast<std::uint16_t>(count);
+                    info.surfIndex = static_cast<std::uint16_t>(next);
+                    info.modelSurfs = surfaces;
+
+                    for (auto i = 0u; i < count; i++)
+                    {
+                        auto* material = model.materialHandles[from.surfIndex + first + i];
+                        part->materialHandles[next + i] = material;
+                        for (auto* dependency : asset->m_dependencies)
+                        {
+                            if (dependency->m_type == IW4::ASSET_TYPE_MATERIAL && dependency->m_ptr == material)
+                            {
+                                partRegistration.AddDependency(dependency);
+                                break;
+                            }
+                        }
+                    }
+                    next += count;
+                }
+
+                part->numsurfs = static_cast<unsigned char>(surfaceCount);
+                part->numLods = static_cast<unsigned char>(lods);
+                part->collLod = -1;
+                part->collSurfs = nullptr;
+                part->numCollSurfs = 0;
+                part->contents = 0;
+                part->physPreset = nullptr;
+                part->physCollmap = nullptr;
+
+                auto added = conversion.AddOutput(name, std::move(partRegistration));
+                if (!added)
+                    return std::unexpected(std::format(R"(part {} of its model "{}" could not be added: {})", p, model.name, added.error()));
+                registration.AddDependency(*added);
+                parts.emplace_back(part);
+            }
+            return parts;
+        }
+
+        std::uint16_t* WithStaticModelParts(MemoryManager& memory,
+                                            const std::uint16_t* indexes,
+                                            const unsigned count,
+                                            const std::vector<std::vector<unsigned>>& partsOf,
+                                            unsigned& newCount)
+        {
+            std::vector<std::uint16_t> result;
+            for (auto i = 0u; i < count; i++)
+            {
+                result.emplace_back(indexes[i]);
+                for (const auto part : partsOf[indexes[i]])
+                    result.emplace_back(static_cast<std::uint16_t>(part));
+            }
+            newCount = static_cast<unsigned>(result.size());
+            if (result.empty())
+                return nullptr;
+            auto* copy = memory.Alloc<std::uint16_t>(result.size());
+            std::ranges::copy(result, copy);
+            return copy;
         }
 
         void AllocateRuntimeData(IW4::GfxWorld& world, MemoryManager& memory)
@@ -629,8 +765,47 @@ namespace porting::iw3_to_iw4
         const auto publicNames = PublicWorldNames(FindSourceMapEnts(conversion, sourceAsset.m_name), conversion.SourceZones());
         if (sourceDpvs.smodelCount)
         {
-            dpvs.smodelInsts = memory.Alloc<IW4::GfxStaticModelInst>(sourceDpvs.smodelCount);
-            dpvs.smodelDrawInsts = memory.Alloc<IW4::GfxStaticModelDrawInst>(sourceDpvs.smodelCount);
+            std::vector<IW4::XModel*> models(sourceDpvs.smodelCount);
+            std::map<const IW4::XModel*, std::vector<IW4::XModel*>> partsOfModel;
+            std::vector<std::pair<unsigned, IW4::XModel*>> extraParts;
+            std::vector<std::vector<unsigned>> partsOf(sourceDpvs.smodelCount);
+            for (auto i = 0u; i < sourceDpvs.smodelCount; i++)
+            {
+                const auto& from = sourceDpvs.smodelDrawInsts[i];
+                auto model = PortWorldModel(conversion, from.model, publicNames, registration);
+                if (!model)
+                    return std::unexpected(std::format("the model of its static model {} could not be ported: {}", i, model.error()));
+                models[i] = *model;
+                const auto partCount = StaticModelPartCount(**model);
+                if (partCount == 1u)
+                    continue;
+
+                auto parts = partsOfModel.find(*model);
+                if (parts == partsOfModel.end())
+                {
+                    auto split = SplitStaticModel(conversion, *from.model, **model, partCount, registration);
+                    if (!split)
+                        return std::unexpected(std::format("its static model {} can't be drawn: {}", i, split.error()));
+                    parts = partsOfModel.emplace(*model, std::move(*split)).first;
+                }
+                models[i] = parts->second[0];
+                for (auto p = 1u; p < parts->second.size(); p++)
+                {
+                    partsOf[i].emplace_back(sourceDpvs.smodelCount + static_cast<unsigned>(extraParts.size()));
+                    extraParts.emplace_back(i, parts->second[p]);
+                }
+            }
+
+            const auto smodelCount = sourceDpvs.smodelCount + static_cast<unsigned>(extraParts.size());
+            if (smodelCount > std::numeric_limits<std::uint16_t>::max() + 1u)
+                return std::unexpected(std::format("drawing its static models in parts of {} surfaces takes {} static models, more than IW4 indexes",
+                                                   IW4_STATIC_MODEL_LOD_SURFACES,
+                                                   smodelCount));
+            dpvs.smodelCount = smodelCount;
+            dpvs.smodelVisDataCount = (smodelCount + 127u) / 128u * 4u;
+
+            dpvs.smodelInsts = memory.Alloc<IW4::GfxStaticModelInst>(smodelCount);
+            dpvs.smodelDrawInsts = memory.Alloc<IW4::GfxStaticModelDrawInst>(smodelCount);
             for (auto i = 0u; i < sourceDpvs.smodelCount; i++)
             {
                 const auto& inst = sourceDpvs.smodelInsts[i];
@@ -638,11 +813,7 @@ namespace porting::iw3_to_iw4
                 auto& to = dpvs.smodelDrawInsts[i];
                 dpvs.smodelInsts[i].bounds = EnclosingBounds(inst.mins, inst.maxs);
                 LightingOrigin(inst, dpvs.smodelInsts[i].lightingOrigin);
-
-                auto model = PortWorldModel(conversion, from.model, publicNames, registration);
-                if (!model)
-                    return std::unexpected(std::format("the model of its static model {} could not be ported: {}", i, model.error()));
-                to.model = *model;
+                to.model = models[i];
                 std::memcpy(to.placement.origin, from.placement.origin, sizeof(to.placement.origin));
                 std::memcpy(to.placement.axis, from.placement.axis, sizeof(to.placement.axis));
                 to.placement.scale = from.placement.scale;
@@ -654,6 +825,39 @@ namespace porting::iw3_to_iw4
                                              | (inst.groundLighting.packed ? IW4_SMODEL_GROUND_LIGHTING : 0u));
                 to.firstMtlSkinIndex = 0;
                 to.groundLighting.packed = inst.groundLighting.packed;
+            }
+            for (auto e = 0u; e < extraParts.size(); e++)
+            {
+                const auto [original, part] = extraParts[e];
+                const auto index = sourceDpvs.smodelCount + e;
+                dpvs.smodelInsts[index] = dpvs.smodelInsts[original];
+                dpvs.smodelDrawInsts[index] = dpvs.smodelDrawInsts[original];
+                dpvs.smodelDrawInsts[index].model = part;
+            }
+
+            if (!extraParts.empty())
+            {
+                for (auto c = 0; c < world->dpvsPlanes.cellCount; c++)
+                {
+                    for (auto n = 0; n < world->aabbTreeCounts[c]; n++)
+                    {
+                        auto& node = world->aabbTrees[c].aabbTree[n];
+                        auto count = 0u;
+                        node.smodelIndexes = WithStaticModelParts(memory, node.smodelIndexes, node.smodelIndexCount, partsOf, count);
+                        if (count > std::numeric_limits<std::uint16_t>::max())
+                            return std::unexpected(std::format("node {} of the tree of cell {} would draw {} static models with their parts", n, c, count));
+                        node.smodelIndexCount = static_cast<std::uint16_t>(count);
+                    }
+                }
+                for (auto l = 0u; l < source.primaryLightCount; l++)
+                {
+                    auto& geometry = world->shadowGeom[l];
+                    auto count = 0u;
+                    geometry.smodelIndex = WithStaticModelParts(memory, geometry.smodelIndex, geometry.smodelCount, partsOf, count);
+                    if (count > std::numeric_limits<std::uint16_t>::max())
+                        return std::unexpected(std::format("the shadow geometry of primary light {} would cast {} static models with their parts", l, count));
+                    geometry.smodelCount = static_cast<std::uint16_t>(count);
+                }
             }
         }
 

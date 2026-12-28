@@ -627,6 +627,89 @@ namespace
         CHECK(compatibility->m_iw3_glow);
     }
 
+    TEST_CASE("A static model with more than 16 surfaces in a level of detail is drawn as parts of at most 16 surfaces", "[porting][iw3][iw4][gfxworld]")
+    {
+        auto source = CreateSourceZone(GameId::IW3, "GfxWorldSource");
+        auto& zone = *source;
+        AddFixture(zone,
+                   [&zone](IW3::GfxWorld& world, Fixture& fixture)
+                   {
+                       ModelSpec spec = STATIC_MODEL_SPEC;
+                       spec.m_surfaces.clear();
+                       for (auto i = 0u; i < 17u; i++)
+                           spec.m_surfaces.emplace_back(SurfaceSpec{.m_material = i % 2u});
+                       auto* tower = AddIW3Model(zone, "fixture_tower", spec, {fixture.m_dependencies[0], fixture.m_dependencies[2]}, nullptr, false);
+                       fixture.m_dependencies.emplace_back(tower);
+                       world.dpvs.smodelDrawInsts[1].model = static_cast<IW3::XModel*>(tower->m_ptr);
+                   });
+        const auto stock = CreateStock(false);
+
+        Destination destination(GameId::IW4, "mp_fixture");
+        {
+            porting::AssetPorter porter(porting::SourceScope(*source), destination.m_context, StockOf(*stock, true));
+            const auto result = porter.Port<IW3::AssetGfxWorld>(BSP);
+            INFO((result ? std::string() : result.error()));
+            REQUIRE(result);
+            porter.Complete();
+        }
+        source.reset();
+
+        const auto loaded = WriteAndLoad(destination);
+        const auto* asset = loaded->m_pools.GetAsset<IW4::AssetGfxWorld>(BSP);
+        REQUIRE(asset);
+        const auto& world = *asset->Asset();
+        const auto& dpvs = world.dpvs;
+        const auto* tower = loaded->m_pools.GetAsset<IW4::AssetXModel>("fixture_tower");
+        REQUIRE(tower);
+        REQUIRE(tower->Asset()->lodInfo[0].numsurfs == 17u);
+
+        REQUIRE(dpvs.smodelCount == 3u);
+        CHECK(dpvs.smodelVisDataCount * 32u >= dpvs.smodelCount);
+        CHECK(std::string(dpvs.smodelDrawInsts[0].model->name) == TREE_MODEL);
+        const auto* first = dpvs.smodelDrawInsts[1].model;
+        const auto* second = dpvs.smodelDrawInsts[2].model;
+        REQUIRE(first != tower->Asset());
+        REQUIRE(second != tower->Asset());
+        CHECK(loaded->m_pools.GetAsset<IW4::AssetXModel>(first->name));
+        CHECK(loaded->m_pools.GetAsset<IW4::AssetXModel>(second->name));
+        CHECK(std::string(first->name) != std::string(second->name));
+        REQUIRE(first->numLods == 1u);
+        REQUIRE(second->numLods == 1u);
+        REQUIRE(first->lodInfo[0].numsurfs == 16u);
+        REQUIRE(second->lodInfo[0].numsurfs == 1u);
+        CHECK(first->numsurfs == 16u);
+        CHECK(second->numsurfs == 1u);
+        CHECK(first->numCollSurfs == 0);
+        CHECK(second->physCollmap == nullptr);
+        for (auto i = 0u; i < 16u; i++)
+            CHECK(first->materialHandles[i] == tower->Asset()->materialHandles[i]);
+        CHECK(second->materialHandles[0] == tower->Asset()->materialHandles[16]);
+        CHECK(first->lodInfo[0].modelSurfs->surfs[15].verts0[0].xyz.x == 240.0f);
+        CHECK(second->lodInfo[0].modelSurfs->surfs[0].verts0[0].xyz.x == 256.0f);
+
+        for (const auto part : {1u, 2u})
+        {
+            const auto& draw = dpvs.smodelDrawInsts[part];
+            CHECK(draw.placement.origin[0] == 325.0f);
+            CHECK(draw.placement.scale == 0.75f);
+            CHECK(draw.cullDist == dpvs.smodelDrawInsts[1].cullDist);
+            CHECK(draw.primaryLightIndex == 2);
+            CHECK(dpvs.smodelInsts[part].lightingOrigin[0] == 325.0f);
+            CHECK(draw.groundLighting.packed == 0xFF806040u);
+        }
+
+        const auto& tree = world.aabbTrees[1].aabbTree[0];
+        REQUIRE(tree.smodelIndexCount == 2u);
+        CHECK(tree.smodelIndexes[0] == 1u);
+        CHECK(tree.smodelIndexes[1] == 2u);
+        CHECK(world.aabbTrees[0].aabbTree[2].smodelIndexCount == 1u);
+        CHECK(world.aabbTrees[0].aabbTree[2].smodelIndexes[0] == 0u);
+        REQUIRE(world.shadowGeom[1].smodelCount == 3u);
+        CHECK(world.shadowGeom[1].smodelIndex[0] == 0u);
+        CHECK(world.shadowGeom[1].smodelIndex[1] == 1u);
+        CHECK(world.shadowGeom[1].smodelIndex[2] == 2u);
+    }
+
     TEST_CASE("IW3 GfxWorlds that IW4 cannot represent are refused before anything is registered", "[porting][iw3][iw4][gfxworld]")
     {
         SECTION("an index beyond its surface's vertices")
