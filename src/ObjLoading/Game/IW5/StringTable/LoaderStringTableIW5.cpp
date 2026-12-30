@@ -29,6 +29,9 @@ namespace
             if (!stringTable)
                 return AssetCreationResult::Failure();
 
+            if (!stringTable->values)
+                stringTable->values = m_memory.Alloc<StringTableCell>(1u);
+
             return AssetCreationResult::Success(context.AddAsset<AssetStringTable>(assetName, stringTable));
         }
 
