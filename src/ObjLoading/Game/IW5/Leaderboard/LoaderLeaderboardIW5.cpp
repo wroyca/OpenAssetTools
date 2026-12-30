@@ -15,6 +15,8 @@ using namespace IW5;
 
 namespace
 {
+    constexpr char EMPTY_STAT_NAME[] = "";
+
     class JsonLoader
     {
     public:
@@ -69,10 +71,10 @@ namespace
             lbColumnDef.propertyId = jColumn.propertyId.value_or(0);
             lbColumnDef.hidden = jColumn.hidden.value_or(false);
 
-            if (jColumn.statName)
+            if (jColumn.statName && !jColumn.statName->empty())
                 lbColumnDef.statName = m_memory.Dup(jColumn.statName->c_str());
             else
-                lbColumnDef.statName = nullptr;
+                lbColumnDef.statName = EMPTY_STAT_NAME;
 
             lbColumnDef.type = jColumn.type;
 
