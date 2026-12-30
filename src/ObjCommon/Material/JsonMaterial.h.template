@@ -32,6 +32,7 @@
 
 #include "Json/JsonExtension.h"
 
+#include <cstdint>
 #include <memory>
 #include <nlohmann/json.hpp>
 #include <optional>
@@ -69,7 +70,7 @@ namespace GAME
         GfxStencilOp fail;
         GfxStencilOp zfail;
         GfxStencilFunc func;
-#if defined(FEATURE_IW3) || defined(FEATURE_IW4)
+#if defined(FEATURE_IW3) || defined(FEATURE_IW4) || defined(FEATURE_IW5)
         std::optional<bool> enabled;
 #endif
     };
@@ -80,7 +81,7 @@ namespace GAME
         fail,
         zfail,
         func
-#if defined(FEATURE_IW3) || defined(FEATURE_IW4)
+#if defined(FEATURE_IW3) || defined(FEATURE_IW4) || defined(FEATURE_IW5)
         ,
         enabled
 #endif
@@ -304,10 +305,13 @@ namespace GAME
     {
     public:
         float floatTime;
+#if defined(FEATURE_IW5)
+        std::optional<uint32_t> writablePadding;
+#endif
         int m;
         int n;
         std::string h0;
-#ifdef FEATURE_IW4
+#if defined(FEATURE_IW4) || defined(FEATURE_IW5)
         std::string h0Part1;
 #endif
         std::string wTerm;
@@ -323,10 +327,13 @@ namespace GAME
     NLOHMANN_DEFINE_TYPE_EXTENSION(
         JsonWater,
         floatTime,
+#if defined(FEATURE_IW5)
+        writablePadding,
+#endif
         m,
         n,
         h0,
-#ifdef FEATURE_IW4
+#if defined(FEATURE_IW4) || defined(FEATURE_IW5)
         h0Part1,
 #endif
         wTerm,
@@ -399,7 +406,7 @@ namespace GAME
 #endif
         JsonSamplerState samplerState;
         std::string image;
-#if defined(FEATURE_IW4)
+#if defined(FEATURE_IW4) || defined(FEATURE_IW5)
         std::optional<TextureSemantic> imageSemantic;
 #endif
 #ifdef HAS_WATER
@@ -426,7 +433,7 @@ namespace GAME
 #endif
         out["samplerState"] = in.samplerState;
         out["image"] = in.image;
-#if defined(FEATURE_IW4)
+#if defined(FEATURE_IW4) || defined(FEATURE_IW5)
         optional_to_json(out, "imageSemantic", in.imageSemantic);
 #endif
 #ifdef HAS_WATER
@@ -446,7 +453,7 @@ namespace GAME
 #endif
         in.at("samplerState").get_to(out.samplerState);
         in.at("image").get_to(out.image);
-#if defined(FEATURE_IW4)
+#if defined(FEATURE_IW4) || defined(FEATURE_IW5)
         optional_from_json(in, "imageSemantic", out.imageSemantic);
 #endif
 #ifdef HAS_WATER
@@ -580,7 +587,7 @@ namespace GAME
 #if defined(FEATURE_IW3)
         std::optional<JsonDrawSurf> drawSurf;
 #endif
-#if defined(FEATURE_IW4)
+#if defined(FEATURE_IW4) || defined(FEATURE_IW5)
         std::optional<std::string> shareTablesWith;
 #endif
     };
@@ -608,7 +615,7 @@ namespace GAME
 #if defined(FEATURE_IW3)
         drawSurf,
 #endif
-#if defined(FEATURE_IW4)
+#if defined(FEATURE_IW4) || defined(FEATURE_IW5)
         shareTablesWith,
 #endif
         stateBits

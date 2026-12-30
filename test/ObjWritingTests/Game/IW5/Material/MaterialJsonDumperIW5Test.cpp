@@ -18,10 +18,11 @@ using namespace std::literals;
 
 namespace
 {
-    GfxImage* GivenImage(const std::string& name, MemoryManager& memory)
+    GfxImage* GivenImage(const std::string& name, const TextureSemantic semantic, MemoryManager& memory)
     {
         auto* image = memory.Alloc<GfxImage>();
         image->name = memory.Dup(name.c_str());
+        image->semantic = static_cast<char>(semantic);
 
         return image;
     }
@@ -56,7 +57,7 @@ namespace
         material->textureTable = memory.Alloc<MaterialTextureDef>(3);
 
         auto& textureDef0 = material->textureTable[0];
-        textureDef0.u.image = GivenImage("~me_metal_rusty02_spc-rgb&me_~927de80f", memory);
+        textureDef0.u.image = GivenImage("~me_metal_rusty02_spc-rgb&me_~927de80f", TS_SPECULAR_MAP, memory);
         textureDef0.nameHash = 0x34ecccb3;
         textureDef0.nameStart = 's';
         textureDef0.nameEnd = 'p';
@@ -68,7 +69,7 @@ namespace
         textureDef0.semantic = TS_SPECULAR_MAP;
 
         auto& textureDef1 = material->textureTable[1];
-        textureDef1.u.image = GivenImage("me_metal_rusty02_nml", memory);
+        textureDef1.u.image = GivenImage("me_metal_rusty02_nml", TS_NORMAL_MAP, memory);
         textureDef1.nameHash = 0x59d30d0f;
         textureDef1.nameStart = 'n';
         textureDef1.nameEnd = 'p';
@@ -80,7 +81,7 @@ namespace
         textureDef1.semantic = TS_NORMAL_MAP;
 
         auto& textureDef2 = material->textureTable[2];
-        textureDef2.u.image = GivenImage("me_metal_rusty02_col", memory);
+        textureDef2.u.image = GivenImage("me_metal_rusty02_col", TS_COLOR_MAP, memory);
         textureDef2.nameHash = 0xa0ab1041;
         textureDef2.nameStart = 'c';
         textureDef2.nameEnd = 'p';

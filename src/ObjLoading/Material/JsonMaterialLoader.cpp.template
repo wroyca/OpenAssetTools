@@ -43,6 +43,10 @@
 #include "Game/IW3/LinkerRandomStateIW3.h"
 #elif defined(FEATURE_IW4)
 #include "Game/IW4/Image/ImageDelayLoadIW4.h"
+#define LINKER_DELAYS_PIXELS image::LinkerDelaysPixelsIW4
+#elif defined(FEATURE_IW5)
+#include "Game/IW5/Image/ImageDelayLoadIW5.h"
+#define LINKER_DELAYS_PIXELS image::LinkerDelaysPixelsIW5
 #endif
 
 #set COMMON_HEADER "\"Game/" + GAME + "/Common" + GAME + ".h\""
@@ -71,13 +75,28 @@ namespace
         std::unordered_map<std::string, water_t*> m_waters;
         std::unordered_map<std::string, XAssetInfo<GfxImage>*> m_images;
     };
-#elif defined(FEATURE_IW4)
+#elif defined(FEATURE_IW4) || defined(FEATURE_IW5)
     class WaterZoneState final : public IZoneAssetCreationState
     {
     public:
         std::unordered_map<std::string, water_t*> m_waters;
         std::unordered_map<std::string, XAssetInfo<GfxImage>*> m_images;
     };
+
+#if defined(FEATURE_IW4)
+    void SetDelayLoadPixels(GfxImage& image, const bool delay)
+    {
+        image.delayLoadPixels = delay;
+    }
+#else
+    void SetDelayLoadPixels(GfxImage& image, const bool delay)
+    {
+        if (delay)
+            image.flags |= 4u;
+        else
+            image.flags &= ~4u;
+    }
+#endif
 
     class ImageSemanticZoneState final : public IZoneAssetCreationState
     {
@@ -211,6 +230,10 @@ namespace
         bool CreateWaterFromJson(const JsonWater& jWater, water_t& water, const Material& material) const
         {
             water.writable.floatTime = jWater.floatTime;
+#if defined(FEATURE_IW5)
+            if (jWater.writablePadding)
+                std::memcpy(reinterpret_cast<char*>(&water) + sizeof(WaterWritable), &*jWater.writablePadding, sizeof(uint32_t));
+#endif
             water.M = jWater.m;
             water.N = jWater.n;
             water.Lx = jWater.lx;
@@ -225,7 +248,7 @@ namespace
             water.codeConstant[2] = jWater.codeConstant[2];
             water.codeConstant[3] = jWater.codeConstant[3];
 
-#ifdef FEATURE_IW4
+#if defined(FEATURE_IW4) || defined(FEATURE_IW5)
             const auto expectedH0PartSize = water.M * water.N * sizeof(float);
             if (expectedH0PartSize > 0)
             {
@@ -315,10 +338,10 @@ namespace
             textureDef.isMatureContent = jTexture.isMatureContent;
 #endif
 
-#if defined(FEATURE_IW3) || defined(FEATURE_IW4)
+#if defined(FEATURE_IW3) || defined(FEATURE_IW4) || defined(FEATURE_IW5)
             const auto newImage = !m_context.GetZone().m_pools.GetAssetOrAssetReference(AssetImage::EnumEntry, jTexture.image);
 #endif
-#if defined(FEATURE_IW3) || defined(FEATURE_IW4)
+#if defined(FEATURE_IW3) || defined(FEATURE_IW4) || defined(FEATURE_IW5)
             auto* imageAsset = jTexture.semantic == TS_WATER_MAP && jTexture.water ? CreateWaterImage(jTexture.image, *jTexture.water)
                                                                                     : m_context.LoadDependency<AssetImage>(jTexture.image);
 #else
@@ -338,7 +361,7 @@ namespace
                 image->semantic = static_cast<char>(jTexture.semantic);
                 image->delayLoadPixels = jTexture.semantic != TS_2D && image::LinkerDelaysPixelsIW3(m_context.GetZone());
             }
-#elif defined(FEATURE_IW4)
+#elif defined(FEATURE_IW4) || defined(FEATURE_IW5)
             if (!imageAsset->IsReference())
             {
                 auto& lockedImages = m_context.GetZoneAssetCreationState<ImageSemanticZoneState>().m_locked;
@@ -347,10 +370,14 @@ namespace
                 if (jTexture.imageSemantic || (newImage && !lockedImages.contains(image)))
                 {
                     image->semantic = static_cast<char>(semantic);
-                    image->delayLoadPixels = semantic != TS_2D && image::LinkerDelaysPixelsIW4(m_context.GetZone());
+                    SetDelayLoadPixels(*image, semantic != TS_2D && LINKER_DELAYS_PIXELS(m_context.GetZone()));
                 }
                 if (jTexture.imageSemantic)
                     lockedImages.emplace(image);
+#if defined(FEATURE_IW5)
+                if (jTexture.name == "heatmap")
+                    image->flags |= 0x10u;
+#endif
             }
 #endif
 
@@ -374,7 +401,7 @@ namespace
 
             if (jTexture.water)
             {
-#if defined(FEATURE_IW3) || defined(FEATURE_IW4)
+#if defined(FEATURE_IW3) || defined(FEATURE_IW4) || defined(FEATURE_IW5)
                 auto*& water = m_context.GetZoneAssetCreationState<WaterZoneState>().m_waters[jTexture.image];
                 if (!water)
                 {
@@ -403,7 +430,7 @@ namespace
             return true;
         }
 
-#if defined(FEATURE_IW3) || defined(FEATURE_IW4)
+#if defined(FEATURE_IW3) || defined(FEATURE_IW4) || defined(FEATURE_IW5)
         XAssetInfo<GfxImage>* CreateWaterImage(const std::string& imageName, const JsonWater& jWater) const
         {
             constexpr auto D3DFMT_L8 = 50;
@@ -427,7 +454,7 @@ namespace
             loadDef->dimensions[1] = image->height;
             loadDef->dimensions[2] = image->depth;
 #else
-            image->delayLoadPixels = image::LinkerDelaysPixelsIW4(m_context.GetZone());
+            SetDelayLoadPixels(*image, LINKER_DELAYS_PIXELS(m_context.GetZone()));
 #endif
             loadDef->format = D3DFMT_L8;
             image->texture.loadDef = loadDef;
@@ -582,7 +609,7 @@ namespace
 
             if (jStateBitsTableEntry.stencilFront)
             {
-#if defined(FEATURE_IW3) || defined(FEATURE_IW4)
+#if defined(FEATURE_IW3) || defined(FEATURE_IW4) || defined(FEATURE_IW5)
                 structured.stencilFrontEnabled = jStateBitsTableEntry.stencilFront->enabled.value_or(true) ? 1 : 0;
 #else
                 structured.stencilFrontEnabled = 1;
@@ -595,7 +622,7 @@ namespace
 
             if (jStateBitsTableEntry.stencilBack)
             {
-#if defined(FEATURE_IW3) || defined(FEATURE_IW4)
+#if defined(FEATURE_IW3) || defined(FEATURE_IW4) || defined(FEATURE_IW5)
                 structured.stencilBackEnabled = jStateBitsTableEntry.stencilBack->enabled.value_or(true) ? 1 : 0;
 #else
                 structured.stencilBackEnabled = 1;
@@ -722,7 +749,7 @@ namespace
                 material.stateBitsTable = nullptr;
             }
 
-#if defined(FEATURE_IW4)
+#if defined(FEATURE_IW4) || defined(FEATURE_IW5)
             m_context.GetZoneAssetCreationState<MaterialTableZoneState>().Add(material, jMaterial.shareTablesWith);
 #endif
 
