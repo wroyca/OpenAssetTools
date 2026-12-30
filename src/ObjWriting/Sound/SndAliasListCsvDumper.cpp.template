@@ -1,4 +1,4 @@
-#options GAME (IW4)
+#options GAME (IW4, IW5)
 
 #filename "Game/" + GAME + "/Sound/SndAliasListCsvDumper" + GAME + ".cpp"
 
@@ -7,6 +7,8 @@
 
 #if GAME == "IW4"
 #define FEATURE_IW4
+#elif GAME == "IW5"
+#define FEATURE_IW5
 #endif
 
 #include WRITER_HEADER
@@ -66,6 +68,11 @@ namespace
         "speakermap stereo 2speaker",
         "speakermap stereo 6speaker",
         "file instance",
+#ifdef FEATURE_IW5
+        "volmod index",
+        "master priority",
+        "slave percentage",
+#endif
     };
 
     class SoundFileInstanceZoneState final : public IZoneAssetDumperState
@@ -219,11 +226,16 @@ namespace
 
             const auto instance = m_instances.GetInstance(alias.soundFile);
             m_csv.WriteColumn(instance ? Num(static_cast<int>(instance)) : "");
+#ifdef FEATURE_IW5
+            m_csv.WriteColumn(Num(alias.volModIndex));
+            m_csv.WriteColumn(Num(static_cast<int>(alias.masterPriority)));
+            m_csv.WriteColumn(Num(alias.slavePercentage));
+#endif
 
             m_csv.NextRow();
         }
 
-#ifdef FEATURE_IW4
+#if defined(FEATURE_IW4) || defined(FEATURE_IW5)
         void WriteSpeakerMap(const snd_alias_t& alias)
         {
             if (!alias.speakerMap)

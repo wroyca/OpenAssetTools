@@ -1,7 +1,25 @@
 #include "SndCurveDumper.h"
 
 #include <cassert>
-#include <iomanip>
+#include <charconv>
+#include <format>
+#include <string>
+
+namespace
+{
+    std::string FormatValue(const float value, const size_t minPrecision)
+    {
+        for (auto precision = minPrecision;; precision++)
+        {
+            auto text = std::format("{:.{}f}", value, precision);
+
+            auto parsed = 0.0;
+            std::from_chars(text.data(), text.data() + text.size(), parsed);
+            if (static_cast<float>(parsed) == value || precision >= 60u)
+                return text;
+        }
+    }
+} // namespace
 
 SndCurveDumper::SndCurveDumper(std::ostream& stream)
     : SndCurveDumper(stream, DEFAULT_PRECISION)
@@ -29,7 +47,7 @@ void SndCurveDumper::WriteKnot(const float x, const float y)
 {
     assert(m_current_knot < m_total_knots);
 
-    m_stream << "\n" << std::fixed << std::setprecision(m_precision) << x << " " << y;
+    m_stream << "\n" << FormatValue(x, m_precision) << " " << FormatValue(y, m_precision);
 
     m_current_knot++;
 }

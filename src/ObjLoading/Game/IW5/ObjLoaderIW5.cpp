@@ -27,6 +27,8 @@
 #include "PhysPreset/RawLoaderPhysPresetIW5.h"
 #include "RawFile/LoaderRawFileIW5.h"
 #include "Script/LoaderScriptFileIW5.h"
+#include "Sound/LoaderLoadedSoundIW5.h"
+#include "Sound/LoaderSoundAliasIW5.h"
 #include "Sound/LoaderSoundCurveIW5.h"
 #include "StringTable/LoaderStringTableIW5.h"
 #include "Weapon/GdtLoaderWeaponIW5.h"
@@ -137,6 +139,26 @@ namespace
         collection.AddAssetCreator(std::make_unique<GlobalAssetPoolsLoader<AssetAddonMapEnts>>(zone));
     }
 
+    class SoundDriverGlobalsLoader final : public AssetCreator<AssetSoundDriverGlobals>
+    {
+    public:
+        explicit SoundDriverGlobalsLoader(MemoryManager& memory)
+            : m_memory(memory)
+        {
+        }
+
+        AssetCreationResult CreateAsset(const std::string& assetName, AssetCreationContext& context) override
+        {
+            auto* globals = m_memory.Alloc<SndDriverGlobals>();
+            globals->name = m_memory.Dup(assetName.c_str());
+
+            return AssetCreationResult::Success(context.AddAsset<AssetSoundDriverGlobals>(assetName, globals));
+        }
+
+    private:
+        MemoryManager& m_memory;
+    };
+
     void ConfigureLoaders(AssetCreatorCollection& collection, Zone& zone, ISearchPath& searchPath, IGdtQueryable& gdt)
     {
         auto& memory = zone.Memory();
@@ -152,9 +174,8 @@ namespace
         // collection.AddAssetCreator(std::make_unique<AssetLoaderTechniqueSet>(memory));
         collection.AddAssetCreator(image::CreateLoaderEmbeddedIW5(memory, searchPath));
         collection.AddAssetCreator(image::CreateLoaderExternalIW5(memory, searchPath));
-        // collection.AddAssetCreator(std::make_unique<AssetLoaderSound>(memory));
+        collection.AddAssetCreator(sound::CreateSoundAliasLoaderIW5(memory, searchPath));
         collection.AddAssetCreator(sound_curve::CreateLoaderIW5(memory, searchPath));
-        // collection.AddAssetCreator(std::make_unique<AssetLoaderLoadedSound>(memory));
         // collection.AddAssetCreator(std::make_unique<AssetLoaderClipMap>(memory));
         // collection.AddAssetCreator(std::make_unique<AssetLoaderComWorld>(memory));
         // collection.AddAssetCreator(std::make_unique<AssetLoaderGlassWorld>(memory));
@@ -163,6 +184,7 @@ namespace
         // collection.AddAssetCreator(std::make_unique<AssetLoaderMapEnts>(memory));
         // collection.AddAssetCreator(std::make_unique<AssetLoaderFxWorld>(memory));
         // collection.AddAssetCreator(std::make_unique<AssetLoaderGfxWorld>(memory));
+        collection.AddAssetCreator(sound::CreateLoadedSoundLoaderIW5(memory, searchPath));
         collection.AddAssetCreator(light_def::CreateLoaderIW5(memory, searchPath));
         collection.AddAssetCreator(font::CreateLoaderIW5(memory, searchPath));
         collection.AddAssetCreator(menu::CreateMenuListLoaderIW5(memory, searchPath));
@@ -174,6 +196,7 @@ namespace
         // collection.AddAssetCreator(std::make_unique<AssetLoaderFx>(memory));
         // collection.AddAssetCreator(std::make_unique<AssetLoaderImpactFx>(memory));
         // collection.AddAssetCreator(std::make_unique<AssetLoaderSurfaceFx>(memory));
+        collection.AddAssetCreator(std::make_unique<SoundDriverGlobalsLoader>(memory));
         collection.AddAssetCreator(raw_file::CreateLoaderIW5(memory, searchPath));
         collection.AddAssetCreator(script::CreateLoaderIW5(memory, searchPath));
         collection.AddAssetCreator(string_table::CreateLoaderIW5(memory, searchPath));
