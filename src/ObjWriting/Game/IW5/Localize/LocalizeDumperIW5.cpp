@@ -1,6 +1,7 @@
 #include "LocalizeDumperIW5.h"
 
 #include "Dumping/Localize/StringFileDumper.h"
+#include "Game/IW5/Localize/LocalizeFilesIW5.h"
 #include "Localize/LocalizeCommon.h"
 #include "Utils/Logging/Log.h"
 
@@ -17,10 +18,15 @@ namespace localize
             return;
 
         const auto language = LocalizeCommon::GetNameOfLanguage(context.m_zone.m_language);
-        const auto assetFile = context.OpenAssetFile(std::format("{}/localizedstrings/{}.str", language, context.m_zone.m_name));
-
-        if (assetFile)
+        for (const auto& file : GetLocalizeFiles(context.m_zone))
         {
+            const auto assetFile = context.OpenAssetFile(std::format("{}/localizedstrings/{}.str", language, file.m_name));
+            if (!assetFile)
+            {
+                con::error("Could not create string file \"{}\" for dumping localized strings of zone '{}'", file.m_name, context.m_zone.m_name);
+                continue;
+            }
+
             StringFileDumper stringFileDumper(context.m_zone, *assetFile);
 
             stringFileDumper.SetLanguageName(language);
@@ -30,16 +36,10 @@ namespace localize
 
             stringFileDumper.SetNotes("");
 
-            for (const auto* localizeEntry : localizeAssets)
-            {
-                stringFileDumper.WriteLocalizeEntry(localizeEntry->m_name, localizeEntry->Asset()->value);
-            }
+            for (const auto* entry : file.m_entries)
+                stringFileDumper.WriteLocalizeEntry(entry->m_name, static_cast<const XAssetInfo<LocalizeEntry>*>(entry)->Asset()->value);
 
             stringFileDumper.Finalize();
-        }
-        else
-        {
-            con::error("Could not create string file for dumping localized strings of zone '{}'", context.m_zone.m_name);
         }
 
         context.IncrementProgress();
