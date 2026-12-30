@@ -42,12 +42,12 @@ namespace GAME
 #if defined(FEATURE_IW3)
         std::optional<std::string> sharedSurfs;
 #endif
-#if defined(FEATURE_IW4)
+#if defined(FEATURE_IW4) || defined(FEATURE_IW5)
         std::optional<std::string> surfs;
         std::optional<std::array<int, 3>> smc;
         std::optional<std::vector<unsigned>> deformedSurfs;
 #endif
-#if defined(FEATURE_IW3) || defined(FEATURE_IW4)
+#if defined(FEATURE_IW3) || defined(FEATURE_IW4) || defined(FEATURE_IW5)
         std::optional<std::vector<int>> tileModes;
 #endif
     };
@@ -59,13 +59,13 @@ namespace GAME
                                    ,
                                    sharedSurfs
 #endif
-#if defined(FEATURE_IW4)
+#if defined(FEATURE_IW4) || defined(FEATURE_IW5)
                                    ,
                                    surfs,
                                    smc,
                                    deformedSurfs
 #endif
-#if defined(FEATURE_IW3) || defined(FEATURE_IW4)
+#if defined(FEATURE_IW3) || defined(FEATURE_IW4) || defined(FEATURE_IW5)
                                    ,
                                    tileModes
 #endif
@@ -170,7 +170,7 @@ namespace GAME
     NLOHMANN_DEFINE_TYPE_EXTENSION(JsonXModelPhysGeoms, geoms, centerOfMass, momentsOfInertia, productsOfInertia);
 #endif
 
-#if defined(FEATURE_IW4)
+#if defined(FEATURE_IW4) || defined(FEATURE_IW5)
     class JsonXModelCollTri
     {
     public:
@@ -206,7 +206,7 @@ namespace GAME
     NLOHMANN_DEFINE_TYPE_EXTENSION(JsonXModelBoneBounds, mins, maxs);
 #endif
 
-#if defined(FEATURE_IW4)
+#if defined(FEATURE_IW4) || defined(FEATURE_IW5)
     class JsonXModelBoneInfo
     {
     public:
@@ -255,7 +255,7 @@ namespace GAME
         std::optional<std::vector<unsigned>> partClassification;
         std::optional<std::vector<unsigned>> staleCollisionTrees;
 #endif
-#if defined(FEATURE_IW4)
+#if defined(FEATURE_IW4) || defined(FEATURE_IW5)
         std::optional<std::string> sharedParts;
         std::optional<std::vector<unsigned>> partClassification;
         std::optional<std::vector<JsonXModelCollSurf>> collSurfs;
@@ -267,6 +267,9 @@ namespace GAME
         std::optional<std::vector<unsigned>> collisionTreeSurfs;
         std::optional<std::vector<JsonXModelBoneInfo>> boneInfo;
         std::optional<std::vector<JsonXModelBaseMat>> baseMats;
+#endif
+#if defined(FEATURE_IW5)
+        std::optional<float> quantization;
 #endif
 #if defined(FEATURE_IW4) || defined(FEATURE_IW5)
         std::optional<std::string> physCollmap;
@@ -296,7 +299,7 @@ namespace GAME
         partClassification,
         staleCollisionTrees,
 #endif
-#if defined(FEATURE_IW4)
+#if defined(FEATURE_IW4) || defined(FEATURE_IW5)
         sharedParts,
         partClassification,
         collSurfs,
@@ -308,6 +311,9 @@ namespace GAME
         collisionTreeSurfs,
         boneInfo,
         baseMats,
+#endif
+#if defined(FEATURE_IW5)
+        quantization,
 #endif
 #if defined(FEATURE_IW4) || defined(FEATURE_IW5)
         physCollmap,

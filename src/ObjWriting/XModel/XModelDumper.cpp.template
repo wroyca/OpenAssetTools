@@ -47,6 +47,9 @@
 #if defined(FEATURE_IW4)
 #include "Game/IW4/XModel/XModelBaseMatIW4.h"
 #include "Game/IW4/XModel/XModelSharingZoneStateIW4.h"
+#elif defined(FEATURE_IW5)
+#include "Game/IW5/XModel/XModelBaseMatIW5.h"
+#include "Game/IW5/XModel/XModelSharingZoneStateIW5.h"
 #endif
 #include "Utils/DistinctMapper.h"
 #include "Utils/QuatInt16.h"
@@ -381,7 +384,19 @@ namespace
                && ObjWriting::Configuration.ModelOutputFormat != ModelOutputFormat_e::XMODEL_BIN;
     }
     
-#if defined(FEATURE_IW3) || defined(FEATURE_IW4)
+#if defined(FEATURE_IW4)
+    bool IsDeformed(const XSurface& surface)
+    {
+        return surface.deformed;
+    }
+#elif defined(FEATURE_IW5)
+    bool IsDeformed(const XSurface& surface)
+    {
+        return surface.flags & XSURFACE_FLAG_DEFORMED;
+    }
+#endif
+
+#if defined(FEATURE_IW3) || defined(FEATURE_IW4) || defined(FEATURE_IW5)
     template<typename T> std::array<std::array<int, 3>, 2> ToIntArrays(const T (&values)[2][3])
     {
         std::array<std::array<int, 3>, 2> result{};
@@ -551,7 +566,7 @@ namespace
     }
 #endif
 
-#if defined(FEATURE_IW4)
+#if defined(FEATURE_IW4) || defined(FEATURE_IW5)
     template<typename T> void AppendResidueValue(std::vector<char>& residue, const T& value)
     {
         const auto* bytes = reinterpret_cast<const char*>(&value);
@@ -614,7 +629,7 @@ namespace
 
         jXModel.radius = model.radius;
 #endif
-#if defined(FEATURE_IW4)
+#if defined(FEATURE_IW4) || defined(FEATURE_IW5)
         if (const auto* partsLoader = context.GetZoneAssetDumperState<XModelSharingZoneState>()->GetPartsLoader(&model))
             jXModel.sharedParts = partsLoader->name;
 
@@ -652,7 +667,7 @@ namespace
             if (std::ranges::any_of(tileModes, [](const int tileMode) { return tileMode != 0; }))
                 lod.tileModes = std::move(tileModes);
 #endif
-#if defined(FEATURE_IW4)
+#if defined(FEATURE_IW4) || defined(FEATURE_IW5)
             if (const auto* modelSurfs = model.lodInfo[lodNumber].modelSurfs; modelSurfs && modelSurfs->name
                 && std::string(modelSurfs->name) != std::format("{}_lod{}", model.name, lodNumber))
                 lod.surfs = modelSurfs->name;
@@ -666,7 +681,7 @@ namespace
                 for (auto surfOffset = 0u; surfOffset < modelSurfs->numsurfs; surfOffset++)
                 {
                     const auto& surface = modelSurfs->surfs[surfOffset];
-                    if (surface.deformed && surface.vertInfo.vertCount[1] == 0 && surface.vertInfo.vertCount[2] == 0 && surface.vertInfo.vertCount[3] == 0)
+                    if (IsDeformed(surface) && surface.vertInfo.vertCount[1] == 0 && surface.vertInfo.vertCount[2] == 0 && surface.vertInfo.vertCount[3] == 0)
                         deformedSurfs.emplace_back(surfOffset);
                 }
                 if (!deformedSurfs.empty())
@@ -753,7 +768,7 @@ namespace
             jXModel.physGeoms = CreateJsonPhysGeoms(*model.physGeoms);
 #endif
 
-#if defined(FEATURE_IW4)
+#if defined(FEATURE_IW4) || defined(FEATURE_IW5)
         if (model.collSurfs && model.numCollSurfs > 0)
         {
             auto& collSurfs = jXModel.collSurfs.emplace();
@@ -793,7 +808,7 @@ namespace
 #endif
 
         jXModel.flags = model.flags;
-#if defined(FEATURE_IW4)
+#if defined(FEATURE_IW4) || defined(FEATURE_IW5)
         if (model.scale != 1.0f)
             jXModel.scale = model.scale;
 
@@ -815,11 +830,15 @@ namespace
             }
 
             for (auto surfOffset = 0u; surfOffset < modelSurfs->numsurfs; surfOffset++)
-                anyDeformed = anyDeformed || modelSurfs->surfs[surfOffset].deformed;
+                anyDeformed = anyDeformed || IsDeformed(modelSurfs->surfs[surfOffset]);
         }
         if (!lodRampDerivable || (anyDeformed ? 1 : 0) != model.lodRampType)
             jXModel.lodRampType = model.lodRampType;
         jXModel.memUsage = model.memUsage;
+#if defined(FEATURE_IW5)
+        if (model.quantization != 1.0f)
+            jXModel.quantization = model.quantization;
+#endif
 
         std::vector<unsigned> collisionTreeSurfs;
         auto surfCount = 0u;
