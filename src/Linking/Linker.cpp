@@ -374,7 +374,7 @@ namespace
 
                 PathGameContext gameContext(paths, projectName, zoneDefinition->m_game);
 
-                if (!zoneDefinition->m_assets.empty())
+                if (!zoneDefinition->m_assets.empty() || zoneDefinition->m_targets_to_build.empty())
                 {
                     if (!BuildFastFile(paths, projectName, targetName, *zoneDefinition))
                         return false;
