@@ -2,12 +2,14 @@
 
 #include "Game/IW5/IW5.h"
 #include "Pool/GlobalAssetPool.h"
+#include "SearchPath/SearchPathSearchOptions.h"
 #include "Utils/Logging/Log.h"
 
 #include <cstring>
 #include <filesystem>
 #include <format>
 #include <iostream>
+#include <string>
 #include <zlib.h>
 
 using namespace IW5;
@@ -28,15 +30,31 @@ namespace
         AssetCreationResult CreateAsset(const std::string& assetName, AssetCreationContext& context) override
         {
             const auto file = m_search_path.Open(assetName);
-            if (!file.IsOpen())
-                return AssetCreationResult::NoAction();
+            auto length = 0LL;
+            std::unique_ptr<char[]> uncompressedBuffer;
+            if (file.IsOpen())
+            {
+                length = file.m_length;
+                uncompressedBuffer = std::make_unique<char[]>(static_cast<size_t>(length));
+                file.m_stream->read(uncompressedBuffer.get(), length);
+                if (file.m_stream->gcount() != length)
+                    return AssetCreationResult::Failure();
+            }
+            else
+            {
+                auto isDirectory = false;
+                m_search_path.Find(SearchPathSearchOptions().IncludeSubdirectories(true).FilterPrefix(assetName + "/"),
+                                   [&isDirectory](const std::string&)
+                                   {
+                                       isDirectory = true;
+                                   });
+                if (!isDirectory)
+                    return AssetCreationResult::NoAction();
 
-            const auto uncompressedBuffer = std::make_unique<char[]>(static_cast<size_t>(file.m_length));
-            file.m_stream->read(uncompressedBuffer.get(), file.m_length);
-            if (file.m_stream->gcount() != file.m_length)
-                return AssetCreationResult::Failure();
+                uncompressedBuffer = std::make_unique<char[]>(1u);
+            }
 
-            const auto compressionBufferSize = static_cast<size_t>(file.m_length + COMPRESSED_BUFFER_SIZE_PADDING);
+            const auto compressionBufferSize = static_cast<size_t>(length + COMPRESSED_BUFFER_SIZE_PADDING);
             auto* compressedBuffer = m_memory.Alloc<char>(compressionBufferSize);
 
             z_stream_s zs{};
@@ -44,12 +62,12 @@ namespace
             zs.zalloc = Z_NULL;
             zs.zfree = Z_NULL;
             zs.opaque = Z_NULL;
-            zs.avail_in = static_cast<uInt>(file.m_length);
+            zs.avail_in = static_cast<uInt>(length);
             zs.avail_out = static_cast<unsigned>(compressionBufferSize);
             zs.next_in = reinterpret_cast<const Bytef*>(uncompressedBuffer.get());
             zs.next_out = reinterpret_cast<Bytef*>(compressedBuffer);
 
-            int ret = deflateInit(&zs, Z_DEFAULT_COMPRESSION);
+            int ret = deflateInit(&zs, Z_BEST_COMPRESSION);
 
             if (ret != Z_OK)
                 throw std::runtime_error("Initializing deflate failed");
@@ -68,7 +86,7 @@ namespace
             auto* rawFile = m_memory.Alloc<RawFile>();
             rawFile->name = m_memory.Dup(assetName.c_str());
             rawFile->compressedLen = static_cast<int>(compressedSize);
-            rawFile->len = static_cast<int>(file.m_length);
+            rawFile->len = static_cast<int>(length);
             rawFile->buffer = static_cast<const char*>(compressedBuffer);
 
             deflateEnd(&zs);
