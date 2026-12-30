@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <format>
+#include <utility>
 
 using namespace porting;
 
@@ -85,6 +86,11 @@ std::expected<XAssetInfoGeneric*, std::string>
 std::string ConversionContext::MapOwnedDestinationName(const std::string& sourceAssetName) const
 {
     return m_state.MapOwnedDestinationName(sourceAssetName);
+}
+
+bool ConversionContext::IsMapOwnedSingleton(const asset_type_t destinationAssetType) const
+{
+    return m_state.IsPermittedSingleton(std::make_pair(destinationAssetType, XAssetInfoGeneric::NormalizeAssetName(m_destination_name)), m_source);
 }
 
 void ConversionContext::RecordSourceUse(const XAssetInfoGeneric& source, const std::string& destinationName) const

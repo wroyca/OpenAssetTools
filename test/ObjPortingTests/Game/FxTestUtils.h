@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Game/IW3/IW3.h"
+#include "Game/IW3ToIW4/Fx/StockImpactCellsIW3ToIW4.h"
 #include "Game/IW4/IW4.h"
 #include "SoundTestUtils.h"
 #include "Zone/Zone.h"
@@ -285,5 +286,14 @@ namespace fx_test
         REQUIRE(info);
         REQUIRE(!info->IsReference());
         return *info->Asset();
+    }
+
+    inline void AddStockImpactEffects(Zone& zone)
+    {
+        for (const auto& cell : porting::iw3_to_iw4::STOCK_IMPACT_CELLS)
+        {
+            if (!zone.m_pools.GetAsset(IW4::ASSET_TYPE_FX, cell.m_effect))
+                AddEffect<IW4::FxEffectDef>(zone, cell.m_effect, {}, {MakeElem<IW4::FxEffectDef>(zone, FxGame<IW4::FxEffectDef>::OMNI, 10)});
+        }
     }
 } // namespace fx_test

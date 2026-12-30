@@ -164,6 +164,7 @@ namespace porting
         [[nodiscard]] std::optional<std::string> ReserveNames(const std::shared_ptr<const NameMapping>& names, AssetCreationContext& context);
         [[nodiscard]] std::optional<std::string> RenameMap(const std::string& sourceMapName, const std::string& destinationMapName);
         [[nodiscard]] std::string MapOwnedDestinationName(const std::string& sourceAssetName) const;
+        [[nodiscard]] bool IsPermittedSingleton(const std::pair<asset_type_t, std::string>& destinationKey, const XAssetInfoGeneric& source) const;
         void ExpectDestinationNames(const XAssetInfoGeneric& source, const std::vector<std::string>& destinationNames);
         void RequirePlannedSources();
         [[nodiscard]] bool IsPortedUnderAnotherName(const XAssetInfoGeneric& source, const std::string& destinationName) const;
@@ -226,7 +227,6 @@ namespace porting
                                                            AssetCreationContext& context);
         [[nodiscard]] std::string DestinationNameOf(const XAssetInfoGeneric& source) const;
         [[nodiscard]] bool TakesPrivateIdentity(const XAssetInfoGeneric& source) const;
-        [[nodiscard]] bool IsPermittedSingleton(const std::pair<asset_type_t, std::string>& destinationKey, const XAssetInfoGeneric& source) const;
 
         Zone* m_zone;
         bool m_complete;

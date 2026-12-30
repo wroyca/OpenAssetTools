@@ -1540,6 +1540,7 @@ namespace
         using Game = fx_test::FxGame<IW4::FxEffectDef>;
         auto elem = fx_test::MakeElem<IW4::FxEffectDef>(zone, Game::OMNI, 9);
         fx_test::AddEffect<IW4::FxEffectDef>(zone, "fx/stock_impact", {}, {elem});
+        fx_test::AddStockImpactEffects(zone);
         auto* effect = zone.m_pools.GetAsset(IW4::ASSET_TYPE_FX, "fx/stock_impact");
         auto& memory = zone.Memory();
         auto* table = memory.Alloc<IW4::FxImpactTable>();

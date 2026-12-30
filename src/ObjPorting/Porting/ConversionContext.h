@@ -46,6 +46,7 @@ namespace porting
 
         [[nodiscard]] AssetLookup SourceLookup() const;
         [[nodiscard]] std::string MapOwnedDestinationName(const std::string& sourceAssetName) const;
+        [[nodiscard]] bool IsMapOwnedSingleton(asset_type_t destinationAssetType) const;
         void RecordSourceUse(const XAssetInfoGeneric& source, const std::string& destinationName) const;
         [[nodiscard]] const std::vector<const Zone*>& SourceZones() const;
         [[nodiscard]] const std::vector<const Zone*>& DestinationStockZones() const;

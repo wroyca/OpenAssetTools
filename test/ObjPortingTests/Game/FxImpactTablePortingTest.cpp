@@ -2,6 +2,7 @@
 #include "Game/IW3/Fx/FxConstantsIW3.h"
 #include "Game/IW3/IW3.h"
 #include "Game/IW3/MaterialConstantsIW3.h"
+#include "Game/IW3IW4/ImpactTableTransfer.h"
 #include "Game/IW4/FX/FxConstantsIW4.h"
 #include "Game/IW4/IW4.h"
 #include "Game/IW4/MaterialConstantsIW4.h"
@@ -511,6 +512,64 @@ namespace
         table->name = zone->Memory().Dup("");
         zone->m_pools.AddAsset(IW3::ASSET_TYPE_IMPACT_FX, "", table, {}, {}, {});
         CHECK(PortTableError<IW3::FxEffectDef>(*zone, "").ends_with("it has no impact entries"));
+    }
+
+    TEST_CASE("A map's own IW3 impact table takes IW4's stock effects for the entries only IW4 has", "[porting][iw3][iw4][impactfx][map]")
+    {
+        auto source = CreateSourceZone(GameId::IW3, "ImpactMapSource");
+        auto stock = CreateSourceZone(GameId::IW4, "ImpactMapStock");
+        FullTable<IW3::FxEffectDef>(*source);
+        std::map<std::pair<std::size_t, std::size_t>, std::string> expected;
+        AddStockImpactEffects(*stock);
+        for (const auto& cell : porting::iw3_to_iw4::STOCK_IMPACT_CELLS)
+            expected.emplace(std::make_pair(cell.m_row, cell.m_column), cell.m_effect);
+
+        Destination destination(GameId::IW4, "ImpactMap", true);
+        {
+            porting::AssetPorter porter(porting::SourceScope(*source), destination.m_context, ComparisonStock({stock.get()}));
+            porter.PermitMapOwnedSingleton(IW4::ASSET_TYPE_IMPACT_FX, "");
+            if (const auto ported = porter.Port(IW3::ASSET_TYPE_IMPACT_FX, ""); !ported)
+                FAIL(ported.error());
+            porter.Complete();
+        }
+
+        const auto loaded = WriteAndLoad(destination);
+        const auto& table = LoadedTable<IW3::FxEffectDef>(*loaded, "");
+        for (auto row = 0uz; row < ImpactGame<IW4::FxEffectDef>::ROWS; row++)
+        {
+            for (auto column = 0uz; column < porting::iw3_iw4::ENTRY_COLUMNS<IW4::FxImpactEntry>; column++)
+            {
+                CAPTURE(row, column);
+                const auto* effect = porting::iw3_iw4::ImpactCell(table.table[row], column);
+                const auto onlyIw4 = row == 4u || row == 7u || row == 11u || column >= porting::iw3_iw4::IMPACT_COLUMNS;
+                if (const auto stockCell = expected.find(std::make_pair(row, column)); stockCell != expected.end())
+                {
+                    REQUIRE(effect);
+                    CHECK(std::string(effect->name) == "," + stockCell->second);
+                    const auto* info = loaded->m_pools.GetAssetOrAssetReference(IW4::ASSET_TYPE_FX, stockCell->second);
+                    REQUIRE(info);
+                    CHECK(info->IsReference());
+                }
+                else if (onlyIw4)
+                    CHECK(effect == nullptr);
+                else
+                    CHECK(effect != nullptr);
+            }
+        }
+    }
+
+    TEST_CASE("A map's own IW3 impact table is refused without IW4's stock effects, naming the entry", "[porting][iw3][iw4][impactfx][map]")
+    {
+        auto source = CreateSourceZone(GameId::IW3, "ImpactMapRefused");
+        FullTable<IW3::FxEffectDef>(*source);
+        Destination destination(GameId::IW4, "ImpactMapRefused");
+        porting::AssetPorter porter(porting::SourceScope(*source), destination.m_context, ComparisonStock({}));
+        porter.PermitMapOwnedSingleton(IW4::ASSET_TYPE_IMPACT_FX, "");
+        const auto ported = porter.Port(IW3::ASSET_TYPE_IMPACT_FX, "");
+        REQUIRE(!ported);
+        CHECK(ported.error().contains("its bullet_small_normal entry for surface riotshield needs IW4's stock effect: "));
+        CHECK(ported.error().contains("impacts/large_riotshield_hit"));
+        CHECK(!destination.m_zone->IsValid());
     }
 
     template<typename Effect_t> void FillEquivalent(Zone& source, Zone& stock, const std::function<bool(std::size_t, std::size_t)>& stockOnly)
