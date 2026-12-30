@@ -1,6 +1,5 @@
 #include "ObjWriterIW5.h"
 
-#include "Game/IW4/XAnim/XAnimDumperIW4.h"
 #include "Game/IW5/Font/FontDumperIW5.h"
 #include "Game/IW5/Image/ImageDumperIW5.h"
 #include "Game/IW5/Maps/MapEntsDumperIW5.h"
@@ -10,6 +9,7 @@
 #include "Game/IW5/Techset/VertexShaderDumperIW5.h"
 #include "Game/IW5/Tracer/TracerDumperIW5.h"
 #include "Game/IW5/Vehicle/VehicleDumperIW5.h"
+#include "Game/IW5/XAnim/XAnimDumperIW5.h"
 #include "Game/IW5/XModel/XModelDumperIW5.h"
 #include "Leaderboard/LeaderboardJsonDumperIW5.h"
 #include "LightDef/LightDefDumperIW5.h"
@@ -33,9 +33,9 @@ using namespace IW5;
 void ObjWriter::RegisterAssetDumpers(AssetDumpingContext& context)
 {
     RegisterAssetDumper(std::make_unique<phys_preset::InfoStringDumperIW5>());
-    RegisterAssetDumper(std::make_unique<xanim::DumperIW4>());
     RegisterAssetDumper(std::make_unique<phys_collmap::DumperIW5>());
     RegisterAssetDumper(std::make_unique<phys_collmap::JsonDumperIW5>());
+    RegisterAssetDumper(std::make_unique<xanim::DumperIW5>());
     RegisterAssetDumper(std::make_unique<xmodel::DumperIW5>());
     RegisterAssetDumper(std::make_unique<material::JsonDumperIW5>());
     RegisterAssetDumper(std::make_unique<techset::PixelShaderDumperIW5>());

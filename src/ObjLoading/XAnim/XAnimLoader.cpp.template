@@ -455,7 +455,7 @@ namespace
             if (!file.IsOpen())
                 return AssetCreationResult::NoAction();
 
-#if defined(FEATURE_IW4)
+#if defined(FEATURE_IW4) || defined(FEATURE_IW5)
             auto maybeCommonParts = xanim::LoadCompiledXAnim(*file.m_stream, xanim::QuatRounding::FLOAT_SQUARE);
 #else
             auto maybeCommonParts = xanim::LoadCompiledXAnim(*file.m_stream, xanim::QuatRounding::DOUBLE_SQUARE);
