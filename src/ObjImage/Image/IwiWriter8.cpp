@@ -39,6 +39,12 @@ IwiFormat IwiWriter::GetIwiFormatForImageFormat(const ImageFormat* imageFormat)
     case ImageFormatId::R8:
         return IwiFormat::IMG_FORMAT_BITMAP_LUMINANCE;
 
+    case ImageFormatId::R32_G32_B32_A32_FLOAT:
+        return IwiFormat::IMG_FORMAT_BITMAP_RGBA32F;
+
+    case ImageFormatId::R32_FLOAT:
+        return IwiFormat::IMG_FORMAT_BITMAP_R32F;
+
     default:
         return IwiFormat::IMG_FORMAT_INVALID;
     }
@@ -104,6 +110,9 @@ void IwiWriter::DumpImage(std::ostream& stream, const Texture* texture, const Co
 
     if (meta.m_no_picmip)
         header.flags |= IMG_FLAG_NOPICMIP;
+
+    if (meta.m_paraboloid)
+        header.flags |= IMG_FLAG_PARABOLOID;
 
     header.format = static_cast<int8_t>(GetIwiFormatForImageFormat(texture->GetFormat()));
 

@@ -218,6 +218,20 @@ namespace image
         const ImageFormatBlockCompressed BC3(ImageFormatId::BC3, "BC3", oat::D3DFMT_DXT5, oat::DXGI_FORMAT_BC3_UNORM, 4, 128, true, true, true, true);
         const ImageFormatBlockCompressed BC4(ImageFormatId::BC4, "BC4", oat::D3DFMT_UNKNOWN, oat::DXGI_FORMAT_BC4_UNORM, 4, 64, true, false, false, false);
         const ImageFormatBlockCompressed BC5(ImageFormatId::BC5, "BC5", oat::D3DFMT_UNKNOWN, oat::DXGI_FORMAT_BC5_UNORM, 4, 128, true, true, false, false);
+        const ImageFormatUnsigned R32_G32_B32_A32_FLOAT(ImageFormatId::R32_G32_B32_A32_FLOAT,
+                                                        "R32_G32_B32_A32_FLOAT",
+                                                        oat::D3DFMT_A32B32G32R32F,
+                                                        oat::DXGI_FORMAT_R32G32B32A32_FLOAT,
+                                                        128,
+                                                        0,
+                                                        0,
+                                                        0,
+                                                        0,
+                                                        0,
+                                                        0,
+                                                        0,
+                                                        0);
+        const ImageFormatUnsigned R32_FLOAT(ImageFormatId::R32_FLOAT, "R32_FLOAT", oat::D3DFMT_R32F, oat::DXGI_FORMAT_R32_FLOAT, 32, 0, 0, 0, 0, 0, 0, 0, 0);
 
         const ImageFormat* const ALL[static_cast<unsigned>(ImageFormatId::MAX)]{
             &B8_G8_R8,
@@ -233,6 +247,8 @@ namespace image
             &BC3,
             &BC4,
             &BC5,
+            &R32_G32_B32_A32_FLOAT,
+            &R32_FLOAT,
         };
     } // namespace format
 } // namespace image

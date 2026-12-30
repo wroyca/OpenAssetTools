@@ -74,6 +74,7 @@
 #include "ObjWriting.h"
 #include "Utils/Logging/Log.h"
 
+#include <algorithm>
 #include <cassert>
 #include <cstring>
 #include <memory>
@@ -209,7 +210,12 @@ namespace image
 
         auto& stream = *assetFile;
         CommonIwiMetaData meta{};
+#ifdef FEATURE_IW5
+        meta.m_no_picmip = (image->flags & 2u) && texture->HasMipMaps() && std::min(texture->GetWidth(), texture->GetHeight()) >= 32;
+        meta.m_paraboloid = (image->flags & 8u) != 0;
+#else
         meta.m_no_picmip = image->noPicmip;
+#endif
         m_writer->DumpImage(stream, texture.get(), meta);
     }
 } // namespace image

@@ -182,6 +182,10 @@ namespace
             return &format::R8_A8;
         case iwi8::IwiFormat::IMG_FORMAT_BITMAP_LUMINANCE:
             return &format::R8;
+        case iwi8::IwiFormat::IMG_FORMAT_BITMAP_RGBA32F:
+            return &format::R32_G32_B32_A32_FLOAT;
+        case iwi8::IwiFormat::IMG_FORMAT_BITMAP_R32F:
+            return &format::R32_FLOAT;
         case iwi8::IwiFormat::IMG_FORMAT_DXT3A_AS_LUMINANCE:
         case iwi8::IwiFormat::IMG_FORMAT_DXT5A_AS_LUMINANCE:
         case iwi8::IwiFormat::IMG_FORMAT_DXT3A_AS_ALPHA:
@@ -258,9 +262,8 @@ namespace
                 const auto sizeOfMipLevel = texture->GetSizeOfMipLevel(currentMipLevel) * texture->GetFaceCount();
                 currentFileSize += sizeOfMipLevel;
 
-                const auto entryIsMeaningful =
-                    currentMipLevel < static_cast<int>(std::extent_v<decltype(iwi8::IwiHeader::fileSizeForPicmip)>)
-                    && (version == IwiVersion::IWI_8 || currentMipLevel == 0);
+                const auto entryIsMeaningful = currentMipLevel < static_cast<int>(std::extent_v<decltype(iwi8::IwiHeader::fileSizeForPicmip)>)
+                                               && (version == IwiVersion::IWI_8 || currentMipLevel == 0);
 
                 if (entryIsMeaningful && currentFileSize != header.fileSizeForPicmip[currentMipLevel])
                 {
@@ -283,6 +286,7 @@ namespace
             .m_clamp_u = (header.flags & iwi8::IwiFlags::IMG_FLAG_CLAMP_U) != 0,
             .m_clamp_v = (header.flags & iwi8::IwiFlags::IMG_FLAG_CLAMP_V) != 0,
             .m_dynamic = (header.flags & iwi8::IwiFlags::IMG_FLAG_DYNAMIC) != 0,
+            .m_paraboloid = (header.flags & iwi8::IwiFlags::IMG_FLAG_PARABOLOID) != 0,
             .m_gamma = 0,
         };
 

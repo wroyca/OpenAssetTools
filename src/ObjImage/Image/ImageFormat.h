@@ -24,6 +24,8 @@ namespace image
         BC3,
         BC4,
         BC5,
+        R32_G32_B32_A32_FLOAT,
+        R32_FLOAT,
 
         MAX
     };
@@ -151,6 +153,8 @@ namespace image
         extern const ImageFormatBlockCompressed BC3;
         extern const ImageFormatBlockCompressed BC4;
         extern const ImageFormatBlockCompressed BC5;
+        extern const ImageFormatUnsigned R32_G32_B32_A32_FLOAT;
+        extern const ImageFormatUnsigned R32_FLOAT;
 
         extern const ImageFormat* const ALL[std::to_underlying(ImageFormatId::MAX)];
     } // namespace format

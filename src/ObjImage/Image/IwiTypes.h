@@ -24,6 +24,7 @@ namespace image
         bool m_clamp_u;
         bool m_clamp_v;
         bool m_dynamic;
+        bool m_paraboloid;
 
         float m_gamma;
     };
@@ -117,6 +118,8 @@ namespace image
             IMG_FORMAT_DXN_AS_LUMINANCE_ALPHA = 0x14,
             IMG_FORMAT_DXT1_AS_LUMINANCE = 0x15,
             IMG_FORMAT_DXT1_AS_ALPHA = 0x16,
+            IMG_FORMAT_BITMAP_RGBA32F = 0x17,
+            IMG_FORMAT_BITMAP_R32F = 0x18,
 
             IMG_FORMAT_COUNT
         };
@@ -144,7 +147,8 @@ namespace image
             IMG_FLAG_INTENSITY_TO_ALPHA = 1 << 19,
             IMG_FLAG_DYNAMIC = 1 << 24,
             IMG_FLAG_RENDER_TARGET = 1 << 25,
-            IMG_FLAG_SYSTEMMEM = 1 << 26
+            IMG_FLAG_SYSTEMMEM = 1 << 26,
+            IMG_FLAG_PARABOLOID = 1 << 28
         };
     } // namespace iwi8
 

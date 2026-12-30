@@ -86,7 +86,10 @@ namespace
             image->delayLoadPixels = true;
 #endif
 
+#ifndef FEATURE_IW5
+
             image->noPicmip = loadingResult.m_meta.m_no_picmip;
+#endif
             image->width = static_cast<uint16_t>(texture->GetWidth());
             image->height = static_cast<uint16_t>(texture->GetHeight());
             image->depth = static_cast<uint16_t>(texture->GetDepth());
@@ -118,11 +121,11 @@ namespace
                 break;
             }
 
-#if !defined(FEATURE_IW3) && !defined(FEATURE_IW4)
+#if !defined(FEATURE_IW3) && !defined(FEATURE_IW4) && !defined(FEATURE_IW5)
             image->texture.loadDef = m_memory.Alloc<GfxImageLoadDef>();
 #endif
 
-#if defined(FEATURE_IW3) || defined(FEATURE_IW4)
+#if defined(FEATURE_IW3) || defined(FEATURE_IW4) || defined(FEATURE_IW5)
             const auto* cardFormat = texture->GetFormat()->GetId() == ImageFormatId::B8_G8_R8 ? &format::B8_G8_R8_X8 : texture->GetFormat();
             const auto mipCount = texture->HasMipMaps() ? texture->GetMipMapCount() : 1;
             auto cardSize = 0uz;
@@ -133,7 +136,7 @@ namespace
             }
 
             const auto generated = assetName.starts_with('$');
-#ifdef FEATURE_IW4
+#if defined(FEATURE_IW4) || defined(FEATURE_IW5)
             const auto embedded = generated || assetName.starts_with('*');
 #else
             const auto embedded = generated;
@@ -143,6 +146,12 @@ namespace
             image->category = generated ? IMG_CATEGORY_AUTO_GENERATED : IMG_CATEGORY_LOAD_FROM_FILE;
             image->cardMemory.platform[0] = static_cast<int>(cardSize);
             image->cardMemory.platform[1] = static_cast<int>(cardSize);
+#ifdef FEATURE_IW5
+            if (!embedded && (loadingResult.m_meta.m_no_picmip || !texture->HasMipMaps() || std::min(texture->GetWidth(), texture->GetHeight()) < 32))
+                image->flags |= 2u;
+            if (loadingResult.m_meta.m_paraboloid)
+                image->flags |= 8u;
+#endif
 
             auto* loadDef = static_cast<GfxImageLoadDef*>(m_memory.AllocRaw(offsetof(GfxImageLoadDef, data) + std::max(dataSize, 1uz)));
             image->texture.loadDef = loadDef;
