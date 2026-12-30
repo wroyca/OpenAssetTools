@@ -455,7 +455,7 @@ namespace
         AssetCreationContext& m_context;
     };
 
-#if defined(FEATURE_IW4)
+#if defined(FEATURE_IW4) || defined(FEATURE_IW5)
     bool ApplyTechniqueResidue(MaterialTechnique& technique, const std::string& techniqueName, ISearchPath& searchPath)
     {
         const auto file = searchPath.Open(std::format("techniques/{}.residue", techniqueName));
@@ -537,7 +537,7 @@ namespace
             auto* convertedTechnique = ConvertTechnique(*commonTechnique, context, m_memory);
             assert(convertedTechnique);
 
-#if defined(FEATURE_IW4)
+#if defined(FEATURE_IW4) || defined(FEATURE_IW5)
             if (!ApplyTechniqueResidue(*convertedTechnique, subAssetName, m_search_path))
             {
                 con::error("Residue of technique \"{}\" does not match its passes", subAssetName);

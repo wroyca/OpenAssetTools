@@ -483,7 +483,7 @@ namespace
     }
 #endif
 
-#if defined(FEATURE_IW4)
+#if defined(FEATURE_IW4) || defined(FEATURE_IW5)
     void AppendResidue(std::vector<char>& residue, const void* object, const size_t offset, const size_t size)
     {
         const auto* bytes = static_cast<const char*>(object) + offset;
@@ -544,7 +544,7 @@ namespace
                                              commonRoutingInfos,
                                              *materialConstantState,
                                              debug);
-#if defined(FEATURE_IW4)
+#if defined(FEATURE_IW4) || defined(FEATURE_IW5)
                 DumpTechniqueResidue(context, *technique, commonTechnique.m_name);
 #endif
             }
