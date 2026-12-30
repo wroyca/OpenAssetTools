@@ -7,20 +7,23 @@
 #include <zlib.h>
 
 CommonStructuredDataStructProperty::CommonStructuredDataStructProperty()
-    : m_offset_in_bits(0u)
+    : m_offset_in_bits(0u),
+      m_validation(0u)
 {
 }
 
 CommonStructuredDataStructProperty::CommonStructuredDataStructProperty(std::string name)
     : m_name(std::move(name)),
-      m_offset_in_bits(0u)
+      m_offset_in_bits(0u),
+      m_validation(0u)
 {
 }
 
 CommonStructuredDataStructProperty::CommonStructuredDataStructProperty(std::string name, const CommonStructuredDataType type, const size_t offsetInBits)
     : m_name(std::move(name)),
       m_type(type),
-      m_offset_in_bits(offsetInBits)
+      m_offset_in_bits(offsetInBits),
+      m_validation(0u)
 {
 }
 

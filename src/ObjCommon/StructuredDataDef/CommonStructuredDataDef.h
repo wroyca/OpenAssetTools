@@ -13,6 +13,7 @@ public:
     std::vector<std::unique_ptr<CommonStructuredDataStruct>> m_structs;
     std::vector<CommonStructuredDataIndexedArray> m_indexed_arrays;
     std::vector<CommonStructuredDataEnumedArray> m_enumed_arrays;
+    std::vector<size_t> m_struct_dump_order;
 
     int m_version;
     size_t m_checksum;

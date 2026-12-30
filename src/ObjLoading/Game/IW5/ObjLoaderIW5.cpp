@@ -31,6 +31,7 @@
 #include "Sound/LoaderSoundAliasIW5.h"
 #include "Sound/LoaderSoundCurveIW5.h"
 #include "StringTable/LoaderStringTableIW5.h"
+#include "StructuredDataDef/LoaderStructuredDataDefIW5.h"
 #include "Weapon/GdtLoaderWeaponIW5.h"
 #include "Weapon/LoaderAttachmentIW5.h"
 #include "Weapon/RawLoaderWeaponIW5.h"
@@ -201,7 +202,7 @@ namespace
         collection.AddAssetCreator(script::CreateLoaderIW5(memory, searchPath));
         collection.AddAssetCreator(string_table::CreateLoaderIW5(memory, searchPath));
         collection.AddAssetCreator(leaderboard::CreateLoaderIW5(memory, searchPath));
-        // collection.AddAssetCreator(std::make_unique<AssetLoaderStructuredDataDef>(memory));
+        collection.AddAssetCreator(structured_data_def::CreateLoaderIW5(memory, searchPath));
         collection.AddAssetCreator(tracer::CreateRawLoaderIW5(memory, searchPath, zone));
         collection.AddAssetCreator(tracer::CreateGdtLoaderIW5(memory, gdt, zone));
         collection.AddAssetCreator(vehicle::CreateRawLoaderIW5(memory, searchPath, zone));

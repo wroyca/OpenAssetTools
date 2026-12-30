@@ -2,6 +2,7 @@
 
 #include "CommonStructuredDataTypes.h"
 
+#include <array>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -15,7 +16,11 @@ struct CommonStructuredDataStructProperty
     std::string m_name;
     CommonStructuredDataType m_type;
     size_t m_offset_in_bits;
+    unsigned m_validation;
 };
+
+inline constexpr std::array<const char*, 7> STRUCTURED_DATA_VALIDATION_NAMES{
+    "none", "constant", "increaseclamp", "increasestrict", "deltaclamp", "deltastrict", "xp"};
 
 class CommonStructuredDataDef;
 

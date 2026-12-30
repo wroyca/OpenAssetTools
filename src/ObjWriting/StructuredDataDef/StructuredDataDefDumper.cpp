@@ -162,6 +162,9 @@ void StructuredDataDefDumper::DumpProperty(const CommonStructuredDataDef& def,
     for (auto ri = arraySpecifiers.begin(); ri != arraySpecifiers.end(); ++ri)
         m_stream << '[' << *ri << ']';
 
+    if (property.m_validation > 0u && property.m_validation < STRUCTURED_DATA_VALIDATION_NAMES.size())
+        m_stream << " validate(" << STRUCTURED_DATA_VALIDATION_NAMES[property.m_validation] << ')';
+
 #ifdef STRUCTUREDDATADEF_DEBUG
     m_stream << "; // Offset: " << (property.m_offset_in_bits / 8) << " byte";
     if (property.m_offset_in_bits % 8 > 0)
@@ -263,6 +266,23 @@ void StructuredDataDefDumper::DumpDef(const CommonStructuredDataDef& def)
             insertEmptyLine = true;
 
         DumpEnum(*_enum);
+    }
+
+    if (!def.m_struct_dump_order.empty())
+    {
+        for (const auto dumpIndex : def.m_struct_dump_order)
+        {
+            if (insertEmptyLine)
+                m_stream << "\n";
+            else
+                insertEmptyLine = true;
+
+            DumpStruct(def, *def.m_structs[dumpIndex], dumpIndex);
+        }
+
+        DecIndent();
+        m_stream << "}\n";
+        return;
     }
 
     const auto rootIndex = def.m_root_type.m_category == CommonStructuredDataTypeCategory::STRUCT ? def.m_root_type.m_info.type_index : def.m_structs.size();

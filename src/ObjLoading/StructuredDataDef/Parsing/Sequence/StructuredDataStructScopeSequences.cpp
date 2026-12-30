@@ -21,6 +21,7 @@ namespace sdd::struct_scope_sequences
         static constexpr auto CAPTURE_TYPE_NAME = 2;
         static constexpr auto CAPTURE_ENTRY_NAME = 3;
         static constexpr auto CAPTURE_ARRAY_SIZE = 4;
+        static constexpr auto CAPTURE_VALIDATION = 5;
 
         static std::unique_ptr<matcher_t> TypeMatchers(const SimpleMatcherFactory& create)
         {
@@ -63,6 +64,12 @@ namespace sdd::struct_scope_sequences
                 TypeMatchers(create),
                 create.Identifier().Capture(CAPTURE_ENTRY_NAME),
                 create.OptionalLoop(ArrayMatchers(create)),
+                create.Optional(create.And({
+                    create.Keyword("validate"),
+                    create.Char('('),
+                    create.Identifier().Capture(CAPTURE_VALIDATION),
+                    create.Char(')'),
+                })),
                 create.Char(';'),
             });
         }
@@ -194,8 +201,19 @@ namespace sdd::struct_scope_sequences
                 currentType = *i;
             }
 
-            state->m_current_struct->m_properties.emplace_back(
+            auto& property = state->m_current_struct->m_properties.emplace_back(
                 result.NextCapture(CAPTURE_ENTRY_NAME).IdentifierValue(), currentType, state->m_current_struct_padding_offset);
+
+            if (result.HasNextCapture(CAPTURE_VALIDATION))
+            {
+                const auto& validationToken = result.NextCapture(CAPTURE_VALIDATION);
+                const auto validationName = validationToken.IdentifierValue();
+                const auto foundValidation = std::ranges::find(STRUCTURED_DATA_VALIDATION_NAMES, validationName);
+                if (foundValidation == STRUCTURED_DATA_VALIDATION_NAMES.end())
+                    throw ParsingException(validationToken.GetPos(), "Unknown validation");
+
+                property.m_validation = static_cast<unsigned>(foundValidation - STRUCTURED_DATA_VALIDATION_NAMES.begin());
+            }
         }
     };
 

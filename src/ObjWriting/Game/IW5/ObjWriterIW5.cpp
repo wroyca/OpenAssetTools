@@ -26,6 +26,7 @@
 #include "Sound/LoadedSoundDumperIW5.h"
 #include "Sound/SndCurveDumperIW5.h"
 #include "StringTable/StringTableDumperIW5.h"
+#include "StructuredDataDef/StructuredDataDefDumperIW5.h"
 #include "Weapon/AttachmentJsonDumperIW5.h"
 #include "Weapon/WeaponDumperIW5.h"
 
@@ -74,7 +75,7 @@ void ObjWriter::RegisterAssetDumpers(AssetDumpingContext& context)
     RegisterAssetDumper(std::make_unique<script::DumperIW5>());
     RegisterAssetDumper(std::make_unique<string_table::DumperIW5>());
     RegisterAssetDumper(std::make_unique<leaderboard::JsonDumperIW5>());
-    // REGISTER_DUMPER(AssetDumperStructuredDataDefSet)
+    RegisterAssetDumper(std::make_unique<structured_data_def::DumperIW5>());
     RegisterAssetDumper(std::make_unique<tracer::DumperIW5>());
     RegisterAssetDumper(std::make_unique<vehicle::DumperIW5>());
     RegisterAssetDumper(std::make_unique<addon_map_ents::DumperIW5>());
