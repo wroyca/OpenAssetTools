@@ -79,48 +79,48 @@ are supported to be dumped to disk (using `Unlinker`) and loaded from disk (usin
 
 ## IW5 (Call of Duty: Modern Warfare 3)
 
-| Asset Type                | Dumping Support | Loading Support | Notes                                                                                                         |
-|---------------------------|-----------------|-----------------|---------------------------------------------------------------------------------------------------------------|
-| PhysPreset                | ✅              | ✅              |                                                                                                               |
-| PhysCollmap               | ❌              | ❌              |                                                                                                               |
-| XAnimParts                | ✅              | ✅              |                                                                                                               |
-| XModelSurfs               | ❌              | ❌              |                                                                                                               |
-| XModel                    | ✅              | ✅              | Model data can be exported to `XMODEL_EXPORT/XMODEL_BIN`, `OBJ`, `GLB/GLTF`.                                  |
-| Material                  | ✅              | ✅              |                                                                                                               |
-| MaterialPixelShader       | ❌              | ❌              |                                                                                                               |
-| MaterialVertexShader      | ❌              | ❌              |                                                                                                               |
-| MaterialVertexDeclaration | ❌              | ❌              |                                                                                                               |
-| MaterialTechniqueSet      | ❌              | ❌              |                                                                                                               |
-| GfxImage                  | ✅              | ✅              |                                                                                                               |
-| snd_alias_list_t          | ❌              | ❌              |                                                                                                               |
-| SndCurve                  | ✅              | ✅              |                                                                                                               |
-| LoadedSound               | ✅              | ❌              |                                                                                                               |
-| clipMap_t                 | ❌              | ❌              |                                                                                                               |
-| ComWorld                  | ❌              | ❌              |                                                                                                               |
-| GlassWorld                | ❌              | ❌              |                                                                                                               |
-| PathData                  | ❌              | ❌              |                                                                                                               |
-| VehicleTrack              | ❌              | ❌              |                                                                                                               |
-| MapEnts                   | ⁉️               | ❌              | Entity string can be exported. Binary data currently not.                                                     |
-| FxWorld                   | ❌              | ❌              |                                                                                                               |
-| GfxWorld                  | ❌              | ❌              |                                                                                                               |
-| GfxLightDef               | ✅              | ✅              |                                                                                                               |
-| Font_s                    | ✅              | ✅              |                                                                                                               |
-| MenuList                  | ✅              | ✅              | The output is decompiled. The result will not be the same as the input.                                       |
-| menuDef_t                 | ✅              | ✅              | See menulist.                                                                                                 |
-| LocalizeEntry             | ✅              | ✅              |                                                                                                               |
-| WeaponAttachment          | ✅              | ✅              |                                                                                                               |
-| WeaponCompleteDef         | ✅              | ✅              |                                                                                                               |
-| FxEffectDef               | ❌              | ❌              |                                                                                                               |
-| FxImpactTable             | ❌              | ❌              |                                                                                                               |
-| SurfaceFxTable            | ❌              | ❌              |                                                                                                               |
-| RawFile                   | ✅              | ✅              |                                                                                                               |
-| ScriptFile                | ⁉️               | ⁉️               | Can only be dumped/loaded as binary. Editing is possible with [GSC-Tool](https://github.com/xensik/gsc-tool). |
-| StringTable               | ✅              | ✅              |                                                                                                               |
-| LeaderboardDef            | ✅              | ✅              |                                                                                                               |
-| StructuredDataDefSet      | ❌              | ❌              |                                                                                                               |
-| TracerDef                 | ✅              | ✅              |                                                                                                               |
-| VehicleDef                | ✅              | ✅              |                                                                                                               |
-| AddonMapEnts              | ⁉️               | ❌              | MapEnts String can be exported. Binary data currently not.                                                    |
+| Asset Type                | Dumping Support | Loading Support | Notes                                                                                           |
+|---------------------------|-----------------|-----------------|-------------------------------------------------------------------------------------------------|
+| PhysPreset                | ✅              | ✅              |                                                                                                 |
+| PhysCollmap               | ✅              | ✅              | Dumped to and loaded from `phys_collmaps/<name>.json`. The `.map` export has no brush data yet. |
+| XAnimParts                | ✅              | ✅              |                                                                                                 |
+| XModelSurfs               | ✅              | ✅              | Dumped and loaded with the XModel that uses them.                                               |
+| XModel                    | ✅              | ✅              | Model data can be exported to `XMODEL_EXPORT/XMODEL_BIN`, `OBJ`, `GLB/GLTF`.                    |
+| Material                  | ✅              | ✅              |                                                                                                 |
+| MaterialPixelShader       | ✅              | ✅              | Only dumps/loads shader bytecode.                                                               |
+| MaterialVertexShader      | ✅              | ✅              | Only dumps/loads shader bytecode.                                                               |
+| MaterialVertexDeclaration | ✅              | ✅              |                                                                                                 |
+| MaterialTechniqueSet      | ✅              | ✅              |                                                                                                 |
+| GfxImage                  | ✅              | ✅              |                                                                                                 |
+| snd_alias_list_t          | ✅              | ✅              |                                                                                                 |
+| SndCurve                  | ✅              | ✅              |                                                                                                 |
+| LoadedSound               | ✅              | ✅              |                                                                                                 |
+| clipMap_t                 | ✅              | ✅              | Dumped to and loaded from `maps/<name>.d3dbsp` (IBSP v37).                                      |
+| ComWorld                  | ✅              | ✅              | Dumped to and loaded from `maps/<name>.d3dbsp` (IBSP v37).                                      |
+| GlassWorld                | ✅              | ✅              | Dumped to and loaded from `maps/<name>.d3dbsp` (IBSP v37).                                      |
+| PathData                  | ✅              | ✅              | Dumped to and loaded from `maps/<name>.d3dbsp` (IBSP v37).                                      |
+| VehicleTrack              | ✅              | ✅              | Dumped to and loaded from `maps/<name>.d3dbsp` (IBSP v37).                                      |
+| MapEnts                   | ✅              | ✅              | Dumped to and loaded from `maps/<name>.d3dbsp` (IBSP v37).                                      |
+| FxWorld                   | ✅              | ✅              | Dumped to and loaded from `maps/<name>.d3dbsp` (IBSP v37).                                      |
+| GfxWorld                  | ✅              | ✅              | Dumped to and loaded from `maps/<name>.d3dbsp` (IBSP v37).                                      |
+| GfxLightDef               | ✅              | ✅              |                                                                                                 |
+| Font_s                    | ✅              | ✅              |                                                                                                 |
+| MenuList                  | ✅              | ✅              | The output is decompiled.                                                                       |
+| menuDef_t                 | ✅              | ✅              | See menulist.                                                                                   |
+| LocalizeEntry             | ✅              | ✅              |                                                                                                 |
+| WeaponAttachment          | ✅              | ✅              |                                                                                                 |
+| WeaponCompleteDef         | ✅              | ✅              |                                                                                                 |
+| FxEffectDef               | ✅              | ✅              | Dumped to and loaded from `fx/<name>.efx`.                                                      |
+| FxImpactTable             | ✅              | ✅              | Dumped to `fx/iw_impacts.csv`; every CSV file in `fx` is loaded in name order.                  |
+| SurfaceFxTable            | ❌              | ❌              | No stock zone has one.                                                                          |
+| RawFile                   | ✅              | ✅              |                                                                                                 |
+| ScriptFile                | ✅              | ✅              | Dumped as `.gsc` source with [GSC-Tool](https://github.com/xensik/gsc-tool).                    |
+| StringTable               | ✅              | ✅              |                                                                                                 |
+| LeaderboardDef            | ✅              | ✅              |                                                                                                 |
+| StructuredDataDefSet      | ✅              | ✅              | The format is custom due to lacking information about original format.                          |
+| TracerDef                 | ✅              | ✅              |                                                                                                 |
+| VehicleDef                | ✅              | ✅              |                                                                                                 |
+| AddonMapEnts              | ✅              | ✅              | Dumped to and loaded from `maps/<name>.d3dbsp` (IBSP v37).                                      |
 
 ## QOS (007: Quantum of Solace)
 
