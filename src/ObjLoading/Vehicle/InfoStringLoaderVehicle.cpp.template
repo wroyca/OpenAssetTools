@@ -28,6 +28,8 @@
 #include "Utils/StringUtils.h"
 #ifndef FEATURE_IW5
 #include "Game/IW4/InfoString/SndAliasNameStateIW4.h"
+#else
+#include "Game/IW5/InfoString/SndAliasNameStateIW5.h"
 #endif
 
 #include <cassert>
@@ -42,11 +44,7 @@ namespace
     constexpr const char* SURFACE_SOUND_SUFFIXES[]{
         "_default", "_bark",    "_brick",   "_carpet", "_cloth",   "_concrete", "_dirt",          "_flesh",       "_foliage", "_glass", "_grass",
         "_gravel",  "_ice",     "_metal",   "_mud",    "_paper",   "_plaster",  "_rock",          "_sand",        "_snow",    "_water", "_wood",
-#ifndef FEATURE_IW5
         "_asphalt", "_ceramic", "_plastic", "_rubber", "_cushion", "_fruit",    "_paintedmetal",  "_riotshield",  "_slush",
-#else
-        "_asphalt", "_ceramic", "_plastic", "_rubber", "_cushion", "_fruit",    "_painted_metal", "_riot_shield", "_slush",
-#endif
     };
 
     class InfoStringToVehicleConverter final : public InfoStringToStructConverter
@@ -175,12 +173,7 @@ namespace
         for (auto i = 0u; i < std::extent_v<decltype(VehicleDef::surfaceSnds)>; i++)
         {
             const auto soundName = std::string(vehicle.surfaceSndPrefix) + SURFACE_SOUND_SUFFIXES[i];
-#ifndef FEATURE_IW5
             vehicle.surfaceSnds[i].name = context.GetZoneAssetCreationState<SndAliasNameState>().Get(memory, soundName);
-#else
-            vehicle.surfaceSnds[i].name = memory.Alloc<snd_alias_list_name>();
-            vehicle.surfaceSnds[i].name->soundName = memory.Dup(soundName.c_str());
-#endif
             registration.AddIndirectAssetReference(context.LoadIndirectAssetReference<AssetSound>(soundName));
         }
     }
@@ -210,7 +203,6 @@ namespace vehicle
 
         vehicle->vehPhysDef.topSpeed = vehicle->topSpeed;
         vehicle->vehPhysDef.suspensionTravelFront = vehicle->suspensionTravel;
-#ifndef FEATURE_IW5
         for (const auto& field : vehicle_fields)
         {
             if (field.iFieldType != CSPFT_STRING)
@@ -220,7 +212,6 @@ namespace vehicle
             if (value && !value[0])
                 value = nullptr;
         }
-#endif
         CreateSurfaceSounds(*vehicle, m_memory, context, registration);
         return AssetCreationResult::Success(context.AddAsset(std::move(registration)));
     }
