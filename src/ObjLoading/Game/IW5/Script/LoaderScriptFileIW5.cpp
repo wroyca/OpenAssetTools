@@ -52,7 +52,7 @@ namespace
             std::memcpy(&scriptFile->bytecodeLen, fileBuffer.get() + offset, sizeof(scriptFile->bytecodeLen));
             offset += sizeof(scriptFile->bytecodeLen);
 
-            if (scriptFile->compressedLen <= 0 || scriptFile->bytecodeLen <= 0)
+            if (scriptFile->compressedLen < 0 || scriptFile->bytecodeLen < 0)
             {
                 con::error("Invalid length of the buffers in {} specified", assetName);
                 return AssetCreationResult::Failure();
@@ -64,12 +64,22 @@ namespace
                 return AssetCreationResult::Failure();
             }
 
-            scriptFile->buffer = m_memory.Alloc<char>(scriptFile->compressedLen);
-            std::memcpy(const_cast<char*>(scriptFile->buffer), fileBuffer.get() + offset, scriptFile->compressedLen);
-            offset += scriptFile->compressedLen;
+            if (scriptFile->compressedLen > 0)
+            {
+                scriptFile->buffer = m_memory.Alloc<char>(scriptFile->compressedLen);
+                std::memcpy(const_cast<char*>(scriptFile->buffer), fileBuffer.get() + offset, scriptFile->compressedLen);
+                offset += scriptFile->compressedLen;
+            }
+            else
+                scriptFile->buffer = nullptr;
 
-            scriptFile->bytecode = m_memory.Alloc<unsigned char>(scriptFile->bytecodeLen);
-            std::memcpy(scriptFile->bytecode, fileBuffer.get() + offset, scriptFile->bytecodeLen);
+            if (scriptFile->bytecodeLen > 0)
+            {
+                scriptFile->bytecode = m_memory.Alloc<unsigned char>(scriptFile->bytecodeLen);
+                std::memcpy(scriptFile->bytecode, fileBuffer.get() + offset, scriptFile->bytecodeLen);
+            }
+            else
+                scriptFile->bytecode = nullptr;
 
             return AssetCreationResult::Success(context.AddAsset<AssetScript>(assetName, scriptFile));
         }
