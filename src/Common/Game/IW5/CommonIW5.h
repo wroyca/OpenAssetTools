@@ -18,8 +18,8 @@ namespace IW5
             // Lets do djb2 with 31 instead of 33 because why not
             // and leave out the starting value while we are at it
             uint32_t hash = 0;
-            for (char c = *str; c; c = *++str)
-                hash = hash * 31 + std::tolower(c);
+            for (signed char c = *str; c; c = *++str)
+                hash = hash * 31 + static_cast<uint32_t>(c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c);
 
             return static_cast<int>(hash);
         }

@@ -29,49 +29,6 @@ ZoneCode.Assets = {
         "StringTable"
     },
 
-    IW5 = {
-        "PhysPreset",
-        "PhysCollmap",
-        "XAnimParts",
-        "XModelSurfs",
-        "XModel",
-        "Material",
-        "MaterialPixelShader",
-        "MaterialVertexShader",
-        "MaterialVertexDeclaration",
-        "MaterialTechniqueSet",
-        "GfxImage",
-        "snd_alias_list_t",
-        "SndCurve",
-        "LoadedSound",
-        "clipMap_t",
-        "ComWorld",
-        "GlassWorld",
-        "PathData",
-        "VehicleTrack",
-        "MapEnts",
-        "FxWorld",
-        "GfxWorld",
-        "GfxLightDef",
-        "Font_s",
-        "MenuList",
-        "menuDef_t",
-        "LocalizeEntry",
-        "WeaponAttachment",
-        "WeaponCompleteDef",
-        "FxEffectDef",
-        "FxImpactTable",
-        "SurfaceFxTable",
-        "RawFile",
-        "ScriptFile",
-        "StringTable",
-        "LeaderboardDef",
-        "StructuredDataDefSet",
-        "TracerDef",
-        "VehicleDef",
-        "AddonMapEnts",
-    },
-
     QOS = {
         "PhysPreset",
         "PhysConstraints",
@@ -260,6 +217,49 @@ ZoneCode.Assets64 = {
         "TracerDef",
         "VehicleDef",
         "AddonMapEnts"
+    },
+
+    IW5 = {
+        "PhysPreset",
+        "PhysCollmap",
+        "XAnimParts",
+        "XModelSurfs",
+        "XModel",
+        "Material",
+        "MaterialPixelShader",
+        "MaterialVertexShader",
+        "MaterialVertexDeclaration",
+        "MaterialTechniqueSet",
+        "GfxImage",
+        "snd_alias_list_t",
+        "SndCurve",
+        "LoadedSound",
+        "clipMap_t",
+        "ComWorld",
+        "GlassWorld",
+        "PathData",
+        "VehicleTrack",
+        "MapEnts",
+        "FxWorld",
+        "GfxWorld",
+        "GfxLightDef",
+        "Font_s",
+        "MenuList",
+        "menuDef_t",
+        "LocalizeEntry",
+        "WeaponAttachment",
+        "WeaponCompleteDef",
+        "FxEffectDef",
+        "FxImpactTable",
+        "SurfaceFxTable",
+        "RawFile",
+        "ScriptFile",
+        "StringTable",
+        "LeaderboardDef",
+        "StructuredDataDefSet",
+        "TracerDef",
+        "VehicleDef",
+        "AddonMapEnts"
     }
 }
 
@@ -382,7 +382,7 @@ function ZoneCode:project()
         self:include(includes)
         ZoneCodeGenerator:use()
 
-        filter { "files:**IW4.gen", "platforms:x86" }
+        filter { "files:**IW4.gen or **IW5.gen", "platforms:x86" }
             flags { "ExcludeFromBuild" }
 
         filter "files:**.gen"

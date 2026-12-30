@@ -10,11 +10,6 @@ Actions_GfxImage::Actions_GfxImage(Zone& zone)
 {
 }
 
-void Actions_GfxImage::OnImageLoaded(GfxImage* image) const
-{
-    image->cardMemory.platform[0] = 0;
-}
-
 void Actions_GfxImage::LoadImageData(GfxImageLoadDef* loadDef, GfxImage* image) const
 {
     const size_t loadDefSize = offsetof(GfxImageLoadDef, data) + loadDef->resourceSize;

@@ -4,6 +4,8 @@
 #include "Writing/ContentWriterBase.h"
 #include "Writing/IContentWritingEntryPoint.h"
 
+#include <vector>
+
 namespace IW5
 {
     class ContentWriter final : public ContentWriterBase, public IContentWritingEntryPoint
@@ -14,6 +16,7 @@ namespace IW5
         void WriteContent(ZoneOutputStream& stream) override;
 
     private:
+        [[nodiscard]] std::vector<const XAssetInfoGeneric*> GetListedAssets() const;
         void CreateXAssetList(XAssetList& xAssetList, MemoryManager& memory) const;
 
         void WriteScriptStringList(bool atStreamStart);

@@ -61,6 +61,7 @@ namespace IW5
     struct LocalizeEntry;
     struct WeaponAttachment;
     struct WeaponCompleteDef;
+    struct SndDriverGlobals;
     struct FxEffectDef;
     struct FxImpactTable;
     struct SurfaceFxTable;
@@ -106,7 +107,7 @@ namespace IW5
         LocalizeEntry* localize;
         WeaponAttachment* attachment;
         WeaponCompleteDef* weapon;
-        // SndDriverGlobals* sndDriverGlobals; // UNUSED ON PC
+        SndDriverGlobals* sndDriverGlobals;
         FxEffectDef* fx;
         FxImpactTable* impactFx;
         SurfaceFxTable* surfaceFx;
@@ -165,9 +166,9 @@ namespace IW5
         };
     };
 
-    typedef tdef_align32(16) char raw_byte16;
-    typedef tdef_align32(16) float raw_float16;
-    typedef tdef_align32(128) unsigned int raw_uint128;
+    typedef tdef_align64(16) char raw_byte16;
+    typedef tdef_align64(16) float raw_float16;
+    typedef tdef_align64(128) unsigned int raw_uint128;
     typedef unsigned char raw_byte;
     typedef unsigned int raw_uint;
     typedef unsigned short r_index_t;
@@ -265,6 +266,20 @@ namespace IW5
         cplane_s* planes;
     };
 
+    enum PhysicsGeomType
+    {
+        PHYS_GEOM_NONE = 0x0,
+        PHYS_GEOM_BOX = 0x1,
+        PHYS_GEOM_BRUSHMODEL = 0x2,
+        PHYS_GEOM_BRUSH = 0x3,
+        PHYS_GEOM_COLLMAP = 0x4,
+        PHYS_GEOM_CYLINDER = 0x5,
+        PHYS_GEOM_CAPSULE = 0x6,
+        PHYS_GEOM_GLASS = 0x7,
+
+        PHYS_GEOM_COUNT,
+    };
+
     struct PhysGeomInfo
     {
         BrushWrapper* brushWrapper;
@@ -303,7 +318,7 @@ namespace IW5
     };
 
     typedef unsigned char ByteVec[3];
-    typedef tdef_align32(4) unsigned short UShortVec[3];
+    typedef tdef_align64(4) unsigned short UShortVec[3];
 
     union XAnimDynamicFrames
     {
@@ -317,7 +332,7 @@ namespace IW5
         uint16_t _2[1];
     };
 
-    struct type_align32(4) XAnimPartTransFrames
+    struct XAnimPartTransFrames
     {
         vec3_t mins;
         vec3_t size;
@@ -349,7 +364,7 @@ namespace IW5
         int16_t value[2];
     };
 
-    struct type_align32(4) XAnimDeltaPartQuatDataFrames2
+    struct XAnimDeltaPartQuatDataFrames2
     {
         XQuat2* frames;
         XAnimDynamicIndicesQuat2 indices;
@@ -537,7 +552,7 @@ namespace IW5
         uint16_t i[3];
     };
 
-    typedef tdef_align32(16) XSurfaceTri XSurfaceTri16;
+    typedef tdef_align64(16) XSurfaceTri XSurfaceTri16;
 
     enum XSurfaceFlag
     {
@@ -625,6 +640,7 @@ namespace IW5
         unsigned char numBones;
         unsigned char numRootBones;
         unsigned char numsurfs;
+        char lodRampType;
         float scale;
         unsigned int noScalePartBits[6];
         ScriptString* boneNames;
@@ -645,14 +661,14 @@ namespace IW5
         XBoneInfo* boneInfo;
         float radius;
         Bounds bounds;
-        unsigned short* invHighMipRadius;
         int memUsage;
+        unsigned short* invHighMipRadius;
         PhysPreset* physPreset;
         PhysCollmap* physCollmap;
         float quantization;
     };
 
-    struct gcc_align32(8) GfxDrawSurfFields
+    struct gcc_align64(8) GfxDrawSurfFields
     {
         uint64_t unused : 1;
         uint64_t primarySortKey : 6;
@@ -670,8 +686,8 @@ namespace IW5
 
     union GfxDrawSurf
     {
-        gcc_align32(8) GfxDrawSurfFields fields;
-        gcc_align32(8) uint64_t packed;
+        gcc_align64(8) GfxDrawSurfFields fields;
+        gcc_align64(8) uint64_t packed;
     };
 
     enum MaterialGameFlags
@@ -711,7 +727,8 @@ namespace IW5
     struct water_t
     {
         WaterWritable writable;
-        complex_s* H0;
+        float* H0Part0;
+        float* H0Part1;
         float* wTerm;
         int M;
         int N;
@@ -966,7 +983,6 @@ namespace IW5
         MaterialTextureDef* textureTable;
         MaterialConstantDef* constantTable;
         GfxStateBits* stateBitsTable;
-        const char** subMaterials;
     };
 
     struct GfxShaderLoadDef
@@ -1481,7 +1497,7 @@ namespace IW5
         MaterialTechnique* techniques[TECHNIQUE_COUNT];
     };
 
-    struct type_align32(4) GfxImageLoadDef
+    struct type_align64(4) GfxImageLoadDef
     {
         char levelCount;
         char pad[3];
@@ -1585,22 +1601,22 @@ namespace IW5
         const char* name;
     };
 
-    struct AILSOUNDINFO
-    {
-        int format;
-        const void* data_ptr;
-        unsigned int data_len;
-        unsigned int rate;
-        int bits;
-        int channels;
-        unsigned int samples;
-        unsigned int block_size;
-        const void* initial_ptr;
-    };
-
     struct MssSound
     {
-        AILSOUNDINFO info;
+        uint16_t wFormatTag;
+        uint16_t nChannels;
+        uint32_t nSamplesPerSec;
+        uint32_t nAvgBytesPerSec;
+        uint16_t nBlockAlign;
+        uint16_t wBitsPerSample;
+        uint16_t cbSize;
+        uint8_t unknown_18[6];
+        unsigned int data_len;
+        unsigned int playBegin;
+        unsigned int playLength;
+        unsigned int loopBegin;
+        unsigned int loopLength;
+        unsigned int loopCount;
         char* data;
     };
 
@@ -1623,24 +1639,35 @@ namespace IW5
         SoundFileRef u;
     };
 
+    struct MSSSpeakerLevel
+    {
+        unsigned char channel;
+        unsigned char speaker;
+        unsigned char unused[2];
+        float gain;
+    };
+
+#pragma pack(push, 4)
+
     struct MSSSpeakerLevels
     {
-        int speaker;
-        int numLevels;
-        float levels[2];
+        unsigned char levelCount;
+        unsigned char unknown_1[3];
+        MSSSpeakerLevel* levels;
     };
+
+#pragma pack(pop)
 
     struct MSSChannelMap
     {
-        int speakerCount;
-        MSSSpeakerLevels speakers[6];
+        MSSSpeakerLevels speakers[2];
     };
 
     struct SpeakerMap
     {
         bool isDefault;
         const char* name;
-        MSSChannelMap channelMaps[2][2];
+        MSSChannelMap channelMaps[2];
     };
 
     struct SndCurve
@@ -1735,8 +1762,8 @@ namespace IW5
         unsigned char edgeCount[2][3];
     };
 
-    typedef tdef_align32(128) cbrush_t cbrush_array_t;
-    typedef tdef_align32(128) Bounds BoundsArray;
+    typedef tdef_align64(128) cbrush_t cbrush_array_t;
+    typedef tdef_align64(128) Bounds BoundsArray;
 
     struct ClipInfo
     {
@@ -2001,7 +2028,7 @@ namespace IW5
         DynEntityClient* dynEntClientList[DYNENT_DRAW_COUNT];
         DynEntityColl* dynEntCollList[DYNENT_COLL_COUNT];
         unsigned int checksum;
-        unsigned char padding[20];
+        unsigned char padding[44];
     };
 
     struct ComPrimaryLight
@@ -2339,6 +2366,8 @@ namespace IW5
         int physJointId;
         float vel[3];
         float avel[3];
+
+        char unknown_36[12];
     };
 
     struct FxGlassVertex
@@ -2603,7 +2632,7 @@ namespace IW5
         Bounds bounds;
     };
 
-    struct type_align32(4) GfxBrushModel
+    struct type_align64(4) GfxBrushModel
     {
         GfxBrushModelWritable writable;
         Bounds bounds;
@@ -2809,7 +2838,7 @@ namespace IW5
         int exponent;
     };
 
-    typedef tdef_align32(128) GfxCellTree GfxCellTree128;
+    typedef tdef_align64(128) GfxCellTree GfxCellTree128;
 
     struct GfxWorld
     {
@@ -3865,7 +3894,7 @@ namespace IW5
         SndAliasCustom projIgnitionSound;
     };
 
-    typedef tdef_align32(4) AttSight AttSight4;
+    typedef tdef_align64(4) AttSight AttSight4;
 
     struct WeaponAttachment
     {
@@ -4944,6 +4973,11 @@ namespace IW5
         unsigned char useItemClip;
         unsigned char fadeInfo;
         int randomSeed;
+    };
+
+    struct SndDriverGlobals
+    {
+        const char* name;
     };
 
     struct FxEffectDef

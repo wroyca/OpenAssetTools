@@ -23,6 +23,9 @@ set condition SoundFile::u::loadSnd type == SAT_LOADED;
 // SpeakerMap
 set string SpeakerMap::name;
 
+use MSSSpeakerLevels;
+set count levels levelCount;
+
 // StreamedSound
 use StreamedSound;
 set string dir;

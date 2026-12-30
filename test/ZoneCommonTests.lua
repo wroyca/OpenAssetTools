@@ -46,7 +46,7 @@ function ZoneCommonTests:project()
 		-- x64 build, so they only mean anything where a pointer is 8 bytes. On x86 they would fail
 		-- for a reason that says nothing about the code.
 		filter "platforms:x86"
-			removefiles { path.join(folder, "ZoneCommonTests/Game/IW4/**") }
+			removefiles { path.join(folder, "ZoneCommonTests/Game/IW4/**"), path.join(folder, "ZoneCommonTests/Game/IW5/**") }
 		filter {}
 		
         vpaths {

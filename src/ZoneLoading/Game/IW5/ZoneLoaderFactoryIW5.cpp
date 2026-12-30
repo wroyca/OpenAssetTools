@@ -1,10 +1,12 @@
 #include "ZoneLoaderFactoryIW5.h"
 
+#ifdef ARCH_x64
 #include "ContentLoaderIW5.h"
+#endif
 #include "Game/GameLanguage.h"
-#include "Game/IW5/GameIW5.h"
 #include "Game/IW5/IW5.h"
 #include "Game/IW5/ZoneConstantsIW5.h"
+#include "Loading/Exception/UnexpectedEndOfFileException.h"
 #include "Loading/Processor/ProcessorAuthedBlocks.h"
 #include "Loading/Processor/ProcessorCaptureData.h"
 #include "Loading/Processor/ProcessorInflate.h"
@@ -21,18 +23,37 @@
 #include "Loading/Steps/StepVerifyMagic.h"
 #include "Loading/Steps/StepVerifySignature.h"
 #include "Utils/ClassUtils.h"
+#include "Utils/Endianness.h"
 #include "Utils/Logging/Log.h"
 
-#include <cassert>
 #include <cstring>
-#include <iostream>
 #include <type_traits>
 
 using namespace IW5;
 
 namespace
 {
-    void SetupBlock(ZoneLoader& zoneLoader)
+    struct HeaderInfo
+    {
+        bool m_is_official;
+        bool m_is_signed;
+    };
+
+    std::optional<HeaderInfo> InspectHeader(const ZoneHeader& header)
+    {
+        if (endianness::FromLittleEndian(header.m_version) != ZoneConstants::ZONE_VERSION)
+            return std::nullopt;
+
+        if (!std::memcmp(header.m_magic, ZoneConstants::MAGIC_SIGNED_INFINITY_WARD, std::char_traits<char>::length(ZoneConstants::MAGIC_SIGNED_INFINITY_WARD)))
+            return HeaderInfo{.m_is_official = true, .m_is_signed = true};
+
+        if (!std::memcmp(header.m_magic, ZoneConstants::MAGIC_UNSIGNED, std::char_traits<char>::length(ZoneConstants::MAGIC_UNSIGNED)))
+            return HeaderInfo{.m_is_official = false, .m_is_signed = false};
+
+        return std::nullopt;
+    }
+
+    void SetupBlocks(ZoneLoader& zoneLoader)
     {
 #define XBLOCK_DEF(name, type) std::make_unique<XBlock>(STR(name), name, type)
 
@@ -49,37 +70,66 @@ namespace
 #undef XBLOCK_DEF
     }
 
-    std::unique_ptr<cryptography::IPublicKeyAlgorithm> SetupRsa(const bool isOfficial)
+    std::unique_ptr<cryptography::IPublicKeyAlgorithm> SetupRsa()
     {
-        if (isOfficial)
+        auto rsa = cryptography::CreateRsa(cryptography::HashingAlgorithm::RSA_HASH_SHA256, cryptography::RsaPaddingMode::RSA_PADDING_PSS);
+
+        if (!rsa->SetKey(ZoneConstants::RSA_PUBLIC_KEY_INFINITY_WARD, sizeof(ZoneConstants::RSA_PUBLIC_KEY_INFINITY_WARD)))
         {
-            auto rsa = cryptography::CreateRsa(cryptography::HashingAlgorithm::RSA_HASH_SHA256, cryptography::RsaPaddingMode::RSA_PADDING_PSS);
-
-            if (!rsa->SetKey(ZoneConstants::RSA_PUBLIC_KEY_INFINITY_WARD, sizeof(ZoneConstants::RSA_PUBLIC_KEY_INFINITY_WARD)))
-            {
-                con::error("Invalid public key for signature checking");
-                return nullptr;
-            }
-
-            return std::move(rsa);
-        }
-        else
-        {
-            assert(false);
-
-            // TODO: Load custom RSA key here
+            con::error("Invalid public key for signature checking");
             return nullptr;
         }
+
+        return rsa;
     }
 
-    void AddAuthHeaderSteps(const ZoneLoaderInspectionResult& inspectResult, ZoneLoader& zoneLoader, const std::string& fileName)
+    class StepLoadTimestamp final : public ILoadingStep
     {
-        // Unsigned zones do not have an auth header
-        if (!inspectResult.m_is_signed)
+    public:
+        explicit StepLoadTimestamp(Zone& zone)
+            : m_zone(zone)
+        {
+        }
+
+        void PerformStep(ZoneLoader& zoneLoader, ILoadingStream& stream) override
+        {
+            m_zone.m_timestamp.resize(8u);
+            if (stream.Load(m_zone.m_timestamp.data(), m_zone.m_timestamp.size()) != m_zone.m_timestamp.size())
+                throw UnexpectedEndOfFileException();
+        }
+
+    private:
+        Zone& m_zone;
+    };
+
+    class StepKeepSignature final : public ILoadingStep
+    {
+    public:
+        StepKeepSignature(Zone& zone, ISignatureProvider& signatureProvider)
+            : m_zone(zone),
+              m_signature_provider(signatureProvider)
+        {
+        }
+
+        void PerformStep(ZoneLoader& zoneLoader, ILoadingStream& stream) override
+        {
+            const std::uint8_t* signature = nullptr;
+            size_t signatureSize = 0u;
+            m_signature_provider.GetSignature(&signature, &signatureSize);
+            m_zone.m_signature.assign(signature, signature + signatureSize);
+        }
+
+    private:
+        Zone& m_zone;
+        ISignatureProvider& m_signature_provider;
+    };
+
+    void AddAuthHeaderSteps(const HeaderInfo& headerInfo, ZoneLoader& zoneLoader, Zone& zone, const std::string& fileName)
+    {
+        if (!headerInfo.m_is_signed)
             return;
 
-        // If file is signed setup a RSA instance.
-        auto rsa = SetupRsa(inspectResult.m_is_official);
+        auto rsa = SetupRsa();
 
         zoneLoader.AddLoadingStep(step::CreateStepVerifyMagic(ZoneConstants::MAGIC_AUTH_HEADER));
         zoneLoader.AddLoadingStep(step::CreateStepSkipBytes(4)); // Skip reserved
@@ -93,6 +143,7 @@ namespace
         zoneLoader.AddLoadingStep(std::move(subHeaderHashSignature));
 
         zoneLoader.AddLoadingStep(step::CreateStepVerifySignature(std::move(rsa), subHeaderHashSignaturePtr, subHeaderHashPtr));
+        zoneLoader.AddLoadingStep(std::make_unique<StepKeepSignature>(zone, *subHeaderHashSignaturePtr));
 
         auto subHeaderCapture = processor::CreateProcessorCaptureData(sizeof(DB_AuthSubHeader));
         auto* subHeaderCapturePtr = subHeaderCapture.get();
@@ -121,89 +172,75 @@ namespace
     }
 } // namespace
 
-std::optional<ZoneLoaderInspectionResult> ZoneLoaderFactory::InspectZoneHeader(ZoneDataPeeking& filePeek) const
+namespace IW5
 {
-    const auto& header = filePeek.PeekStruct<ZoneHeader>();
-    if (header.m_version != ZoneConstants::ZONE_VERSION)
-        return std::nullopt;
-
-    if (!memcmp(header.m_magic, ZoneConstants::MAGIC_SIGNED_INFINITY_WARD, std::char_traits<char>::length(ZoneConstants::MAGIC_SIGNED_INFINITY_WARD)))
+    std::optional<ZoneLoaderInspectionResult> ZoneLoaderFactory::InspectZoneHeader(ZoneDataPeeking& filePeek) const
     {
+        const auto headerInfo = InspectHeader(filePeek.PeekStruct<ZoneHeader>());
+        if (!headerInfo)
+            return std::nullopt;
+
         return ZoneLoaderInspectionResult{
             .m_game_id = GameId::IW5,
             .m_endianness = GameEndianness::LE,
-            .m_word_size = GameWordSize::ARCH_32,
+            .m_word_size = GameWordSize::ARCH_64,
             .m_platform = GamePlatform::PC,
-            .m_is_official = true,
-            .m_is_signed = true,
+            .m_is_official = headerInfo->m_is_official,
+            .m_is_signed = headerInfo->m_is_signed,
             .m_is_encrypted = false,
         };
     }
 
-    if (!memcmp(header.m_magic, ZoneConstants::MAGIC_UNSIGNED, std::char_traits<char>::length(ZoneConstants::MAGIC_UNSIGNED)))
+    std::unique_ptr<ZoneLoader> ZoneLoaderFactory::CreateLoaderForHeader(ZoneDataPeeking& filePeek,
+                                                                         const std::string& fileName,
+                                                                         std::optional<std::unique_ptr<ProgressCallback>> progressCallback) const
     {
-        return ZoneLoaderInspectionResult{
-            .m_game_id = GameId::IW5,
-            .m_endianness = GameEndianness::LE,
-            .m_word_size = GameWordSize::ARCH_32,
-            .m_platform = GamePlatform::PC,
-            .m_is_official = false,
-            .m_is_signed = false,
-            .m_is_encrypted = false,
-        };
-    }
+        const auto headerInfo = InspectHeader(filePeek.PeekStruct<ZoneHeader>());
+        if (!headerInfo)
+            return nullptr;
 
-    return std::nullopt;
-}
+        auto zone = std::make_unique<Zone>(fileName, 0, GameId::IW5, GamePlatform::PC);
+        auto* zonePtr = zone.get();
+        zone->m_language = GameLanguage::LANGUAGE_NONE;
 
-std::unique_ptr<ZoneLoader> ZoneLoaderFactory::CreateLoaderForHeader(ZoneDataPeeking& filePeek,
-                                                                     const std::string& fileName,
-                                                                     std::optional<std::unique_ptr<ProgressCallback>> progressCallback) const
-{
-    const auto inspectResult = InspectZoneHeader(filePeek);
-    if (!inspectResult)
+        auto zoneLoader = std::make_unique<ZoneLoader>(std::move(zone));
+
+        SetupBlocks(*zoneLoader);
+
+        // Skip the initial header that we peeked at before
+        zoneLoader->AddLoadingStep(step::CreateStepSkipBytes(sizeof(ZoneHeader)));
+
+        // Skip unknown 1 byte field that the game ignores as well
+        zoneLoader->AddLoadingStep(step::CreateStepSkipBytes(1));
+
+        zoneLoader->AddLoadingStep(std::make_unique<StepLoadTimestamp>(*zonePtr));
+
+        AddAuthHeaderSteps(*headerInfo, *zoneLoader, *zonePtr, fileName);
+
+        zoneLoader->AddLoadingStep(step::CreateStepAddProcessor(processor::CreateProcessorInflate(ZoneConstants::AUTHED_CHUNK_SIZE)));
+
+        // Start of the XFile struct
+        zoneLoader->AddLoadingStep(step::CreateStepLoadZoneSizes());
+        zoneLoader->AddLoadingStep(step::CreateStepAllocXBlocks());
+
+#ifndef ARCH_x64
+        con::error("Loading IW5 zones needs a 64 bit build: its pointers are 8 bytes wide.");
         return nullptr;
+#else
+        // Start of the zone content
+        zoneLoader->AddLoadingStep(step::CreateStepLoadZoneContent(
+            [zonePtr](ZoneInputStream& stream)
+            {
+                return std::make_unique<ContentLoader>(*zonePtr, stream);
+            },
+            ZoneConstants::POINTER_BIT_COUNT,
+            ZoneConstants::OFFSET_BLOCK_BIT_COUNT,
+            ZoneConstants::OFFSET_BIT_COUNT,
+            ZoneConstants::INSERT_BLOCK,
+            zonePtr->Memory(),
+            std::move(progressCallback)));
 
-    // Create new zone
-    auto zone = std::make_unique<Zone>(fileName, 0, GameId::IW5, inspectResult->m_platform);
-    auto* zonePtr = zone.get();
-    zone->m_language = GameLanguage::LANGUAGE_NONE;
-
-    // File is supported. Now setup all required steps for loading this file.
-    auto zoneLoader = std::make_unique<ZoneLoader>(std::move(zone));
-
-    SetupBlock(*zoneLoader);
-
-    // Skip the initial header that we peeked at before
-    zoneLoader->AddLoadingStep(step::CreateStepSkipBytes(sizeof(ZoneHeader)));
-
-    // Skip unknown 1 byte field that the game ignores as well
-    zoneLoader->AddLoadingStep(step::CreateStepSkipBytes(1));
-
-    // Skip timestamp
-    zoneLoader->AddLoadingStep(step::CreateStepSkipBytes(8));
-
-    // Add steps for loading the auth header which also contain the signature of the zone if it is signed.
-    AddAuthHeaderSteps(*inspectResult, *zoneLoader, fileName);
-
-    zoneLoader->AddLoadingStep(step::CreateStepAddProcessor(processor::CreateProcessorInflate(ZoneConstants::AUTHED_CHUNK_SIZE)));
-
-    // Start of the XFile struct
-    zoneLoader->AddLoadingStep(step::CreateStepLoadZoneSizes());
-    zoneLoader->AddLoadingStep(step::CreateStepAllocXBlocks());
-
-    // Start of the zone content
-    zoneLoader->AddLoadingStep(step::CreateStepLoadZoneContent(
-        [zonePtr](ZoneInputStream& stream)
-        {
-            return std::make_unique<ContentLoader>(*zonePtr, stream);
-        },
-        32u,
-        ZoneConstants::OFFSET_BLOCK_BIT_COUNT,
-        ZoneConstants::OFFSET_BIT_COUNT,
-        ZoneConstants::INSERT_BLOCK,
-        zonePtr->Memory(),
-        std::move(progressCallback)));
-
-    return zoneLoader;
-}
+        return zoneLoader;
+#endif
+    }
+} // namespace IW5
