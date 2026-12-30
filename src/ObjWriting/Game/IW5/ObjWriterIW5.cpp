@@ -1,5 +1,6 @@
 #include "ObjWriterIW5.h"
 
+#include "Game/IW5/FX/FxEffectDefDumperIW5.h"
 #include "Game/IW5/Font/FontDumperIW5.h"
 #include "Game/IW5/Image/ImageDumperIW5.h"
 #include "Game/IW5/Maps/D3DBspDumperIW5.h"
@@ -63,8 +64,8 @@ void ObjWriter::RegisterAssetDumpers(AssetDumpingContext& context)
     RegisterAssetDumper(std::make_unique<localize::DumperIW5>());
     RegisterAssetDumper(std::make_unique<attachment::JsonDumperIW5>());
     RegisterAssetDumper(std::make_unique<weapon::DumperIW5>());
-    // REGISTER_DUMPER(AssetDumperFxEffectDef)
     // REGISTER_DUMPER(AssetDumperFxImpactTable)
+    RegisterAssetDumper(std::make_unique<fx::EffectDefDumperIW5>());
     // REGISTER_DUMPER(AssetDumperSurfaceFxTable)
     RegisterAssetDumper(std::make_unique<raw_file::DumperIW5>());
     RegisterAssetDumper(std::make_unique<script::DumperIW5>());
