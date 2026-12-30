@@ -2,6 +2,7 @@
 
 #include "Game/IW5/Font/FontDumperIW5.h"
 #include "Game/IW5/Image/ImageDumperIW5.h"
+#include "Game/IW5/Maps/D3DBspDumperIW5.h"
 #include "Game/IW5/Maps/MapEntsDumperIW5.h"
 #include "Game/IW5/Material/MaterialJsonDumperIW5.h"
 #include "Game/IW5/Sound/SndAliasListCsvDumperIW5.h"
@@ -15,7 +16,6 @@
 #include "Leaderboard/LeaderboardJsonDumperIW5.h"
 #include "LightDef/LightDefDumperIW5.h"
 #include "Localize/LocalizeDumperIW5.h"
-#include "Maps/AddonMapEntsDumperIW5.h"
 #include "Menu/MenuDumperIW5.h"
 #include "Menu/MenuListDumperIW5.h"
 #include "PhysCollmap/PhysCollmapDumperIW5.h"
@@ -53,14 +53,9 @@ void ObjWriter::RegisterAssetDumpers(AssetDumpingContext& context)
     RegisterAssetDumper(std::make_unique<sound::CsvDumperIW5>());
     RegisterAssetDumper(std::make_unique<sound_curve::DumperIW5>());
     RegisterAssetDumper(std::make_unique<sound::LoadedSoundDumperIW5>());
-    // REGISTER_DUMPER(AssetDumperclipMap_t)
-    // REGISTER_DUMPER(AssetDumperComWorld)
-    // REGISTER_DUMPER(AssetDumperGlassWorld)
-    // REGISTER_DUMPER(AssetDumperPathData)
-    // REGISTER_DUMPER(AssetDumperVehicleTrack)
+    RegisterAssetDumper(std::make_unique<map_d3dbsp::PathDataDumperIW5>());
     RegisterAssetDumper(std::make_unique<map_ents::DumperIW5>());
-    // REGISTER_DUMPER(AssetDumperFxWorld)
-    // REGISTER_DUMPER(AssetDumperGfxWorld)
+    RegisterAssetDumper(std::make_unique<map_d3dbsp::DumperIW5>());
     RegisterAssetDumper(std::make_unique<light_def::DumperIW5>());
     RegisterAssetDumper(std::make_unique<font::JsonDumperIW5>());
     RegisterAssetDumper(std::make_unique<menu::MenuListDumperIW5>());
@@ -78,5 +73,5 @@ void ObjWriter::RegisterAssetDumpers(AssetDumpingContext& context)
     RegisterAssetDumper(std::make_unique<structured_data_def::DumperIW5>());
     RegisterAssetDumper(std::make_unique<tracer::DumperIW5>());
     RegisterAssetDumper(std::make_unique<vehicle::DumperIW5>());
-    RegisterAssetDumper(std::make_unique<addon_map_ents::DumperIW5>());
+    RegisterAssetDumper(std::make_unique<map_d3dbsp::AddonMapEntsDumperIW5>());
 }

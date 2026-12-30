@@ -7,6 +7,7 @@
 #include "Game/IW5/IW5.h"
 #include "Game/IW5/Image/ImageLoaderEmbeddedIW5.h"
 #include "Game/IW5/Image/ImageLoaderExternalIW5.h"
+#include "Game/IW5/Maps/D3DBspLoaderIW5.h"
 #include "Game/IW5/Techset/PixelShaderLoaderIW5.h"
 #include "Game/IW5/Techset/VertexShaderLoaderIW5.h"
 #include "Game/IW5/Tracer/GdtLoaderTracerIW5.h"
@@ -177,15 +178,15 @@ namespace
         collection.AddAssetCreator(image::CreateLoaderExternalIW5(memory, searchPath));
         collection.AddAssetCreator(sound::CreateSoundAliasLoaderIW5(memory, searchPath));
         collection.AddAssetCreator(sound_curve::CreateLoaderIW5(memory, searchPath));
-        // collection.AddAssetCreator(std::make_unique<AssetLoaderClipMap>(memory));
-        // collection.AddAssetCreator(std::make_unique<AssetLoaderComWorld>(memory));
-        // collection.AddAssetCreator(std::make_unique<AssetLoaderGlassWorld>(memory));
-        // collection.AddAssetCreator(std::make_unique<AssetLoaderPathData>(memory));
-        // collection.AddAssetCreator(std::make_unique<AssetLoaderVehicleTrack>(memory));
-        // collection.AddAssetCreator(std::make_unique<AssetLoaderMapEnts>(memory));
-        // collection.AddAssetCreator(std::make_unique<AssetLoaderFxWorld>(memory));
-        // collection.AddAssetCreator(std::make_unique<AssetLoaderGfxWorld>(memory));
         collection.AddAssetCreator(sound::CreateLoadedSoundLoaderIW5(memory, searchPath));
+        collection.AddAssetCreator(map_d3dbsp::CreateClipMapLoaderIW5(memory, searchPath));
+        collection.AddAssetCreator(map_d3dbsp::CreateComWorldLoaderIW5(memory, searchPath));
+        collection.AddAssetCreator(map_d3dbsp::CreateGlassWorldLoaderIW5(memory, searchPath));
+        collection.AddAssetCreator(map_d3dbsp::CreatePathDataLoaderIW5(memory, searchPath, zone));
+        collection.AddAssetCreator(map_d3dbsp::CreateVehicleTrackLoaderIW5(memory, searchPath));
+        collection.AddAssetCreator(map_d3dbsp::CreateMapEntsLoaderIW5(memory, searchPath));
+        collection.AddAssetCreator(map_d3dbsp::CreateFxWorldLoaderIW5(memory, searchPath));
+        collection.AddAssetCreator(map_d3dbsp::CreateGfxWorldLoaderIW5(memory, searchPath));
         collection.AddAssetCreator(light_def::CreateLoaderIW5(memory, searchPath));
         collection.AddAssetCreator(font::CreateLoaderIW5(memory, searchPath));
         collection.AddAssetCreator(menu::CreateMenuListLoaderIW5(memory, searchPath));
@@ -207,7 +208,7 @@ namespace
         collection.AddAssetCreator(tracer::CreateGdtLoaderIW5(memory, gdt, zone));
         collection.AddAssetCreator(vehicle::CreateRawLoaderIW5(memory, searchPath, zone));
         collection.AddAssetCreator(vehicle::CreateGdtLoaderIW5(memory, gdt, zone));
-        // collection.AddAssetCreator(std::make_unique<AssetLoaderAddonMapEnts>(memory));
+        collection.AddAssetCreator(map_d3dbsp::CreateAddonMapEntsLoaderIW5(memory, searchPath));
 
         collection.AddSubAssetCreator(weapon::CreateAccuracyGraphLoaderIW5(memory, searchPath));
     }
