@@ -17,6 +17,8 @@
 #include "Maps/AddonMapEntsDumperIW5.h"
 #include "Menu/MenuDumperIW5.h"
 #include "Menu/MenuListDumperIW5.h"
+#include "PhysCollmap/PhysCollmapDumperIW5.h"
+#include "PhysCollmap/PhysCollmapJsonDumperIW5.h"
 #include "PhysPreset/PhysPresetInfoStringDumperIW5.h"
 #include "RawFile/RawFileDumperIW5.h"
 #include "Script/ScriptDumperIW5.h"
@@ -31,8 +33,9 @@ using namespace IW5;
 void ObjWriter::RegisterAssetDumpers(AssetDumpingContext& context)
 {
     RegisterAssetDumper(std::make_unique<phys_preset::InfoStringDumperIW5>());
-    // REGISTER_DUMPER(AssetDumperPhysCollmap)
     RegisterAssetDumper(std::make_unique<xanim::DumperIW4>());
+    RegisterAssetDumper(std::make_unique<phys_collmap::DumperIW5>());
+    RegisterAssetDumper(std::make_unique<phys_collmap::JsonDumperIW5>());
     RegisterAssetDumper(std::make_unique<xmodel::DumperIW5>());
     RegisterAssetDumper(std::make_unique<material::JsonDumperIW5>());
     RegisterAssetDumper(std::make_unique<techset::PixelShaderDumperIW5>());

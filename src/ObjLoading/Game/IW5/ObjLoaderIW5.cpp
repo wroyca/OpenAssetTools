@@ -22,6 +22,7 @@
 #include "Material/LoaderMaterialIW5.h"
 #include "Menu/LoaderMenuListIW5.h"
 #include "ObjLoading.h"
+#include "PhysCollmap/LoaderPhysCollmapIW5.h"
 #include "PhysPreset/GdtLoaderPhysPresetIW5.h"
 #include "PhysPreset/RawLoaderPhysPresetIW5.h"
 #include "RawFile/LoaderRawFileIW5.h"
@@ -142,7 +143,7 @@ namespace
 
         collection.AddAssetCreator(phys_preset::CreateRawLoaderIW5(memory, searchPath, zone));
         collection.AddAssetCreator(phys_preset::CreateGdtLoaderIW5(memory, gdt, zone));
-        // collection.AddAssetCreator(std::make_unique<AssetLoaderPhysCollMap>(memory));
+        collection.AddAssetCreator(phys_collmap::CreateLoaderIW5(memory, searchPath));
         collection.AddAssetCreator(xanim::CreateLoaderIW5(memory, searchPath, zone));
         collection.AddAssetCreator(xmodel::CreateLoaderIW5(memory, searchPath, zone));
         collection.AddAssetCreator(material::CreateLoaderIW5(memory, searchPath));
