@@ -312,6 +312,8 @@ namespace IW5
         {"fireTimeAkimbo",                         offsetof(WeaponFullDef, weapCompleteDef.iFireTimeAkimbo),                            CSPFT_MILLISECONDS        },
         {"altRaiseTime",                           offsetof(WeaponFullDef, weapCompleteDef.iAltRaiseTime),                              CSPFT_MILLISECONDS        },
         {"altRaiseTimeAkimbo",                     offsetof(WeaponFullDef, weapCompleteDef.iAltRaiseTimeAkimbo),                        CSPFT_MILLISECONDS        },
+        {"fireAnimLength",                         offsetof(WeaponFullDef, weapCompleteDef.fireAnimLength),                             CSPFT_INT                 },
+        {"fireAnimLengthAkimbo",                   offsetof(WeaponFullDef, weapCompleteDef.fireAnimLengthAkimbo),                       CSPFT_INT                 },
         {"firstRaiseTime",                         offsetof(WeaponFullDef, weapCompleteDef.iFirstRaiseTime),                            CSPFT_MILLISECONDS        },
         {"firstRaiseTimeAkimbo",                   offsetof(WeaponFullDef, weapCompleteDef.iFirstRaiseTimeAkimbo),                      CSPFT_MILLISECONDS        },
         {"fireDelay",                              offsetof(WeaponFullDef, weapDef.stateTimers.iFireDelay),                             CSPFT_MILLISECONDS        },
@@ -953,9 +955,9 @@ namespace IW5
     static_assert(std::extent_v<decltype(weapIconRatioNames)> == WEAPON_ICON_RATIO_COUNT);
 
     inline const char* surfaceTypeSoundSuffixes[]{
-        "_default", "_bark",    "_brick",   "_carpet", "_cloth",   "_concrete", "_dirt",          "_flesh",       "_foliage", "_glass", "_grass",
-        "_gravel",  "_ice",     "_metal",   "_mud",    "_paper",   "_plaster",  "_rock",          "_sand",        "_snow",    "_water", "_wood",
-        "_asphalt", "_ceramic", "_plastic", "_rubber", "_cushion", "_fruit",    "_painted_metal", "_riot_shield", "_slush",
+        "_default", "_bark",    "_brick",   "_carpet", "_cloth",   "_concrete", "_dirt",         "_flesh",      "_foliage", "_glass", "_grass",
+        "_gravel",  "_ice",     "_metal",   "_mud",    "_paper",   "_plaster",  "_rock",         "_sand",       "_snow",    "_water", "_wood",
+        "_asphalt", "_ceramic", "_plastic", "_rubber", "_cushion", "_fruit",    "_paintedmetal", "_riotshield", "_slush",
     };
     static_assert(std::extent_v<decltype(surfaceTypeSoundSuffixes)> == SURF_TYPE_COUNT);
 

@@ -47,12 +47,14 @@ namespace
 #define CONVERT_XMODEL_ARRAY(propertyName, count)                                                                                                              \
     if (attachment.propertyName)                                                                                                                               \
     {                                                                                                                                                          \
+        auto& models = jAttachment.propertyName.emplace();                                                                                                     \
         for (auto i = 0u; i < (count); i++)                                                                                                                    \
         {                                                                                                                                                      \
             const auto* model = attachment.propertyName[i];                                                                                                    \
-            if (model && model->name)                                                                                                                          \
-                jAttachment.propertyName.emplace_back(AssetName(model->name));                                                                                 \
+            models.emplace_back(model && model->name ? AssetName(model->name) : "");                                                                           \
         }                                                                                                                                                      \
+        while (!models.empty() && models.back().empty())                                                                                                       \
+            models.pop_back();                                                                                                                                 \
     }
 
 #define CONVERT_ATTRIBUTE(attributeJsonClass, attributeName)                                                                                                   \

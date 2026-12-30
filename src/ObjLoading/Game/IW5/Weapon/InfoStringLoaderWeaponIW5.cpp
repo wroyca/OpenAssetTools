@@ -2,10 +2,13 @@
 
 #include "Game/IW5/IW5.h"
 #include "Game/IW5/InfoString/InfoStringToStructConverter.h"
+#include "Game/IW5/InfoString/SndAliasNameStateIW5.h"
+#include "Game/IW5/Weapon/WeaponArrayStateIW5.h"
 #include "Game/IW5/Weapon/WeaponFields.h"
 #include "Utils/Logging/Log.h"
 #include "Weapon/WeaponCommon.h"
 
+#include <algorithm>
 #include <cassert>
 #include <cstring>
 #include <format>
@@ -67,14 +70,8 @@ namespace
                 return true;
             }
 
-            *perSurfaceTypeSound = m_memory.Alloc<SndAliasCustom>(SURF_TYPE_COUNT);
-            for (auto i = 0u; i < SURF_TYPE_COUNT; i++)
-            {
-                const auto currentPerSurfaceTypeSound = value + surfaceTypeSoundSuffixes[i];
-
-                (*perSurfaceTypeSound)[i].name = m_memory.Alloc<snd_alias_list_name>();
-                (*perSurfaceTypeSound)[i].name->soundName = m_memory.Dup(currentPerSurfaceTypeSound.c_str());
-            }
+            *perSurfaceTypeSound =
+                m_context.GetZoneAssetCreationState<SndAliasNameState>().GetBounceSounds(m_memory, value, surfaceTypeSoundSuffixes, SURF_TYPE_COUNT);
 
             return true;
         }
@@ -385,6 +382,7 @@ namespace
                 ParseScriptString(overrideValues[1], currentOverride.notetrackSoundMapKeys[currentOverrideKeyOffset]);
                 ParseScriptString(overrideValues[2], currentOverride.notetrackSoundMapValues[currentOverrideKeyOffset]);
                 currentOverrideKeyOffset++;
+                i++;
             }
 
             if (currentOverrideKeyOffset > 0u)
@@ -457,8 +455,7 @@ namespace
                 return;
             }
 
-            soundAlias.name = m_memory.Alloc<snd_alias_list_name>();
-            soundAlias.name->soundName = m_memory.Dup(value.c_str());
+            soundAlias.name = m_context.GetZoneAssetCreationState<SndAliasNameState>().Get(m_memory, value);
             m_registration.AddIndirectAssetReference(m_context.LoadIndirectAssetReference<AssetSound>(value));
         }
 
@@ -740,25 +737,193 @@ namespace
         }
     }
 
-    void CalculateWeaponFields(WeaponFullDef& weapon, MemoryManager& memory)
+    template<typename T, size_t N> std::string ArrayKey(const char* kind, const T (&array)[N])
+    {
+        std::string key(kind);
+        key.push_back(':');
+        key.append(reinterpret_cast<const char*>(array), sizeof(array));
+        return key;
+    }
+
+    template<size_t N> std::string ArrayKey(const char* kind, const char* const (&array)[N])
+    {
+        std::string key(kind);
+        key.push_back(':');
+        for (const auto* entry : array)
+        {
+            if (!entry)
+            {
+                key.push_back('\x01');
+                continue;
+            }
+
+            key.push_back('\x02');
+            key.append(entry);
+            key.push_back('\0');
+        }
+
+        return key;
+    }
+
+    template<typename T, size_t N> void ShareArray(WeaponArrayState& state, const char* kind, T (&array)[N], T*& pointer)
+    {
+        pointer = state.Get(ArrayKey(kind, array), static_cast<T*>(array));
+    }
+
+    void ShareWeaponDef(WeaponFullDef& weapon, const InfoString& infoString, WeaponArrayState& state);
+
+    void ShareWeaponArrays(WeaponFullDef& weapon, const InfoString& infoString, WeaponArrayState& state)
     {
         auto& weaponCompleteDef = weapon.weapCompleteDef;
         auto& weaponDef = weapon.weapDef;
 
-        if (!weaponDef.viewLastShotEjectEffect)
+        ShareArray(state, "models", weapon.gunXModel, weaponDef.gunXModel);
+        ShareArray(state, "anims", weapon.szXAnimsRightHanded, weaponDef.szXAnimsRightHanded);
+        ShareArray(state, "anims", weapon.szXAnimsLeftHanded, weaponDef.szXAnimsLeftHanded);
+        ShareArray(state, "soundMap", weapon.notetrackSoundMapKeys, weaponDef.notetrackSoundMapKeys);
+        ShareArray(state, "soundMap", weapon.notetrackSoundMapValues, weaponDef.notetrackSoundMapValues);
+        ShareArray(state, "rumbleMap", weapon.notetrackRumbleMapKeys, weaponDef.notetrackRumbleMapKeys);
+        ShareArray(state, "rumbleMap", weapon.notetrackRumbleMapValues, weaponDef.notetrackRumbleMapValues);
+        ShareArray(state, "models", weapon.worldModel, weaponDef.worldModel);
+        ShareArray(state, "bounce", weapon.parallelBounce, weaponDef.parallelBounce);
+        ShareArray(state, "bounce", weapon.perpendicularBounce, weaponDef.perpendicularBounce);
+        ShareArray(state, "locationDamage", weapon.locationDamageMultipliers, weaponDef.locationDamageMultipliers);
+        ShareArray(state, "hideTags", weapon.hideTags, weaponCompleteDef.hideTags);
+        ShareArray(state, "xanims", weapon.szXAnims, weaponCompleteDef.szXAnims);
+        ShareArray(state, "scopes", weapon.scopes, weaponCompleteDef.scopes);
+        ShareArray(state, "underBarrels", weapon.underBarrels, weaponCompleteDef.underBarrels);
+        ShareArray(state, "others", weapon.others, weaponCompleteDef.others);
+
+        for (auto i = 0u; i < weaponCompleteDef.numNotetrackOverrides; i++)
+        {
+            auto& entry = weaponCompleteDef.notetrackOverrides[i];
+            for (auto* map : {&entry.notetrackSoundMapKeys, &entry.notetrackSoundMapValues})
+            {
+                if (!*map)
+                    continue;
+
+                std::string key("soundMap:");
+                key.append(reinterpret_cast<const char*>(*map), sizeof(ScriptString) * std::extent_v<decltype(weapon.notetrackSoundMapKeys)>);
+                *map = state.Get(key, *map);
+            }
+        }
+
+        ShareWeaponDef(weapon, infoString, state);
+    }
+
+    std::string WeaponDefKey(const WeaponDef& weaponDef)
+    {
+        auto copy = weaponDef;
+        std::string strings;
+        for (auto* field : {&copy.szOverlayName,
+                            &copy.szModeName,
+                            &copy.szAmmoName,
+                            &copy.szClipName,
+                            &copy.szSharedAmmoCapName,
+                            &copy.aiVsAiAccuracyGraphName,
+                            &copy.aiVsPlayerAccuracyGraphName,
+                            &copy.szUseHintString,
+                            &copy.dropHintString,
+                            &copy.szScript,
+                            &copy.fireRumble,
+                            &copy.meleeImpactRumble,
+                            &copy.turretBarrelSpinRumble})
+        {
+            if (*field)
+            {
+                strings.push_back('\x02');
+                strings.append(*field);
+                strings.push_back('\0');
+            }
+            else
+                strings.push_back('\x01');
+            *field = nullptr;
+        }
+
+        for (auto [knots, count] : {std::pair(&copy.originalAiVsAiAccuracyGraphKnots, copy.originalAiVsAiAccuracyGraphKnotCount),
+                                    std::pair(&copy.originalAiVsPlayerAccuracyGraphKnots, copy.originalAiVsPlayerAccuracyGraphKnotCount)})
+        {
+            if (*knots)
+                strings.append(reinterpret_cast<const char*>(*knots), sizeof(vec2_t) * count);
+            *knots = nullptr;
+        }
+
+        std::string key(reinterpret_cast<const char*>(&copy), sizeof(copy));
+        key.append(strings);
+        return key;
+    }
+
+    void AdoptWeaponDef(WeaponFullDef& weapon, WeaponDef* shared)
+    {
+        if (shared == &weapon.weapDef)
+            return;
+
+        if (WeaponDefKey(*shared) != WeaponDefKey(weapon.weapDef))
+        {
+            con::warn("Weapon \"{}\" does not have the same weapon def as the weapon it shares it with", weapon.weapCompleteDef.szInternalName);
+            return;
+        }
+
+        auto& weaponCompleteDef = weapon.weapCompleteDef;
+        if (weaponCompleteDef.aiVsAiAccuracyGraphKnots == weapon.weapDef.originalAiVsAiAccuracyGraphKnots)
+            weaponCompleteDef.aiVsAiAccuracyGraphKnots = shared->originalAiVsAiAccuracyGraphKnots;
+        if (weaponCompleteDef.aiVsPlayerAccuracyGraphKnots == weapon.weapDef.originalAiVsPlayerAccuracyGraphKnots)
+            weaponCompleteDef.aiVsPlayerAccuracyGraphKnots = shared->originalAiVsPlayerAccuracyGraphKnots;
+        weaponCompleteDef.weapDef = shared;
+    }
+
+    void ShareWeaponDef(WeaponFullDef& weapon, const InfoString& infoString, WeaponArrayState& state)
+    {
+        auto* own = &weapon.weapDef;
+        AdoptWeaponDef(weapon, state.Get(std::format("weapDef:{}", weapon.weapCompleteDef.szInternalName), own));
+
+        if (infoString.HasKey("sharedWeaponDef"))
+            AdoptWeaponDef(weapon, state.Get(std::format("weapDef:{}", infoString.GetValueForKey("sharedWeaponDef")), weapon.weapCompleteDef.weapDef));
+    }
+
+    void CalculateWeaponFields(WeaponFullDef& weapon, const InfoString& infoString, MemoryManager& memory)
+    {
+        auto& weaponCompleteDef = weapon.weapCompleteDef;
+        auto& weaponDef = weapon.weapDef;
+
+        for (auto* anims : {weapon.szXAnimsRightHanded, weapon.szXAnimsLeftHanded})
+        {
+            if (anims[WEAP_ALT_ANIM_ADJUST] && !anims[WEAP_ALT_ANIM_ADJUST][0])
+                anims[WEAP_ALT_ANIM_ADJUST] = nullptr;
+        }
+
+        const auto isNone = weaponCompleteDef.szInternalName && std::strcmp(weaponCompleteDef.szInternalName, "none") == 0;
+        if (isNone)
+        {
+            if (!weaponCompleteDef.numAnimOverrides)
+                weaponCompleteDef.animOverrides = nullptr;
+            if (!weaponCompleteDef.numSoundOverrides)
+                weaponCompleteDef.soundOverrides = nullptr;
+            if (!weaponCompleteDef.numFxOverrides)
+                weaponCompleteDef.fxOverrides = nullptr;
+            if (!weaponCompleteDef.numReloadStateTimerOverrides)
+                weaponCompleteDef.reloadOverrides = nullptr;
+            if (!weaponCompleteDef.numNotetrackOverrides)
+                weaponCompleteDef.notetrackOverrides = nullptr;
+        }
+
+        if (!weaponDef.viewLastShotEjectEffect && !infoString.HasKey("viewLastShotEjectEffect"))
             weaponDef.viewLastShotEjectEffect = weaponDef.viewShellEjectEffect;
-        if (!weaponDef.worldLastShotEjectEffect)
+        if (!weaponDef.worldLastShotEjectEffect && !infoString.HasKey("worldLastShotEjectEffect"))
             weaponDef.worldLastShotEjectEffect = weaponDef.worldShellEjectEffect;
 
-        if (weaponCompleteDef.iAdsTransInTime <= 0)
-            weaponDef.fOOPosAnimLength[0] = 0.0033333334f;
-        else
-            weaponDef.fOOPosAnimLength[0] = 1.0f / static_cast<float>(weaponCompleteDef.iAdsTransInTime);
+        if (!isNone)
+        {
+            if (weaponCompleteDef.iAdsTransInTime <= 0)
+                weaponDef.fOOPosAnimLength[0] = 0.0033333334f;
+            else
+                weaponDef.fOOPosAnimLength[0] = 1.0f / static_cast<float>(weaponCompleteDef.iAdsTransInTime);
 
-        if (weaponCompleteDef.iAdsTransOutTime <= 0)
-            weaponDef.fOOPosAnimLength[1] = 0.0020000001f;
-        else
-            weaponDef.fOOPosAnimLength[1] = 1.0f / static_cast<float>(weaponCompleteDef.iAdsTransOutTime);
+            if (weaponCompleteDef.iAdsTransOutTime <= 0)
+                weaponDef.fOOPosAnimLength[1] = 0.0020000001f;
+            else
+                weaponDef.fOOPosAnimLength[1] = 1.0f / static_cast<float>(weaponCompleteDef.iAdsTransOutTime);
+        }
 
         if (weaponDef.fMaxDamageRange < 0.0f)
             weaponDef.fMaxDamageRange = 999999.0f;
@@ -802,6 +967,7 @@ namespace
                            uint16_t& originalGraphKnotCount,
                            vec2_t*& graphKnots,
                            uint16_t& graphKnotCount,
+                           MemoryManager& memory,
                            AssetCreationContext& context)
     {
         auto* accuracyGraphAsset = context.LoadSubAsset<SubAssetAccuracyGraph>(graphName);
@@ -814,10 +980,14 @@ namespace
         assert(accuracyGraphAsset->m_used_script_strings.empty());
         assert(accuracyGraphAsset->m_indirect_asset_references.empty());
 
-        originalGraphKnots = accuracyGraph->graphKnots;
+        auto* knots = accuracyGraph->graphKnotCount > 0 ? memory.Alloc<vec2_t>(accuracyGraph->graphKnotCount) : nullptr;
+        if (knots)
+            std::memcpy(knots, accuracyGraph->graphKnots, sizeof(vec2_t) * accuracyGraph->graphKnotCount);
+
+        originalGraphKnots = knots;
         originalGraphKnotCount = static_cast<uint16_t>(accuracyGraph->graphKnotCount);
 
-        graphKnots = accuracyGraph->graphKnots;
+        graphKnots = knots;
         graphKnotCount = static_cast<uint16_t>(accuracyGraph->graphKnotCount);
 
         return true;
@@ -825,6 +995,9 @@ namespace
 
     bool LoadAccuracyGraphs(WeaponFullDef& weaponFullDef, MemoryManager& memory, ISearchPath& searchPath, AssetCreationContext& context)
     {
+        if (weaponFullDef.weapDef.weapType == WEAPTYPE_RIOTSHIELD)
+            return true;
+
         if (weaponFullDef.weapDef.aiVsAiAccuracyGraphName && weaponFullDef.weapDef.aiVsAiAccuracyGraphName[0])
         {
             if (!LoadAccuracyGraph(weapon::GetAssetNameForAiVsAiAccuracyGraph(weaponFullDef.weapDef.aiVsAiAccuracyGraphName),
@@ -832,6 +1005,7 @@ namespace
                                    weaponFullDef.weapDef.originalAiVsAiAccuracyGraphKnotCount,
                                    weaponFullDef.weapCompleteDef.aiVsAiAccuracyGraphKnots,
                                    weaponFullDef.weapCompleteDef.aiVsAiAccuracyGraphKnotCount,
+                                   memory,
                                    context))
             {
                 return false;
@@ -845,6 +1019,7 @@ namespace
                                    weaponFullDef.weapDef.originalAiVsPlayerAccuracyGraphKnotCount,
                                    weaponFullDef.weapCompleteDef.aiVsPlayerAccuracyGraphKnots,
                                    weaponFullDef.weapCompleteDef.aiVsPlayerAccuracyGraphKnotCount,
+                                   memory,
                                    context))
             {
                 return false;
@@ -881,9 +1056,9 @@ namespace weapon
             return AssetCreationResult::Failure();
         }
 
-        CalculateWeaponFields(*weaponFullDef, m_memory);
-
+        CalculateWeaponFields(*weaponFullDef, infoString, m_memory);
         LoadAccuracyGraphs(*weaponFullDef, m_memory, m_search_path, context);
+        ShareWeaponArrays(*weaponFullDef, infoString, context.GetZoneAssetCreationState<WeaponArrayState>());
 
         return AssetCreationResult::Success(context.AddAsset(std::move(registration)));
     }

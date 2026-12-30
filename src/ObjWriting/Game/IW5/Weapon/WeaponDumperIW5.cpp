@@ -459,14 +459,14 @@ namespace
                     ss << fxOverrideTypeNames[fxOverride.fxType] << ' ';
 
                 if (fxOverride.overrideFx && fxOverride.overrideFx->name && fxOverride.overrideFx->name[0])
-                    ss << fxOverride.overrideFx->name;
+                    ss << AssetName(fxOverride.overrideFx->name);
                 else
                     ss << "none";
 
                 ss << ' ';
 
                 if (fxOverride.altmodeFx && fxOverride.altmodeFx->name && fxOverride.altmodeFx->name[0])
-                    ss << fxOverride.altmodeFx->name;
+                    ss << AssetName(fxOverride.altmodeFx->name);
                 else
                     ss << "none";
             }
@@ -737,6 +737,26 @@ namespace
 
 namespace weapon
 {
+    namespace
+    {
+        void AddSharedWeaponDef(InfoString& infoString, const AssetDumpingContext& context, const XAssetInfo<AssetWeapon::Type>& asset)
+        {
+            const auto* weapDef = asset.Asset()->weapDef;
+            if (!weapDef)
+                return;
+
+            for (const auto* other : context.m_zone.m_pools.PoolAssets<AssetWeapon>())
+            {
+                if (other->Asset()->weapDef != weapDef)
+                    continue;
+
+                if (other != &asset)
+                    infoString.SetValueForKey("sharedWeaponDef", other->m_name);
+                return;
+            }
+        }
+    } // namespace
+
     void DumperIW5::DumpAsset(AssetDumpingContext& context, const XAssetInfo<AssetWeapon::Type>& asset)
     {
         // TODO: only dump infostring fields when non-default
@@ -744,7 +764,8 @@ namespace weapon
         // Only dump raw when no gdt available
         if (context.m_gdt)
         {
-            const auto infoString = CreateInfoString(asset);
+            auto infoString = CreateInfoString(asset);
+            AddSharedWeaponDef(infoString, context, asset);
             GdtEntry gdtEntry(asset.m_name, GDF_FILENAME_WEAPON);
             infoString.ToGdtProperties(INFO_STRING_PREFIX_WEAPON, gdtEntry);
             context.m_gdt->WriteEntry(gdtEntry);
@@ -757,7 +778,8 @@ namespace weapon
                 return;
 
             auto& stream = *assetFile;
-            const auto infoString = CreateInfoString(asset);
+            auto infoString = CreateInfoString(asset);
+            AddSharedWeaponDef(infoString, context, asset);
             const auto stringValue = infoString.ToString(INFO_STRING_PREFIX_WEAPON);
             stream.write(stringValue.c_str(), stringValue.size());
         }

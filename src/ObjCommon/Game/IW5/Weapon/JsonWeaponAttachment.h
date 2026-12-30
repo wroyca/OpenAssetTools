@@ -517,13 +517,13 @@ namespace IW5
     class JsonWeaponAttachment
     {
     public:
-        std::string displayName;
+        std::optional<std::string> displayName;
         AttachmentType type;
         weapType_t weaponType;
         weapClass_t weapClass;
-        std::vector<std::string> worldModels;
-        std::vector<std::string> viewModels;
-        std::vector<std::string> reticleViewModels;
+        std::optional<std::vector<std::string>> worldModels;
+        std::optional<std::vector<std::string>> viewModels;
+        std::optional<std::vector<std::string>> reticleViewModels;
         std::optional<JsonAttAmmoGeneral> ammoGeneral;
         std::optional<JsonAttSight> sight;
         std::optional<JsonAttReload> reload;

@@ -1,6 +1,7 @@
 #include "LoaderAttachmentIW5.h"
 
 #include "Game/IW5/IW5.h"
+#include "Game/IW5/InfoString/SndAliasNameStateIW5.h"
 #include "Game/IW5/Weapon/JsonWeaponAttachment.h"
 #include "Utils/Logging/Log.h"
 #include "Weapon/AttachmentCommon.h"
@@ -77,7 +78,7 @@ namespace
     else                                                                                                                                                       \
         attachment.attributeName = nullptr;
 
-            attachment.szDisplayName = m_memory.Dup(jAttachment.displayName.c_str());
+            attachment.szDisplayName = jAttachment.displayName ? m_memory.Dup(jAttachment.displayName->c_str()) : nullptr;
             attachment.type = jAttachment.type;
             attachment.weaponType = jAttachment.weaponType;
             attachment.weapClass = jAttachment.weapClass;
@@ -170,8 +171,7 @@ namespace
         bool CreateSoundFromJson(const std::string& assetName, SndAliasCustom& sndAliasCustom, const WeaponAttachment& attachment) const
         {
             m_registration.AddIndirectAssetReference(m_context.LoadIndirectAssetReference<AssetSound>(assetName));
-            sndAliasCustom.name = m_memory.Alloc<snd_alias_list_name>();
-            sndAliasCustom.name->soundName = m_memory.Dup(assetName.c_str());
+            sndAliasCustom.name = m_context.GetZoneAssetCreationState<SndAliasNameState>().Get(m_memory, assetName);
 
             return true;
         }
@@ -190,15 +190,15 @@ namespace
             return true;
         }
 
-        bool CreateXModelArrayFromJson(const std::vector<std::string>& jXmodelArray,
+        bool CreateXModelArrayFromJson(const std::optional<std::vector<std::string>>& jXmodelArray,
                                        XModel**& xmodelArray,
                                        const char* propertyName,
                                        size_t propertyCount,
                                        const WeaponAttachment& attachment) const
         {
-            if (!jXmodelArray.empty())
+            if (jXmodelArray)
             {
-                const auto arraySize = jXmodelArray.size();
+                const auto arraySize = jXmodelArray->size();
                 if (arraySize > propertyCount)
                 {
                     PrintError(attachment, std::format("{} size cannot exceed {}", propertyName, propertyCount));
@@ -209,7 +209,7 @@ namespace
 
                 for (auto i = 0u; i < arraySize; i++)
                 {
-                    if (!CreateXModelFromJson(jXmodelArray[i], xmodelArray[i], attachment))
+                    if (!(*jXmodelArray)[i].empty() && !CreateXModelFromJson((*jXmodelArray)[i], xmodelArray[i], attachment))
                         return false;
                 }
             }
