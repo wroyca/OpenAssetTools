@@ -2,6 +2,7 @@
 
 #include "Asset/GlobalAssetPoolsLoader.h"
 #include "FX/LoaderFxEffectDefIW5.h"
+#include "FX/LoaderImpactFxIW5.h"
 #include "Game/IW5/AssetMarkerIW5.h"
 #include "Game/IW5/Font/FontLoaderIW5.h"
 #include "Game/IW5/GameIW5.h"
@@ -196,8 +197,8 @@ namespace
         collection.AddAssetCreator(attachment::CreateLoaderIW5(memory, searchPath));
         collection.AddAssetCreator(weapon::CreateRawLoaderIW5(memory, searchPath, zone));
         collection.AddAssetCreator(weapon::CreateGdtLoaderIW5(memory, searchPath, gdt, zone));
-        // collection.AddAssetCreator(std::make_unique<AssetLoaderImpactFx>(memory));
         collection.AddAssetCreator(fx::CreateEffectDefLoaderIW5(memory, searchPath));
+        collection.AddAssetCreator(fx::CreateImpactFxLoaderIW5(memory, searchPath));
         // collection.AddAssetCreator(std::make_unique<AssetLoaderSurfaceFx>(memory));
         collection.AddAssetCreator(std::make_unique<SoundDriverGlobalsLoader>(memory));
         collection.AddAssetCreator(raw_file::CreateLoaderIW5(memory, searchPath));
