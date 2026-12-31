@@ -358,6 +358,10 @@ namespace IW5
         "areAllItemsUnlocked",
         "commerce_getstatuscond",
         "doWeHaveMissingOwnedContent",
+        "isgdk",
+        "issteam",
+        "ternary",
+        "screenshot_viewer",
     };
 
     inline const ItemExpressionTargetBinding floatExpressionTargetBindings[ITEM_FLOATEXP_TGT_COUNT]{
