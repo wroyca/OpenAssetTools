@@ -20,6 +20,7 @@ static constexpr int TAG_EXPRESSION_FUNCTION_CALL = SimpleExpressionMatchers::TA
 static constexpr int TAG_EXPRESSION_FUNCTION_CALL_END = SimpleExpressionMatchers::TAG_OFFSET_EXPRESSION_EXT + 2;
 static constexpr int TAG_EXPRESSION_FUNCTION_CALL_EMPTY_PARENTHESES = SimpleExpressionMatchers::TAG_OFFSET_EXPRESSION_EXT + 3;
 static constexpr int TAG_EXPRESSION_FUNCTION_CALL_WRAPPED_ARGS = SimpleExpressionMatchers::TAG_OFFSET_EXPRESSION_EXT + 4;
+static constexpr int TAG_EXPRESSION_FUNCTION_CALL_FOLLOWING_GROUP = SimpleExpressionMatchers::TAG_OFFSET_EXPRESSION_EXT + 5;
 
 static constexpr int CAPTURE_FUNCTION_NAME = SimpleExpressionMatchers::CAPTURE_OFFSET_EXPRESSION_EXT + 1;
 
@@ -57,6 +58,11 @@ std::unique_ptr<SimpleExpressionMatchers::matcher_t> MenuExpressionMatchers::Par
                                             create.Char(')'),
                                         })
                                         .Tag(TAG_EXPRESSION_FUNCTION_CALL_EMPTY_PARENTHESES)),
+                create.Optional(create.And({
+                    create.Char('(').Tag(TAG_EXPRESSION_FUNCTION_CALL_FOLLOWING_GROUP),
+                    create.Label(LABEL_EXPRESSION),
+                    create.Char(')'),
+                })),
             })
             .Tag(TAG_EXPRESSION_FUNCTION_CALL),
         create
@@ -77,6 +83,38 @@ std::unique_ptr<SimpleExpressionMatchers::matcher_t> MenuExpressionMatchers::Par
                                             create.Char(')'),
                                         })
                                         .Tag(TAG_EXPRESSION_FUNCTION_CALL_EMPTY_PARENTHESES)),
+                create.Optional(create.And({
+                    create.Char('(').Tag(TAG_EXPRESSION_FUNCTION_CALL_FOLLOWING_GROUP),
+                    create.Label(LABEL_EXPRESSION),
+                    create.Char(')'),
+                })),
+            })
+            .Tag(TAG_EXPRESSION_FUNCTION_CALL),
+        create
+            .And({
+                create.Identifier().Capture(CAPTURE_FUNCTION_NAME),
+                create.Char('('),
+                create.Char('(').Tag(TAG_EXPRESSION_FUNCTION_CALL_WRAPPED_ARGS),
+                create.Char('(').Tag(TAG_EXPRESSION_FUNCTION_CALL_WRAPPED_ARGS),
+                create.Label(LABEL_EXPRESSION),
+                create.Loop(create.And({
+                    create.Char(','),
+                    create.Label(LABEL_EXPRESSION),
+                })),
+                create.Char(')'),
+                create.Char(')'),
+                create.Char(')').Tag(TAG_EXPRESSION_FUNCTION_CALL_END),
+                create.OptionalLoop(create
+                                        .And({
+                                            create.Char('('),
+                                            create.Char(')'),
+                                        })
+                                        .Tag(TAG_EXPRESSION_FUNCTION_CALL_EMPTY_PARENTHESES)),
+                create.Optional(create.And({
+                    create.Char('(').Tag(TAG_EXPRESSION_FUNCTION_CALL_FOLLOWING_GROUP),
+                    create.Label(LABEL_EXPRESSION),
+                    create.Char(')'),
+                })),
             })
             .Tag(TAG_EXPRESSION_FUNCTION_CALL),
     });
@@ -194,13 +232,21 @@ std::unique_ptr<ISimpleExpression> MenuExpressionMatchers::ProcessOperandExtensi
     if (foundBaseFunction != baseFunctionMap.end())
     {
         auto functionCall = std::make_unique<CommonExpressionBaseFunctionCall>(std::move(functionCallName), foundBaseFunction->second);
-        functionCall->m_wrapped_args = result.PeekAndRemoveIfTag(TAG_EXPRESSION_FUNCTION_CALL_WRAPPED_ARGS) == TAG_EXPRESSION_FUNCTION_CALL_WRAPPED_ARGS;
+        while (result.PeekAndRemoveIfTag(TAG_EXPRESSION_FUNCTION_CALL_WRAPPED_ARGS) == TAG_EXPRESSION_FUNCTION_CALL_WRAPPED_ARGS)
+            functionCall->m_wrapped_args++;
         while (result.PeekAndRemoveIfTag(TAG_EXPRESSION_FUNCTION_CALL_END) != TAG_EXPRESSION_FUNCTION_CALL_END)
         {
             functionCall->m_args.emplace_back(ProcessExpression(result));
         }
         while (result.PeekAndRemoveIfTag(TAG_EXPRESSION_FUNCTION_CALL_EMPTY_PARENTHESES) == TAG_EXPRESSION_FUNCTION_CALL_EMPTY_PARENTHESES)
             functionCall->m_trailing_empty_parentheses++;
+        if (result.PeekAndRemoveIfTag(TAG_EXPRESSION_FUNCTION_CALL_FOLLOWING_GROUP) == TAG_EXPRESSION_FUNCTION_CALL_FOLLOWING_GROUP)
+        {
+            if (m_state->m_feature_level != FeatureLevel::IW5)
+                throw ParsingException(functionCallToken.GetPos(), "Function calls cannot be followed by a parenthesized expression");
+
+            functionCall->m_following_group = ProcessExpression(result);
+        }
         return std::move(functionCall);
     }
 
@@ -213,6 +259,8 @@ std::unique_ptr<ISimpleExpression> MenuExpressionMatchers::ProcessOperandExtensi
             throw ParsingException(functionCallToken.GetPos(), "Custom functions cannot be called with arguments");
         if (result.PeekAndRemoveIfTag(TAG_EXPRESSION_FUNCTION_CALL_EMPTY_PARENTHESES) == TAG_EXPRESSION_FUNCTION_CALL_EMPTY_PARENTHESES)
             throw ParsingException(functionCallToken.GetPos(), "Custom functions cannot be followed by empty parentheses");
+        if (result.PeekAndRemoveIfTag(TAG_EXPRESSION_FUNCTION_CALL_FOLLOWING_GROUP) == TAG_EXPRESSION_FUNCTION_CALL_FOLLOWING_GROUP)
+            throw ParsingException(functionCallToken.GetPos(), "Custom functions cannot be followed by a parenthesized expression");
 
         return std::move(functionCall);
     }

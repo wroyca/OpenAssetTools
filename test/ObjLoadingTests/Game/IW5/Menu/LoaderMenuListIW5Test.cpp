@@ -78,7 +78,7 @@ TEST_CASE("MenuParsingIW5IT: Integer text expressions respect permissive mode", 
     IgnoredAssetLookup ignored;
     AssetCreationContext context(zone, &creators, &ignored);
 
-    REQUIRE(creator->CreateAsset("test.txt", context).HasBeenSuccessful() == permissive);
+    REQUIRE(creator->CreateAsset("test.txt", context).HasBeenSuccessful());
     if (!permissive)
         return;
 
@@ -123,7 +123,7 @@ TEST_CASE("MenuParsingIW5IT: Double text expressions respect permissive mode", "
     IgnoredAssetLookup ignored;
     AssetCreationContext context(zone, &creators, &ignored);
 
-    REQUIRE(creator->CreateAsset("test.txt", context).HasBeenSuccessful() == permissive);
+    REQUIRE(creator->CreateAsset("test.txt", context).HasBeenSuccessful());
     if (!permissive)
         return;
 

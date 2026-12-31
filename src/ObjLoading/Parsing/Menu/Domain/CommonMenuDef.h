@@ -10,6 +10,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -73,6 +74,6 @@ namespace menu
         std::optional<LayoutMotion> m_layout_motion;
 
         std::vector<std::unique_ptr<CommonItemDef>> m_items;
-        std::unordered_set<const ISimpleExpression*> m_unclosed_expressions;
+        std::unordered_map<const ISimpleExpression*, size_t> m_unclosed_expressions;
     };
 } // namespace menu

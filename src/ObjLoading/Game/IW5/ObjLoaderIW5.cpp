@@ -192,6 +192,7 @@ namespace
         collection.AddAssetCreator(light_def::CreateLoaderIW5(memory, searchPath));
         collection.AddAssetCreator(font::CreateLoaderIW5(memory, searchPath));
         collection.AddAssetCreator(menu::CreateMenuListLoaderIW5(memory, searchPath));
+        collection.AddAssetCreator(menu::CreateMenuLoaderIW5(memory, searchPath));
         // collection.AddAssetCreator(std::make_unique<AssetLoaderMenu>(memory));
         collection.AddAssetCreator(localize::CreateLoaderIW5(memory, searchPath, zone));
         collection.AddAssetCreator(attachment::CreateLoaderIW5(memory, searchPath));

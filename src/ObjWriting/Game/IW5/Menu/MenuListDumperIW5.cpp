@@ -155,7 +155,7 @@ namespace menu
 
         auto* zoneState = context.GetZoneAssetDumperState<MenuDumpingZoneState>();
 
-        const auto menuWriter = CreateMenuWriterIW5(*assetFile);
+        const auto menuWriter = CreateMenuWriterIW5(*assetFile, zoneState);
 
         menuWriter->Start();
         if (!ObjWriting::Configuration.MenuLegacyMode)

@@ -148,7 +148,7 @@ namespace
         static std::unique_ptr<CommonItemFeaturesEditField> CreateEditFieldFeatures(const FeatureLevel featureLevel)
         {
             auto editField = std::make_unique<CommonItemFeaturesEditField>();
-            if (featureLevel == FeatureLevel::IW4)
+            if (featureLevel == FeatureLevel::IW4 || featureLevel == FeatureLevel::IW5)
             {
                 editField->m_def_val = 0.0;
                 editField->m_min_val = 0.0;
@@ -180,7 +180,7 @@ namespace
                 item.m_edit_field_features = CreateEditFieldFeatures(featureLevel);
             }
 
-            if (featureLevel == FeatureLevel::IW4 && item.m_edit_field_features)
+            if ((featureLevel == FeatureLevel::IW4 || featureLevel == FeatureLevel::IW5) && item.m_edit_field_features)
             {
                 item.m_edit_field_features->m_def_val = -1.0;
                 item.m_edit_field_features->m_min_val = -1.0;
@@ -716,6 +716,7 @@ void ItemScopeSequences::AddSequences(const FeatureLevel featureLevel, const boo
                                                                 [](const MenuFileParserState* state, const TokenPos&, const std::string& value)
                                                                 {
                                                                     state->m_current_item->m_name = value;
+                                                                    state->m_current_item->m_has_name = true;
                                                                 }));
     AddSequence(std::make_unique<GenericStringPropertySequence>("text",
                                                                 [](const MenuFileParserState* state, const TokenPos&, const std::string& value)

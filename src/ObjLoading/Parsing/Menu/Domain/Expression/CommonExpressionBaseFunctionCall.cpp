@@ -13,7 +13,8 @@ bool CommonExpressionBaseFunctionCall::Equals(const ISimpleExpression* other) co
     const auto otherFunctionCall = dynamic_cast<const CommonExpressionBaseFunctionCall*>(other);
 
     if (!otherFunctionCall || m_function_name != otherFunctionCall->m_function_name || m_function_index != otherFunctionCall->m_function_index
-        || m_args.size() != otherFunctionCall->m_args.size() || m_wrapped_args != otherFunctionCall->m_wrapped_args)
+        || m_args.size() != otherFunctionCall->m_args.size() || m_wrapped_args != otherFunctionCall->m_wrapped_args
+        || static_cast<bool>(m_following_group) != static_cast<bool>(otherFunctionCall->m_following_group))
     {
         return false;
     }
@@ -27,7 +28,7 @@ bool CommonExpressionBaseFunctionCall::Equals(const ISimpleExpression* other) co
             return false;
     }
 
-    return true;
+    return !m_following_group || m_following_group->Equals(otherFunctionCall->m_following_group.get());
 }
 
 bool CommonExpressionBaseFunctionCall::IsStatic() const

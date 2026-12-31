@@ -3,11 +3,20 @@
 #include "Game/IW5/MenuConstantsIW5.h"
 #include "Menu/AbstractMenuWriter.h"
 #include "ObjWriting.h"
+#include "Utils/Logging/Log.h"
 
+#include <algorithm>
 #include <cassert>
 #include <cmath>
+#include <format>
+#include <functional>
 #include <limits>
+#include <optional>
+#include <set>
 #include <sstream>
+#include <string>
+#include <unordered_map>
+#include <vector>
 
 using namespace IW5;
 
@@ -54,9 +63,21 @@ namespace
 {
     class MenuWriter final : public menu::AbstractBaseWriter, public menu::IWriterIW5
     {
+        menu::MenuDumpingZoneState* m_zone_state;
+        menu::ExpressionReferenceCollectorIW5 m_collector;
+
+        using ExpressionReferences = menu::ExpressionReferencesIW5;
+
+        struct ItemWritingStep
+        {
+            std::function<void()> m_write;
+            ExpressionReferences m_references;
+        };
+
     public:
-        explicit MenuWriter(std::ostream& stream)
-            : AbstractBaseWriter(stream)
+        MenuWriter(std::ostream& stream, menu::MenuDumpingZoneState* zoneState)
+            : AbstractBaseWriter(stream),
+              m_zone_state(zoneState)
         {
         }
 
@@ -67,11 +88,16 @@ namespace
             WriteStringProperty("name", functionName);
             WriteStatementProperty("value", statement, false);
 
+            ExpressionReferences references;
+            m_collector.Collect(statement, references);
+            RegisterReferences(references);
+
             EndScope();
         }
 
         void WriteMenu(const menuDef_t& menu) override
         {
+            m_collector.SetSupportingData(menu.data ? menu.data->expressionData : nullptr);
             StartMenuDefScope();
             WriteMenuData(menu);
             EndScope();
@@ -185,12 +211,21 @@ namespace
         {
             const auto& expEntry = statement.entries[currentPos];
 
-            if (spaceNext && expEntry.data.op != OP_COMMA)
-                m_stream << " ";
-
             if (expEntry.data.op == OP_LEFTPAREN)
             {
                 const auto closingParenPos = FindStatementClosingParenthesis(statement, currentPos);
+
+                if (closingParenPos == currentPos + 1)
+                {
+                    m_stream << "()";
+                    currentPos = closingParenPos + 1;
+                    spaceNext = true;
+                    return;
+                }
+
+                if (spaceNext)
+                    m_stream << " ";
+
                 m_stream << "(";
                 WriteStatementEntryRange(statement, currentPos + 1, closingParenPos);
                 m_stream << ")";
@@ -200,6 +235,9 @@ namespace
             }
             else if (expEntry.data.op >= EXP_FUNC_STATIC_DVAR_INT && expEntry.data.op <= EXP_FUNC_STATIC_DVAR_STRING)
             {
+                if (spaceNext)
+                    m_stream << " ";
+
                 switch (expEntry.data.op)
                 {
                 case EXP_FUNC_STATIC_DVAR_INT:
@@ -256,8 +294,13 @@ namespace
             }
             else
             {
+                if (spaceNext && expEntry.data.op != OP_COMMA)
+                    m_stream << " ";
+
                 if (expEntry.data.op >= 0 && static_cast<unsigned>(expEntry.data.op) < std::extent_v<decltype(g_expFunctionNames)>)
                     m_stream << g_expFunctionNames[expEntry.data.op];
+                else
+                    con::warn("Menu expression uses operation {}, which has no known name; the dumped menu will not parse", static_cast<int>(expEntry.data.op));
 
                 if (expEntry.data.op >= OP_COUNT)
                 {
@@ -280,7 +323,10 @@ namespace
             const auto& operand = statement.entries[currentPos].data.operand;
 
             if (!operand.internals.function)
+            {
+                con::warn("Menu expression has a function operand with no function; the dumped menu will not parse");
                 return;
+            }
 
             if (!ObjWriting::Configuration.MenuLegacyMode)
             {
@@ -324,7 +370,7 @@ namespace
             switch (operand.dataType)
             {
             case VAL_FLOAT:
-                m_stream << operand.internals.floatVal;
+                m_stream << std::format("{}", operand.internals.floatVal);
                 break;
 
             case VAL_INT:
@@ -340,6 +386,7 @@ namespace
                 break;
 
             default:
+                con::warn("Menu expression operand has unknown data type {}; the dumped menu will not parse", static_cast<int>(operand.dataType));
                 break;
             }
 
@@ -369,17 +416,8 @@ namespace
             }
         }
 
-        void WriteStatementFunctionArguments(const Statement_s& statement, size_t startOffset, size_t endOffset) const
+        void WriteStatementFunctionArguments(const Statement_s& statement, const size_t startOffset, const size_t endOffset) const
         {
-            while (startOffset + 2 < endOffset && statement.entries[startOffset].type == EET_OPERATOR && statement.entries[startOffset].data.op == OP_LEFTPAREN)
-            {
-                if (FindStatementClosingParenthesis(statement, startOffset) != endOffset - 1)
-                    break;
-
-                ++startOffset;
-                --endOffset;
-            }
-
             WriteStatementEntryRange(statement, startOffset, endOffset);
         }
 
@@ -389,6 +427,36 @@ namespace
                 return;
 
             WriteStatementEntryRange(statement, 0, static_cast<size_t>(statement.numEntries));
+        }
+
+        [[nodiscard]] static std::string UnclosedSuffix(const Statement_s& statement)
+        {
+            auto depth = 0;
+            for (auto entryIndex = 0; statement.entries && entryIndex < statement.numEntries; entryIndex++)
+            {
+                const auto& entry = statement.entries[entryIndex];
+                if (entry.type != EET_OPERATOR)
+                    continue;
+
+                if (entry.data.op == OP_LEFTPAREN || entry.data.op >= OP_COUNT)
+                    depth++;
+                else if (entry.data.op == OP_RIGHTPAREN)
+                    depth--;
+            }
+
+            if (depth <= 1)
+                return "";
+            if (depth == 2)
+                return " unclosed";
+            return std::format(" unclosed {}", depth - 1);
+        }
+
+        [[nodiscard]] static bool IsWrappedStatement(const Statement_s& statement)
+        {
+            if (!statement.entries || statement.numEntries < 1 || statement.entries[0].type != EET_OPERATOR || statement.entries[0].data.op != OP_LEFTPAREN)
+                return false;
+
+            return FindStatementClosingParenthesis(statement, 0) >= static_cast<size_t>(statement.numEntries) - 1u;
         }
 
         void WriteStatementSkipInitialUnnecessaryParenthesis(const Statement_s& statement) const
@@ -425,12 +493,24 @@ namespace
 
             if (isBooleanStatement)
             {
-                m_stream << "when(";
                 if constexpr (DUMP_NAIVE)
+                {
+                    m_stream << "when(";
                     WriteStatementNaive(*statement);
-                else
+                    m_stream << ");\n";
+                }
+                else if (IsWrappedStatement(*statement))
+                {
+                    m_stream << "when(";
                     WriteStatementSkipInitialUnnecessaryParenthesis(*statement);
-                m_stream << ");\n";
+                    m_stream << ")" << UnclosedSuffix(*statement) << ";\n";
+                }
+                else
+                {
+                    m_stream << "when ";
+                    WriteStatement(*statement);
+                    m_stream << UnclosedSuffix(*statement) << ";\n";
+                }
             }
             else
             {
@@ -438,11 +518,11 @@ namespace
                     WriteStatementNaive(*statement);
                 else
                     WriteStatement(*statement);
-                m_stream << ";\n";
+                m_stream << UnclosedSuffix(*statement) << ";\n";
             }
         }
 
-        void WriteSetLocalVarData(const std::string& setFunction, const SetLocalVarData* setLocalVarData) const
+        void WriteSetLocalVarData(const std::string& setFunction, const SetLocalVarData* setLocalVarData, const bool terminated) const
         {
             if (!setLocalVarData || !setLocalVarData->expression)
                 return;
@@ -450,7 +530,22 @@ namespace
             Indent();
             m_stream << setFunction << " " << setLocalVarData->localVarName << " ";
             WriteStatement(*setLocalVarData->expression);
-            m_stream << ";\n";
+
+            const auto& statement = *setLocalVarData->expression;
+            auto depth = 0;
+            for (auto entryIndex = 0; statement.entries && entryIndex < statement.numEntries; entryIndex++)
+            {
+                const auto& entry = statement.entries[entryIndex];
+                if (entry.type != EET_OPERATOR)
+                    continue;
+
+                if (entry.data.op == OP_LEFTPAREN || entry.data.op >= OP_COUNT)
+                    depth++;
+                else if (entry.data.op == OP_RIGHTPAREN)
+                    depth--;
+            }
+
+            m_stream << (depth > 0 || !terminated ? "\n" : ";\n");
         }
 
         // #define WRITE_ORIGINAL_SCRIPT
@@ -469,9 +564,12 @@ namespace
             {
                 if (isNewStatement)
                 {
-                    if (token == ";")
-                        continue;
                     Indent();
+                    if (token == ";")
+                    {
+                        m_stream << ";\n";
+                        continue;
+                    }
                 }
 
                 if (token == ";")
@@ -493,7 +591,7 @@ namespace
             }
 
             if (!isNewStatement)
-                m_stream << ";\n";
+                m_stream << "\n";
         }
 
         void WriteMenuEventHandlerSet(const MenuEventHandlerSet* eventHandlerSet)
@@ -507,6 +605,12 @@ namespace
                 const auto* eventHandler = eventHandlerSet->eventHandlers[eventHandlerIndex];
                 if (!eventHandler)
                     continue;
+
+                const auto followedByEmptyScript = eventHandlerIndex + 2 == eventHandlerSet->eventHandlerCount
+                                                   && eventHandlerSet->eventHandlers[eventHandlerIndex + 1]
+                                                   && eventHandlerSet->eventHandlers[eventHandlerIndex + 1]->eventType == EVENT_UNCONDITIONAL
+                                                   && eventHandlerSet->eventHandlers[eventHandlerIndex + 1]->eventData.unconditionalScript
+                                                   && !*eventHandlerSet->eventHandlers[eventHandlerIndex + 1]->eventData.unconditionalScript;
 
                 switch (eventHandler->eventType)
                 {
@@ -524,7 +628,7 @@ namespace
                     Indent();
                     m_stream << "if (";
                     WriteStatementSkipInitialUnnecessaryParenthesis(*eventHandler->eventData.conditionalScript->eventExpression);
-                    m_stream << ")\n";
+                    m_stream << ")" << UnclosedSuffix(*eventHandler->eventData.conditionalScript->eventExpression) << "\n";
                     WriteMenuEventHandlerSet(eventHandler->eventData.conditionalScript->eventHandlerSet);
                     break;
 
@@ -538,19 +642,19 @@ namespace
                     break;
 
                 case EVENT_SET_LOCAL_VAR_BOOL:
-                    WriteSetLocalVarData("setLocalVarBool", eventHandler->eventData.setLocalVarData);
+                    WriteSetLocalVarData("setLocalVarBool", eventHandler->eventData.setLocalVarData, !followedByEmptyScript);
                     break;
 
                 case EVENT_SET_LOCAL_VAR_INT:
-                    WriteSetLocalVarData("setLocalVarInt", eventHandler->eventData.setLocalVarData);
+                    WriteSetLocalVarData("setLocalVarInt", eventHandler->eventData.setLocalVarData, !followedByEmptyScript);
                     break;
 
                 case EVENT_SET_LOCAL_VAR_FLOAT:
-                    WriteSetLocalVarData("setLocalVarFloat", eventHandler->eventData.setLocalVarData);
+                    WriteSetLocalVarData("setLocalVarFloat", eventHandler->eventData.setLocalVarData, !followedByEmptyScript);
                     break;
 
                 case EVENT_SET_LOCAL_VAR_STRING:
-                    WriteSetLocalVarData("setLocalVarString", eventHandler->eventData.setLocalVarData);
+                    WriteSetLocalVarData("setLocalVarString", eventHandler->eventData.setLocalVarData, !followedByEmptyScript);
                     break;
 
                 default:
@@ -568,17 +672,34 @@ namespace
             if (!eventHandlerSetValue)
                 return;
 
-            Indent();
-            m_stream << propertyKey << "\n";
-            WriteMenuEventHandlerSet(eventHandlerSetValue);
+            auto groupStart = 0;
+            for (auto handlerIndex = 1; handlerIndex <= eventHandlerSetValue->eventHandlerCount; handlerIndex++)
+            {
+                if (handlerIndex < eventHandlerSetValue->eventHandlerCount)
+                {
+                    const auto* previous = eventHandlerSetValue->eventHandlers[handlerIndex - 1];
+                    const auto* current = eventHandlerSetValue->eventHandlers[handlerIndex];
+                    if (!previous || !current || previous->eventType != EVENT_UNCONDITIONAL || current->eventType != EVENT_UNCONDITIONAL)
+                        continue;
+                }
+
+                MenuEventHandlerSet group{};
+                group.eventHandlerCount = handlerIndex - groupStart;
+                group.eventHandlers = &eventHandlerSetValue->eventHandlers[groupStart];
+
+                Indent();
+                m_stream << propertyKey << "\n";
+                WriteMenuEventHandlerSet(&group);
+
+                groupStart = handlerIndex;
+            }
         }
 
         void WriteRectProperty(const std::string& propertyKey, const rectDef_s& rect) const
         {
             Indent();
             WriteKey(propertyKey);
-            m_stream << rect.x << " " << rect.y << " " << rect.w << " " << rect.h << " " << static_cast<int>(rect.horzAlign) << " "
-                     << static_cast<int>(rect.vertAlign) << "\n";
+            m_stream << std::format("{} {} {} {} {} {}\n", rect.x, rect.y, rect.w, rect.h, static_cast<int>(rect.horzAlign), static_cast<int>(rect.vertAlign));
         }
 
         void WriteMaterialProperty(const std::string& propertyKey, const Material* material) const
@@ -709,6 +830,17 @@ namespace
             WriteStatementProperty("exp elementheight", listBox.elementHeightExp, false);
         }
 
+        void WriteDvarProperty(const itemDef_s& item) const
+        {
+            if (!item.dvar)
+                return;
+
+            Indent();
+            WriteKey("dvar");
+            WriteEscapedString(item.dvar);
+            m_stream << "\n";
+        }
+
         void WriteDvarFloatProperty(const itemDef_s& item, const editFieldDef_s& editField) const
         {
             if (!item.dvar)
@@ -717,7 +849,37 @@ namespace
             Indent();
             WriteKey("dvarFloat");
             WriteEscapedString(item.dvar);
-            m_stream << " " << editField.stepVal << " " << editField.minVal << " " << editField.maxVal << "\n";
+            m_stream << std::format(" {} {} {}\n", editField.stepVal, editField.minVal, editField.maxVal);
+        }
+
+        void WriteOtherDvarProperty(const itemDef_s& item) const
+        {
+            switch (item.type)
+            {
+            case ITEM_TYPE_TEXT:
+            case ITEM_TYPE_EDITFIELD:
+            case ITEM_TYPE_NUMERICFIELD:
+            case ITEM_TYPE_SLIDER:
+            case ITEM_TYPE_YESNO:
+            case ITEM_TYPE_BIND:
+            case ITEM_TYPE_VALIDFILEFIELD:
+            case ITEM_TYPE_DECIMALFIELD:
+            case ITEM_TYPE_UPREDITFIELD:
+            case ITEM_TYPE_EMAILFIELD:
+            case ITEM_TYPE_PASSWORDFIELD:
+            case ITEM_TYPE_DVARENUM:
+                return;
+
+            case ITEM_TYPE_MULTI:
+                if (item.typeData.multi)
+                    return;
+                break;
+
+            default:
+                break;
+            }
+
+            WriteDvarProperty(item);
         }
 
         void WriteEditFieldProperties(const itemDef_s& item) const
@@ -753,7 +915,7 @@ namespace
             }
             else
             {
-                WriteStringProperty("dvar", item.dvar);
+                WriteDvarProperty(item);
             }
             WriteStringProperty("localvar", item.localVar);
             WriteIntProperty("maxChars", editField.maxChars, 0);
@@ -778,7 +940,7 @@ namespace
                 if (multi.strDef)
                     WriteEscapedString(multi.dvarStr[valueIndex]);
                 else
-                    m_stream << multi.dvarValue[valueIndex];
+                    m_stream << std::format("{}", multi.dvarValue[valueIndex]);
             }
             m_stream << " }\n";
         }
@@ -788,7 +950,7 @@ namespace
             if (item.type != ITEM_TYPE_MULTI || !item.typeData.multi)
                 return;
 
-            WriteStringProperty("dvar", item.dvar);
+            WriteDvarProperty(item);
             WriteStringProperty("localvar", item.localVar);
             WriteMultiValueProperty(*item.typeData.multi);
         }
@@ -798,7 +960,7 @@ namespace
             if (item.type != ITEM_TYPE_DVARENUM)
                 return;
 
-            WriteStringProperty("dvar", item.dvar);
+            WriteDvarProperty(item);
             WriteStringProperty("localvar", item.localVar);
             WriteStringProperty("dvarEnumList", item.typeData.enumDvarName);
         }
@@ -826,9 +988,196 @@ namespace
             m_stream << "\n";
         }
 
+        void RegisterReferences(const ExpressionReferences& references) const
+        {
+            if (!m_zone_state)
+                return;
+
+            m_zone_state->m_registered_strings.insert(references.m_strings.begin(), references.m_strings.end());
+            m_zone_state->m_registered_static_dvars.insert(references.m_static_dvars.begin(), references.m_static_dvars.end());
+        }
+
+        [[nodiscard]] std::vector<size_t> OrderItemWritingSteps(const std::vector<ItemWritingStep>& steps) const
+        {
+            std::vector<size_t> order(steps.size());
+            for (auto i = 0uz; i < steps.size(); i++)
+                order[i] = i;
+
+            if (!m_zone_state)
+                return order;
+
+            std::vector<std::vector<size_t>> successors(steps.size());
+            std::vector<size_t> predecessorCount(steps.size());
+            const auto addChain = [&steps, &successors, &predecessorCount](const std::set<size_t>& registered, const auto& getReferences)
+            {
+                std::vector<std::pair<size_t, size_t>> firstNewReferences;
+                for (auto i = 0uz; i < steps.size(); i++)
+                {
+                    std::optional<size_t> firstNew;
+                    for (const auto index : getReferences(steps[i].m_references))
+                    {
+                        if (!registered.contains(index) && (!firstNew || index < *firstNew))
+                            firstNew = index;
+                    }
+
+                    if (firstNew)
+                        firstNewReferences.emplace_back(*firstNew, i);
+                }
+
+                std::ranges::sort(firstNewReferences);
+                for (auto i = 1uz; i < firstNewReferences.size(); i++)
+                {
+                    successors[firstNewReferences[i - 1].second].emplace_back(firstNewReferences[i].second);
+                    predecessorCount[firstNewReferences[i].second]++;
+                }
+            };
+
+            addChain(m_zone_state->m_registered_strings,
+                     [](const ExpressionReferences& references) -> const std::vector<size_t>&
+                     {
+                         return references.m_strings;
+                     });
+            addChain(m_zone_state->m_registered_static_dvars,
+                     [](const ExpressionReferences& references) -> const std::vector<size_t>&
+                     {
+                         return references.m_static_dvars;
+                     });
+
+            std::vector<size_t> result;
+            std::vector<bool> done(steps.size());
+            while (result.size() < steps.size())
+            {
+                auto next = steps.size();
+                for (auto i = 0uz; i < steps.size(); i++)
+                {
+                    if (!done[i] && predecessorCount[i] == 0u)
+                    {
+                        next = i;
+                        break;
+                    }
+                }
+
+                if (next == steps.size())
+                    return order;
+
+                done[next] = true;
+                result.emplace_back(next);
+                for (const auto successor : successors[next])
+                    predecessorCount[successor]--;
+            }
+
+            return result;
+        }
+
+        void WriteItemSteps(const itemDef_s& item)
+        {
+            std::vector<ItemWritingStep> steps;
+            const auto addStatementStep = [this, &steps](std::function<void()> write, const Statement_s* statement)
+            {
+                ItemWritingStep step{.m_write = std::move(write), .m_references = {}};
+                m_collector.Collect(statement, step.m_references);
+                steps.emplace_back(std::move(step));
+            };
+            const auto addEventHandlerStep = [this, &steps](const std::string& propertyKey, const MenuEventHandlerSet* eventHandlerSet)
+            {
+                if (!eventHandlerSet)
+                    return;
+
+                ItemWritingStep step{.m_write =
+                                         [this, propertyKey, eventHandlerSet]
+                                     {
+                                         WriteMenuEventHandlerSetProperty(propertyKey, eventHandlerSet);
+                                     },
+                                     .m_references = {}};
+                m_collector.Collect(eventHandlerSet, step.m_references);
+                steps.emplace_back(std::move(step));
+            };
+
+            addStatementStep(
+                [this, &item]
+                {
+                    if (HasStatement(item.visibleExp))
+                        WriteStatementProperty("visible", item.visibleExp, true);
+                    else if (item.window.dynamicFlags[0] & WINDOW_FLAG_VISIBLE)
+                        WriteIntProperty("visible", 1, 0);
+                },
+                item.visibleExp);
+
+            for (auto i = 0; item.floatExpressions && i < item.floatExpressionCount; i++)
+            {
+                const auto* floatExpression = &item.floatExpressions[i];
+                addStatementStep(
+                    [this, floatExpression]
+                    {
+                        WriteFloatExpressionsProperty(floatExpression, 1);
+                    },
+                    floatExpression->expression);
+            }
+
+            addStatementStep(
+                [this, &item]
+                {
+                    WriteStatementProperty("exp text", item.textExp, false);
+                },
+                item.textExp);
+            addStatementStep(
+                [this, &item]
+                {
+                    WriteStatementProperty("exp textaligny", item.textAlignYExp, false);
+                },
+                item.textAlignYExp);
+            addStatementStep(
+                [this, &item]
+                {
+                    WriteStatementProperty("exp material", item.materialExp, false);
+                },
+                item.materialExp);
+            addStatementStep(
+                [this, &item]
+                {
+                    WriteStatementProperty("disabled", item.disabledExp, true);
+                },
+                item.disabledExp);
+
+            addEventHandlerStep("onFocus", item.onFocus);
+            addEventHandlerStep("hasFocus", item.hasFocus);
+            addEventHandlerStep("leaveFocus", item.leaveFocus);
+            addEventHandlerStep("mouseEnter", item.mouseEnter);
+            addEventHandlerStep("mouseExit", item.mouseExit);
+            addEventHandlerStep("mouseEnterText", item.mouseEnterText);
+            addEventHandlerStep("mouseExitText", item.mouseExitText);
+            addEventHandlerStep("action", item.action);
+            addEventHandlerStep("accept", item.onAccept);
+
+            if (item.onKey)
+            {
+                ItemWritingStep step{.m_write =
+                                         [this, &item]
+                                     {
+                                         WriteItemKeyHandlers(item.onKey);
+                                     },
+                                     .m_references = {}};
+                m_collector.Collect(item.onKey, step.m_references);
+                steps.emplace_back(std::move(step));
+            }
+
+            for (const auto index : OrderItemWritingSteps(steps))
+                steps[index].m_write();
+
+            for (const auto& step : steps)
+                RegisterReferences(step.m_references);
+        }
+
         void WriteItemData(const itemDef_s& item)
         {
-            WriteStringProperty("name", item.window.name);
+            if (item.window.name && item.window.name[0] == '\0')
+            {
+                Indent();
+                WriteKey("name");
+                m_stream << "\"\"\n";
+            }
+            else
+                WriteStringProperty("name", item.window.name);
             WriteItemTextProperty(item.text);
             WriteKeywordProperty("textsavegame", item.itemFlags & ITEM_FLAG_SAVE_GAME_INFO);
             WriteKeywordProperty("textcinematicsubtitle", item.itemFlags & ITEM_FLAG_CINEMATIC_SUBTITLE);
@@ -838,17 +1187,18 @@ namespace
             WriteKeywordProperty("decoration", item.window.staticFlags & WINDOW_FLAG_DECORATION);
             WriteKeywordProperty("autowrapped", item.window.staticFlags & WINDOW_FLAG_AUTO_WRAPPED);
             WriteKeywordProperty("horizontalscroll", item.window.staticFlags & WINDOW_FLAG_HORIZONTAL_SCROLL);
-            WriteIntProperty("type", item.type, ITEM_TYPE_TEXT);
+            const auto typeFromOwnerDraw = item.type == ITEM_TYPE_OWNERDRAW && item.dataType != ITEM_TYPE_OWNERDRAW;
+            if (item.type == ITEM_TYPE_TEXT && item.typeData.editField)
+                WriteIntProperty("type", item.type, ITEM_TYPE_TEXT + 1);
+            else if (!typeFromOwnerDraw)
+                WriteIntProperty("type", item.type, ITEM_TYPE_TEXT);
+            else
+                WriteIntProperty("type", item.dataType, ITEM_TYPE_TEXT);
             WriteIntProperty("border", item.window.border, 0);
             WriteFloatProperty("borderSize", item.window.borderSize, 0.0f);
 
-            if (HasStatement(item.visibleExp))
-                WriteStatementProperty("visible", item.visibleExp, true);
-            else if (item.window.dynamicFlags[0] & WINDOW_FLAG_VISIBLE)
-                WriteIntProperty("visible", 1, 0);
-
-            WriteStatementProperty("disabled", item.disabledExp, true);
-            WriteIntProperty("ownerdraw", item.window.ownerDraw, 0);
+            WriteItemSteps(item);
+            WriteIntProperty("ownerdraw", item.window.ownerDraw, typeFromOwnerDraw ? item.window.ownerDraw + 1 : 0);
             WriteFlagsProperty("ownerdrawFlag", item.window.ownerDrawFlags);
             WriteIntProperty("align", item.alignment, 0);
             WriteIntProperty("textalign", item.textAlignMode, 0);
@@ -858,21 +1208,18 @@ namespace
             WriteIntProperty("textstyle", item.textStyle, 0);
             WriteIntProperty("textfont", item.fontEnum, 0);
             WriteColorProperty("backcolor", item.window.backColor, COLOR_0000);
-            WriteColorProperty("forecolor", item.window.foreColor, COLOR_1111);
+            constexpr float colorNever[4]{
+                std::numeric_limits<float>::quiet_NaN(),
+                std::numeric_limits<float>::quiet_NaN(),
+                std::numeric_limits<float>::quiet_NaN(),
+                std::numeric_limits<float>::quiet_NaN(),
+            };
+            WriteColorProperty("forecolor", item.window.foreColor, (item.window.dynamicFlags[0] & WINDOW_FLAG_NON_DEFAULT_FORECOLOR) ? colorNever : COLOR_1111);
             WriteColorProperty("bordercolor", item.window.borderColor, COLOR_0000);
             WriteColorProperty("outlinecolor", item.window.outlineColor, COLOR_0000);
             WriteColorProperty("disablecolor", item.window.disableColor, COLOR_0000);
             WriteColorProperty("glowcolor", item.glowColor, COLOR_0000);
             WriteMaterialProperty("background", item.window.background);
-            WriteMenuEventHandlerSetProperty("onFocus", item.onFocus);
-            WriteMenuEventHandlerSetProperty("hasFocus", item.hasFocus);
-            WriteMenuEventHandlerSetProperty("leaveFocus", item.leaveFocus);
-            WriteMenuEventHandlerSetProperty("mouseEnter", item.mouseEnter);
-            WriteMenuEventHandlerSetProperty("mouseExit", item.mouseExit);
-            WriteMenuEventHandlerSetProperty("mouseEnterText", item.mouseEnterText);
-            WriteMenuEventHandlerSetProperty("mouseExitText", item.mouseExitText);
-            WriteMenuEventHandlerSetProperty("action", item.action);
-            WriteMenuEventHandlerSetProperty("accept", item.onAccept);
             // WriteFloatProperty("special", item.special, 0.0f);
             WriteSoundAliasProperty("focusSound", item.focusSound);
             WriteStringProperty("dvarTest", item.dvarTest);
@@ -888,11 +1235,6 @@ namespace
             else if (item.dvarFlags & ITEM_DVAR_FLAG_FOCUS)
                 WriteMultiTokenStringProperty("focusDvar", item.enableDvar);
 
-            WriteItemKeyHandlers(item.onKey);
-            WriteStatementProperty("exp text", item.textExp, false);
-            WriteStatementProperty("exp textaligny", item.textAlignYExp, false);
-            WriteStatementProperty("exp material", item.materialExp, false);
-            WriteFloatExpressionsProperty(item.floatExpressions, item.floatExpressionCount);
             WriteIntProperty("gamemsgwindowindex", item.gameMsgWindowIndex, 0);
             WriteIntProperty("gamemsgwindowmode", item.gameMsgWindowMode, 0);
             WriteDecodeEffectProperty("decodeEffect", item);
@@ -901,6 +1243,7 @@ namespace
             WriteEditFieldProperties(item);
             WriteMultiProperties(item);
             WriteEnumDvarProperties(item);
+            WriteOtherDvarProperty(item);
             WriteTickerProperties(item);
         }
 
@@ -970,8 +1313,19 @@ namespace
             WriteMenuEventHandlerSetProperty("onClose", menu.data->onClose);
             WriteMenuEventHandlerSetProperty("onRequestClose", menu.data->onCloseRequest);
             WriteMenuEventHandlerSetProperty("onESC", menu.data->onESC);
+
             WriteMenuEventHandlerSetProperty("onFocusDueToClose", menu.data->onFocusDueToClose);
             WriteItemKeyHandlers(menu.data->onKey);
+
+            ExpressionReferences menuReferences;
+            const auto& data = *menu.data;
+            for (const auto* statement :
+                 {data.visibleExp, data.rectXExp, data.rectYExp, data.rectWExp, data.rectHExp, data.openSoundExp, data.closeSoundExp, data.soundLoopExp})
+                m_collector.Collect(statement, menuReferences);
+            for (const auto* eventHandlerSet : {data.onOpen, data.onClose, data.onCloseRequest, data.onESC, data.onFocusDueToClose})
+                m_collector.Collect(eventHandlerSet, menuReferences);
+            m_collector.Collect(data.onKey, menuReferences);
+            RegisterReferences(menuReferences);
             WriteItemDefs(menu.items, menu.itemCount);
         }
     };
@@ -979,8 +1333,144 @@ namespace
 
 namespace menu
 {
-    std::unique_ptr<IWriterIW5> CreateMenuWriterIW5(std::ostream& stream)
+    void ExpressionReferenceCollectorIW5::SetSupportingData(const ExpressionSupportingData* supportingData)
     {
-        return std::make_unique<MenuWriter>(stream);
+        m_supporting_data = supportingData;
+    }
+
+    void ExpressionReferenceCollectorIW5::Collect(const Statement_s* statement, ExpressionReferencesIW5& references)
+    {
+        if (!statement || !statement->entries || statement->numEntries <= 0)
+            return;
+
+        const auto* supportingData = statement->supportingData ? statement->supportingData : m_supporting_data;
+        if (supportingData && supportingData != m_string_indices_data)
+        {
+            m_string_indices.clear();
+            m_string_indices_data = supportingData;
+            for (auto i = 0; i < supportingData->uiStrings.totalStrings; i++)
+            {
+                if (supportingData->uiStrings.strings[i])
+                    m_string_indices.emplace(supportingData->uiStrings.strings[i], static_cast<size_t>(i));
+            }
+        }
+
+        for (auto i = 0; i < statement->numEntries; i++)
+        {
+            const auto& entry = statement->entries[i];
+            if (entry.type == EET_OPERAND)
+            {
+                if (entry.data.operand.dataType == VAL_STRING && entry.data.operand.internals.stringVal.string && supportingData)
+                {
+                    const auto index = m_string_indices.find(entry.data.operand.internals.stringVal.string);
+                    if (index != m_string_indices.end())
+                        references.m_strings.emplace_back(index->second);
+                }
+
+                continue;
+            }
+
+            if (entry.data.op >= EXP_FUNC_STATIC_DVAR_INT && entry.data.op <= EXP_FUNC_STATIC_DVAR_STRING && i + 1 < statement->numEntries)
+            {
+                const auto& dvarEntry = statement->entries[i + 1];
+                if (dvarEntry.type == EET_OPERAND && dvarEntry.data.operand.dataType == VAL_INT && dvarEntry.data.operand.internals.intVal >= 0)
+                    references.m_static_dvars.emplace_back(static_cast<size_t>(dvarEntry.data.operand.internals.intVal));
+            }
+        }
+    }
+
+    void ExpressionReferenceCollectorIW5::Collect(const MenuEventHandlerSet* eventHandlerSet, ExpressionReferencesIW5& references)
+    {
+        if (!eventHandlerSet || !eventHandlerSet->eventHandlers)
+            return;
+
+        for (auto i = 0; i < eventHandlerSet->eventHandlerCount; i++)
+        {
+            const auto* eventHandler = eventHandlerSet->eventHandlers[i];
+            if (!eventHandler)
+                continue;
+
+            switch (eventHandler->eventType)
+            {
+            case EVENT_IF:
+                if (eventHandler->eventData.conditionalScript)
+                {
+                    Collect(eventHandler->eventData.conditionalScript->eventExpression, references);
+                    Collect(eventHandler->eventData.conditionalScript->eventHandlerSet, references);
+                }
+                break;
+
+            case EVENT_ELSE:
+                Collect(eventHandler->eventData.elseScript, references);
+                break;
+
+            case EVENT_SET_LOCAL_VAR_BOOL:
+            case EVENT_SET_LOCAL_VAR_INT:
+            case EVENT_SET_LOCAL_VAR_FLOAT:
+            case EVENT_SET_LOCAL_VAR_STRING:
+                if (eventHandler->eventData.setLocalVarData)
+                    Collect(eventHandler->eventData.setLocalVarData->expression, references);
+                break;
+
+            default:
+                break;
+            }
+        }
+    }
+
+    void ExpressionReferenceCollectorIW5::Collect(const ItemKeyHandler* keyHandler, ExpressionReferencesIW5& references)
+    {
+        for (const auto* current = keyHandler; current; current = current->next)
+            Collect(current->action, references);
+    }
+
+    void ExpressionReferenceCollectorIW5::Collect(const menuDef_t& menu, ExpressionReferencesIW5& references)
+    {
+        if (!menu.data)
+            return;
+
+        const auto& data = *menu.data;
+        SetSupportingData(data.expressionData);
+
+        for (const auto* statement :
+             {data.visibleExp, data.rectXExp, data.rectYExp, data.rectWExp, data.rectHExp, data.openSoundExp, data.closeSoundExp, data.soundLoopExp})
+            Collect(statement, references);
+        for (const auto* eventHandlerSet : {data.onOpen, data.onClose, data.onCloseRequest, data.onESC, data.onFocusDueToClose})
+            Collect(eventHandlerSet, references);
+        Collect(data.onKey, references);
+
+        for (auto itemIndex = 0; menu.items && itemIndex < menu.itemCount; itemIndex++)
+        {
+            const auto* item = menu.items[itemIndex];
+            if (!item)
+                continue;
+
+            for (const auto* statement : {item->visibleExp, item->disabledExp, item->textExp, item->textAlignYExp, item->materialExp})
+                Collect(statement, references);
+            for (auto i = 0; item->floatExpressions && i < item->floatExpressionCount; i++)
+                Collect(item->floatExpressions[i].expression, references);
+            for (const auto* eventHandlerSet : {item->mouseEnterText,
+                                                item->mouseExitText,
+                                                item->mouseEnter,
+                                                item->mouseExit,
+                                                item->action,
+                                                item->onAccept,
+                                                item->onFocus,
+                                                item->hasFocus,
+                                                item->leaveFocus})
+                Collect(eventHandlerSet, references);
+            Collect(item->onKey, references);
+
+            if (item->type == ITEM_TYPE_LISTBOX && item->typeData.listBox)
+                Collect(item->typeData.listBox->onDoubleClick, references);
+        }
+    }
+} // namespace menu
+
+namespace menu
+{
+    std::unique_ptr<IWriterIW5> CreateMenuWriterIW5(std::ostream& stream, MenuDumpingZoneState* zoneState)
+    {
+        return std::make_unique<MenuWriter>(stream, zoneState);
     }
 } // namespace menu

@@ -225,7 +225,8 @@ namespace
             auto remainingScript = state->m_current_script.str();
             if (!remainingScript.empty())
                 state->m_current_nested_event_handler_set->m_elements.emplace_back(std::make_unique<CommonEventHandlerScript>(std::move(remainingScript)));
-            else if (state->m_feature_level == FeatureLevel::IW4 && !state->m_current_nested_event_handler_set->m_elements.empty())
+            else if ((state->m_feature_level == FeatureLevel::IW4 || state->m_feature_level == FeatureLevel::IW5)
+                     && !state->m_current_nested_event_handler_set->m_elements.empty())
             {
                 const auto* setLocalVar =
                     dynamic_cast<const CommonEventHandlerSetLocalVar*>(state->m_current_nested_event_handler_set->m_elements.back().get());
@@ -257,7 +258,8 @@ namespace
                 }
                 else
                 {
-                    if (state->m_feature_level == FeatureLevel::IW4 && state->m_current_event_handler_set_block_start > 0u
+                    if ((state->m_feature_level == FeatureLevel::IW4 || state->m_feature_level == FeatureLevel::IW5)
+                        && state->m_current_event_handler_set_block_start > 0u
                         && state->m_current_event_handler_set->m_elements.size() == state->m_current_event_handler_set_block_start)
                         state->m_current_event_handler_set->m_elements.emplace_back(std::make_unique<CommonEventHandlerScript>(std::string()));
 
@@ -433,7 +435,8 @@ namespace
                     throw ParsingException(capture.GetPos(), "Invalid script capture");
             }
 
-            if (state->m_feature_level != FeatureLevel::IW4 || result.HasNextCapture(CAPTURE_SCRIPT_TERMINATOR))
+            if ((state->m_feature_level != FeatureLevel::IW4 && state->m_feature_level != FeatureLevel::IW5)
+                || result.HasNextCapture(CAPTURE_SCRIPT_TERMINATOR))
                 state->m_current_script << "; ";
         }
     };
@@ -766,14 +769,16 @@ namespace
 
             if (expression)
             {
-                if (state->m_feature_level != FeatureLevel::IW4 && expression->IsStatic() && StaticValueMatchesType(typeTag, expression->EvaluateStatic()))
+                if (state->m_feature_level != FeatureLevel::IW4 && state->m_feature_level != FeatureLevel::IW5 && expression->IsStatic()
+                    && StaticValueMatchesType(typeTag, expression->EvaluateStatic()))
                     EmitStaticSetLocalVar(state, varNameToken.GetPos(), typeTag, varName, std::move(expression));
                 else
                 {
                     const auto endsWithParenthesis = EndsWithParenthesis(expression.get());
-                    const auto leavesTerminator = state->m_feature_level == FeatureLevel::IW4 && result.HasNextCapture(CAPTURE_TERMINATOR) && endsWithParenthesis;
+                    const auto iw4Grammar = state->m_feature_level == FeatureLevel::IW4 || state->m_feature_level == FeatureLevel::IW5;
+                    const auto leavesTerminator = iw4Grammar && result.HasNextCapture(CAPTURE_TERMINATOR) && endsWithParenthesis;
                     EmitDynamicSetLocalVar(state, typeTag, varName, std::move(expression));
-                    if (state->m_feature_level == FeatureLevel::IW4 && !result.HasNextCapture(CAPTURE_TERMINATOR) && !endsWithParenthesis)
+                    if (iw4Grammar && !result.HasNextCapture(CAPTURE_TERMINATOR) && !endsWithParenthesis)
                         dynamic_cast<CommonEventHandlerSetLocalVar*>(state->m_current_nested_event_handler_set->m_elements.back().get())->m_terminated = false;
                     if (leavesTerminator)
                         state->m_current_script << "; ";
@@ -783,6 +788,27 @@ namespace
                 EmitStaticSetLocalVar(state, varNameToken.GetPos(), typeTag, varName, DefaultExpressionForType(typeTag));
         }
     };
+
+    constexpr auto TAG_CONDITION_UNCLOSED = 1;
+    constexpr auto CAPTURE_CONDITION_UNCLOSED_COUNT = 2;
+
+    void ProcessConditionUnclosed(MenuFileParserState* state, SequenceResult<SimpleParserValue>& result, const ISimpleExpression* expression)
+    {
+        if (result.PeekAndRemoveIfTag(TAG_CONDITION_UNCLOSED) != TAG_CONDITION_UNCLOSED)
+            return;
+
+        auto count = 1;
+        if (result.HasNextCapture(CAPTURE_CONDITION_UNCLOSED_COUNT))
+        {
+            const auto& countToken = result.NextCapture(CAPTURE_CONDITION_UNCLOSED_COUNT);
+            count = countToken.IntegerValue();
+            if (count < 1)
+                throw ParsingException(countToken.GetPos(), "Unclosed count must be positive");
+        }
+
+        if (state->m_current_menu)
+            state->m_current_menu->m_unclosed_expressions.emplace(expression, static_cast<size_t>(count));
+    }
 
     class SequenceIf final : public MenuFileParser::sequence_t
     {
@@ -801,6 +827,10 @@ namespace
                 create.Char('('),
                 create.Label(MenuExpressionMatchers::LABEL_EXPRESSION),
                 create.Char(')'),
+                create.Optional(create.And({
+                    create.Keyword("unclosed").Tag(TAG_CONDITION_UNCLOSED),
+                    create.Optional(create.Integer().Capture(CAPTURE_CONDITION_UNCLOSED_COUNT)),
+                })),
                 create.Char('{'),
             });
         }
@@ -813,6 +843,7 @@ namespace
 
             if (!expression)
                 throw ParsingException(result.NextCapture(CAPTURE_KEYWORD).GetPos(), "Could not parse expression");
+            ProcessConditionUnclosed(state, result, expression.get());
 
             auto remainingScript = state->m_current_script.str();
             if (!remainingScript.empty())
@@ -846,6 +877,10 @@ namespace
                 create.Char('('),
                 create.Label(MenuExpressionMatchers::LABEL_EXPRESSION),
                 create.Char(')'),
+                create.Optional(create.And({
+                    create.Keyword("unclosed").Tag(TAG_CONDITION_UNCLOSED),
+                    create.Optional(create.Integer().Capture(CAPTURE_CONDITION_UNCLOSED_COUNT)),
+                })),
                 create.Char('{'),
             });
         }
@@ -858,6 +893,7 @@ namespace
 
             if (!expression)
                 throw ParsingException(result.NextCapture(CAPTURE_KEYWORD).GetPos(), "Could not parse expression");
+            ProcessConditionUnclosed(state, result, expression.get());
 
             if (state->m_condition_stack.empty())
                 throw ParsingException(result.NextCapture(CAPTURE_KEYWORD).GetPos(), "Not in an if statement");
@@ -1006,7 +1042,8 @@ EventHandlerSetScopeSequences::EventHandlerSetScopeSequences(std::vector<std::un
 
 void EventHandlerSetScopeSequences::AddSequences(const FeatureLevel featureLevel, const bool permissive) const
 {
-    AddSequence(std::make_unique<SequenceSkipEmptyStatements>(featureLevel == FeatureLevel::IW3 || featureLevel == FeatureLevel::IW4));
+    AddSequence(std::make_unique<SequenceSkipEmptyStatements>(featureLevel == FeatureLevel::IW3 || featureLevel == FeatureLevel::IW4
+                                                              || featureLevel == FeatureLevel::IW5));
 
     // IW3 and T4 store event handlers as opaque script strings rather than structured handlers.
     if (featureLevel == FeatureLevel::IW3 || featureLevel == FeatureLevel::T4)
@@ -2042,7 +2079,7 @@ void EventHandlerSetScopeSequences::AddSequences(const FeatureLevel featureLevel
     AddSequence(std::make_unique<SequenceElse>());
     AddSequence(std::make_unique<SequenceCloseBlock>());
 
-    if (permissive || featureLevel == FeatureLevel::IW4)
+    if (permissive || featureLevel == FeatureLevel::IW4 || featureLevel == FeatureLevel::IW5)
     {
         AddSequence(std::make_unique<SequenceSkipScriptToken>());
     }

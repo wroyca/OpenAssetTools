@@ -155,6 +155,7 @@ namespace menu
         std::string m_focus_sound;
         std::string m_dvar;
         bool m_has_dvar = false;
+        bool m_has_name = false;
         std::string m_dvar_test;
         std::vector<std::string> m_enable_dvar;
         std::vector<std::string> m_disable_dvar;

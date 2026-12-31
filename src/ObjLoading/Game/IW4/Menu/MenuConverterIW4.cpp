@@ -199,7 +199,7 @@ namespace
             if (!HandleSpecialBaseFunctionCall(gameStatement, entries, baseFunction))
             {
                 entries.emplace_back(OperatorEntry(static_cast<int>(baseFunction->m_function_index)));
-                if (baseFunction->m_wrapped_args)
+                for (auto i = 0uz; i < baseFunction->m_wrapped_args; i++)
                     entries.emplace_back(OperatorEntry(OP_LEFTPAREN));
 
                 auto firstArg = true;
@@ -213,7 +213,7 @@ namespace
                     ConvertExpressionEntry(gameStatement, entries, arg.get(), menu, item);
                 }
 
-                if (baseFunction->m_wrapped_args)
+                for (auto i = 0uz; i < baseFunction->m_wrapped_args; i++)
                     entries.emplace_back(OperatorEntry(OP_RIGHTPAREN));
                 entries.emplace_back(OperatorEntry(OP_RIGHTPAREN));
             }
