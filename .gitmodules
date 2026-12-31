@@ -25,3 +25,7 @@
 [submodule "thirdparty/stb"]
 	path = thirdparty/stb
 	url = https://github.com/nothings/stb.git
+[submodule "thirdparty/gsc-tool"]
+	path = thirdparty/gsc-tool
+	url = https://github.com/wroyca/gsc-tool.git
+	branch = main

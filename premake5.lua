@@ -92,6 +92,7 @@ workspace "OpenAssetTools"
 -- ========================
 include "thirdparty/catch2.lua"
 include "thirdparty/eigen.lua"
+include "thirdparty/gsc-tool.lua"
 include "thirdparty/libtomcrypt.lua"
 include "thirdparty/libtommath.lua"
 include "thirdparty/lz4.lua"
@@ -108,6 +109,7 @@ include "thirdparty/zlib.lua"
 group "ThirdParty"
     catch2:project()
     eigen:project()
+    gsc_tool:project()
     libtomcrypt:project()
     libtommath:project()
     lz4:project()
