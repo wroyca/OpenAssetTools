@@ -2,12 +2,18 @@
 
 #include "Game/IW5/IW5.h"
 #include "Pool/GlobalAssetPool.h"
+#include "ScriptCompilerIW5.h"
+#include "ScriptDrawsIW5.h"
 #include "Utils/Logging/Log.h"
+#include "xsk/gsc/common/assembly.hpp"
+#include "xsk/stdinc.hpp"
 
 #include <cstring>
 #include <filesystem>
 #include <format>
 #include <iostream>
+#include <sstream>
+#include <zlib.h>
 
 using namespace IW5;
 
@@ -27,7 +33,12 @@ namespace
             // See https://github.com/xensik/gsc-tool#file-format for an in-depth explanation about the .gscbin format
             const auto file = m_search_path.Open(std::format("{}.gscbin", assetName));
             if (!file.IsOpen())
+            {
+                if (const auto source = m_search_path.Open(std::format("{}.gsc", assetName)); source.IsOpen())
+                    return CompileAsset(assetName, *source.m_stream, context);
+
                 return AssetCreationResult::NoAction();
+            }
 
             const auto fileBuffer = std::make_unique<char[]>(static_cast<size_t>(file.m_length));
             file.m_stream->read(fileBuffer.get(), file.m_length);
@@ -85,8 +96,74 @@ namespace
         }
 
     private:
+        AssetCreationResult CompileAsset(const std::string& assetName, std::istream& stream, AssetCreationContext& context)
+        {
+            std::ostringstream text;
+            text << stream.rdbuf();
+
+            if (!m_compiler)
+                m_compiler = std::make_unique<script::CompilerIW5>();
+
+            std::string error;
+            const auto assembly = m_compiler->Compile(text.str(), false, error);
+            if (!assembly)
+            {
+                con::error("Could not compile script {}: {}", assetName, error);
+                return AssetCreationResult::Failure();
+            }
+
+            std::vector<std::uint8_t> bytecode;
+            std::vector<std::uint8_t> stack;
+            m_compiler->Assemble(*assembly, bytecode, stack);
+
+            script::DrawPlacement placement;
+            const auto& scriptDraws = context.GetZone().m_script_draws;
+            if (const auto entry = scriptDraws.find(assetName); entry != scriptDraws.end())
+            {
+                const auto parsed = script::PlacementFromString(entry->second);
+                if (!parsed)
+                {
+                    con::error("Invalid script draws for {}: \"{}\"", assetName, entry->second);
+                    return AssetCreationResult::Failure();
+                }
+
+                placement = *parsed;
+            }
+
+            script::FillOperands(bytecode, script::DrawsOfAssembly(*assembly), placement);
+
+            auto compressedSize = compressBound(static_cast<uLong>(stack.size()));
+            std::vector<Bytef> compressed(compressedSize);
+            if (compress2(compressed.data(), &compressedSize, stack.data(), static_cast<uLong>(stack.size()), Z_BEST_COMPRESSION) != Z_OK)
+            {
+                con::error("Could not compress the strings of script {}", assetName);
+                return AssetCreationResult::Failure();
+            }
+
+            auto* scriptFile = m_memory.Alloc<ScriptFile>();
+            scriptFile->name = m_memory.Dup(assetName.c_str());
+            scriptFile->compressedLen = static_cast<int>(compressedSize);
+            scriptFile->len = static_cast<int>(stack.size());
+            scriptFile->bytecodeLen = static_cast<int>(bytecode.size());
+
+            auto* buffer = m_memory.Alloc<char>(compressedSize);
+            std::memcpy(buffer, compressed.data(), compressedSize);
+            scriptFile->buffer = buffer;
+
+            if (!bytecode.empty())
+            {
+                scriptFile->bytecode = m_memory.Alloc<unsigned char>(bytecode.size());
+                std::memcpy(scriptFile->bytecode, bytecode.data(), bytecode.size());
+            }
+            else
+                scriptFile->bytecode = nullptr;
+
+            return AssetCreationResult::Success(context.AddAsset<AssetScript>(assetName, scriptFile));
+        }
+
         MemoryManager& m_memory;
         ISearchPath& m_search_path;
+        std::unique_ptr<script::CompilerIW5> m_compiler;
     };
 } // namespace
 
