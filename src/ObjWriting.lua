@@ -63,4 +63,5 @@ function ObjWriting:project()
 		json:include(includes)
 		libtomcrypt:include(includes)
 		lz4:include(includes)
+		zlib:include(includes)
 end

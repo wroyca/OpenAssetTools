@@ -54,6 +54,18 @@ void ZoneDefWriter::WriteContent(ZoneDefinitionOutputStream& stream, const Zone&
     if (!zone.UnlistedReferences().empty())
         stream.WriteEntry("ignore", zone.UnlistedReferencesName());
 
+    if (filter.ShouldWriteAssetType(ASSET_TYPE_SCRIPTFILE))
+    {
+        for (const auto* script : zone.m_pools.PoolAssets<AssetScript>())
+        {
+            if (script->IsReference())
+                continue;
+
+            stream.WriteEntry("include", std::format("{}_scripts", zone.m_name));
+            break;
+        }
+    }
+
     for (auto index = 0uz; index < zone.m_script_strings.Count(); index++)
     {
         if (const auto* value = zone.m_script_strings.CValue(index))
