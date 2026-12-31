@@ -11,6 +11,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 class Zone
@@ -47,6 +48,7 @@ public:
 
     std::vector<std::uint8_t> m_timestamp;
     std::vector<std::uint8_t> m_signature;
+    std::unordered_map<std::string, std::string> m_script_draws;
 
 private:
     std::unique_ptr<ZoneMemory> m_memory;

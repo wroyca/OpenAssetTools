@@ -35,6 +35,15 @@ namespace
         zone->m_timestamp = HexProperty(context.m_definition->m_properties, "timestamp");
         zone->m_signature = HexProperty(context.m_definition->m_properties, "signature");
 
+        const auto [scriptDrawsBegin, scriptDrawsEnd] = context.m_definition->m_properties.m_properties.equal_range("scriptdraws");
+        for (auto property = scriptDrawsBegin; property != scriptDrawsEnd; ++property)
+        {
+            const auto& value = property->second;
+            const auto separator = value.find(' ');
+            if (separator != std::string::npos)
+                zone->m_script_draws.emplace(value.substr(0uz, separator), value.substr(separator + 1uz));
+        }
+
         return zone;
     }
 
